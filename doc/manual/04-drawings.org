@@ -65,9 +65,10 @@ set to.
 ** Signs in a scan's pixels
 
 On a scanned page ~C-c d~ also frames what the checks of chapter 7 name in the
-pixels: words unlike the rest, copies, marks and words without grain of their
-own, pieces saved as JPEGs, and characters not judged. Each is framed by its
-strength:
+pixels: words unlike the rest, the words beside one worth a look that stand
+apart in its stead (=unlike its column=), copies, marks and words without grain
+of their own, pieces saved as JPEGs, and characters not judged. Each is framed
+by its strength:
 
 #+caption: Table 4.1. How a frame is drawn as standard.
 | Frame                 | Meaning                 |
@@ -89,7 +90,10 @@ and =*palimpsest-not-judged-line*=, each =:whole=, =:dashed= or =:dotted=.
 A setting that holds no colour keeps the standard one.
 
 A frame at the page's edge, on a scanned page of one picture, is drawn just
-inside it, with its label within the page.
+inside it, with its label within the page. A scan set on its page flipped or
+turned is framed where the page shows each sign. One turned by less than a
+quarter, as a scanner's straightening leaves it, has each frame upright round
+the corners of what it holds.
 
 ** A picture file
 

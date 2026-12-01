@@ -38,8 +38,9 @@
      #.(concatenate 'string "A part of the scanned paper without the grain the scanner left on the rest: words hidden "
                             "under a box or a brush of one colour in a picture editor."))
     (:picture-editor 1 "Saved in a picture editor"
-     #.(concatenate 'string "The picture names a picture editor, says it was changed after it was made, or was "
-                            "saved as a JPEG twice: what any picture editor does, an honest crop or turn too."))
+     #.(concatenate 'string "The picture names a picture editor, says it was changed after it was made, was saved "
+                            "as a JPEG twice, or differs in places from the picture a later save wrote it over: "
+                            "what any picture editor does, an honest crop or turn too."))
     (:generated 1 "Made by an image generator"
      #.(concatenate 'string "The file says an image generator made it or a part of it: in its content credentials "
                             "(C2PA), its digital source type or a generator's own text; or its pixels carry the "

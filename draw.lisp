@@ -245,18 +245,27 @@ STRENGTH is framed (STRENGTH-FRAME), LABEL beside it."
   (destructuring-bind (x0 y0 x1 y1) (picture-page-box mark glyph width height)
     (strength-frame frame (- x0 0.5) (- y0 0.5) (+ x1 0.5) (+ y1 0.5) label strength)))
 
-(defun frame-scan-signs (frame scan mark page &key copies pieces bare)
+(defun frame-scan-signs (frame scan mark page &key copies pieces bare looks)
   "Frame on PAGE, each as its strength is framed (STRENGTH-FRAME), the signs
 on SCAN, the picture MARK draws: its words unlike the rest with how they are
 unlike and its characters in BARE (groups of characters each), worth a look;
-its copies in COPIES (COPIED-GLYPHS, each with its strength) and its PIECES
-\(JPEG-PIECES), as strong as their findings. True when it framed any."
-  (let ((width (scan-picture-width scan)) (height (scan-picture-height scan)) (drawn nil))
-    (loop for (word . ways) in (scan-picture-odd scan)
-          do (destructuring-bind (x0 y0 x1 y1) (picture-page-box mark word width height (scan-picture-tilt scan))
-               (setf drawn t)
-               (strength-frame frame (- x0 1) (- y0 1) (+ x1 1) (+ y1 1)
-                               (format nil "~{~a~^, ~}" (unlike-words-description ways)) :look)))
+for each of those in LOOKS, the words whose finding is worth a look
+\(SCAN-WORDS-SORTED), the words beside each that stand apart in its stead
+\(OTHERS-APART), worth a look too; its copies in COPIES (COPIED-GLYPHS, each
+with its strength) and its PIECES (JPEG-PIECES), as strong as their
+findings. True when it framed any."
+  (let ((width (scan-picture-width scan)) (height (scan-picture-height scan)) (drawn nil) (beside '()))
+    (flet ((frame-word (word label)
+             (setf drawn t)
+             (destructuring-bind (x0 y0 x1 y1) (picture-page-box mark word width height (scan-picture-tilt scan))
+               (strength-frame frame (- x0 1) (- y0 1) (+ x1 1) (+ y1 1) label :look))))
+      (loop for (word . ways) in (scan-picture-odd scan)
+            do (frame-word word (format nil "~{~a~^, ~}" (unlike-words-description ways)))
+               (when (member word looks :test #'eq)
+                 (dolist (w (loop for way in ways append (sixth way)))
+                   (unless (member w beside :test #'eq)
+                     (push w beside)
+                     (frame-word w "unlike its column"))))))
     (flet ((frame-groups (groups label strength-of)
              (loop for entry in groups
                    do (dolist (glyph (first entry))
@@ -393,7 +402,8 @@ a picture file."
                              (when scan
                                ;; a picture joined from strips is found by its top strip and framed whole
                                (when (frame-scan-signs frame scan (scan-picture-mark scan) page :copies copies
-                                                       :pieces pieces :bare bare)
+                                                       :pieces pieces :bare bare
+                                                       :looks (scan-look-words pdf revision scan))
                                  (setf signed t))
                                (when (frame-not-judged out frame scan (scan-picture-mark scan) page
                                                        :copies copies :bare bare :not-judged not-judged)

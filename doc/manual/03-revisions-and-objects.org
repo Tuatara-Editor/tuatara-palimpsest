@@ -118,10 +118,10 @@ parts:
    the revision's octets, the SHA-256 of =revision-N.pdf= and how to check it:
    copy the source file's first N octets into a new file and compare sums;
 3. the signs found in this revision, each numbered with its strength, words,
-   page and objects and then the =Rule= that found it in one sentence, the
-   =Details=, the =Evidence= (offsets in hex and decimal, with the octets in hex
-   and as text, a full stop standing for an octet that is no printable
-   character) and the =Steps to see it by hand=;
+   page (every page it holds for, =Pages: 1-2=) and objects and then the =Rule=
+   that found it in one sentence, the =Details=, the =Evidence= (offsets in hex
+   and decimal, with the octets in hex and as text, a full stop standing for an
+   octet that is no printable character) and the =Steps to see it by hand=;
 4. the objects: what the revision adds, changes, writes again unchanged and
    frees, with where each is;
 5. the changes against the revision before: for each page the text lines gone

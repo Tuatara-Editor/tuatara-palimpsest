@@ -1038,25 +1038,37 @@ GLYPH-PEERS gives it."
 (defstruct (copy-joins (:constructor %make-copy-joins) (:copier nil) (:predicate nil))
   "The groups of copies being gathered among GLYPHS: INDEX, each glyph's place
 in them; STRONG and LOOK, the parents of the groups of each strength (each
-place its own root at first, as MAKE-DISJOINT-SETS makes them); CLOSEST, the
-least difference of each group by (STRENGTH . ROOT); BLOCKS, the widest block
-found the same of each glyph by (STRENGTH . GLYPH); WHY, why a glyph's copy is
-worth a look at most."
-  glyphs (index (make-hash-table :test 'eq)) strong look
+place its own root at first, as MAKE-DISJOINT-SETS makes them), and BACKED,
+those of the pairs told copies only by a sign of another kind at one of them,
+kept apart so that they neither take on nor lend a reason; CLOSEST, the least
+difference of each group by (FAMILY . ROOT), FAMILY :strong, :look or :backed;
+BLOCKS, the widest block found the same of each glyph by (FAMILY . GLYPH); WHY,
+why a glyph's copy is worth a look at most."
+  glyphs (index (make-hash-table :test 'eq)) strong look backed
   (closest (make-hash-table :test 'equal)) (blocks (make-hash-table :test 'equal)) (why (make-hash-table :test 'eq)))
 
 (defun make-copy-joins (glyphs)
   "New COPY-JOINS of GLYPHS, each a group of its own."
   (let ((joins (%make-copy-joins :glyphs glyphs :strong (make-disjoint-sets (length glyphs))
-                                 :look (make-disjoint-sets (length glyphs)))))
+                                 :look (make-disjoint-sets (length glyphs))
+                                 :backed (make-disjoint-sets (length glyphs)))))
     (loop for g in glyphs for k from 0
           do (setf (gethash g (copy-joins-index joins)) k))
     joins))
 
+(defun copy-family (joins family)
+  "The parents of the groups of FAMILY in JOINS: :strong, :look or :backed."
+  (ecase family
+    (:strong (copy-joins-strong joins))
+    (:look (copy-joins-look joins))
+    (:backed (copy-joins-backed joins))))
+
 (defun join-copies (joins a b d &key block reason (strength :strong))
   "Join in JOINS the glyphs A and B as copies of STRENGTH, D apart, BLOCK the
-widest block they share the same, REASON why they are worth a look at most."
-  (let* ((parent (if (eq strength :strong) (copy-joins-strong joins) (copy-joins-look joins)))
+widest block they share the same, REASON why they are worth a look at most.
+STRENGTH :backed joins a pair told a copy only by a sign of another kind at
+one of the two, in groups of their own (COPY-GROUPS)."
+  (let* ((parent (copy-family joins strength))
          (index (copy-joins-index joins)) (closest (copy-joins-closest joins)) (blocks (copy-joins-blocks joins))
          (ra (set-root parent (gethash a index))) (rb (set-root parent (gethash b index))))
     (setf (gethash (cons strength (join-sets parent ra rb)) closest)
@@ -1115,12 +1127,23 @@ the characters not judged, too few pixels left beside any other."
                            (list p d (nth-value 1 (nearest-glyph g near (* 2 alike) p)) counted)))))))
     (values nearest (nreverse not-judged))))
 
-(defun nearest-copy-p (g p d next theirs type-height type-width)
+(defparameter *backed-stroke-times* 4
+  "How many times as near as prints of one character typically come, and as
+the next print of either, two strokes alone must lie for a sign of another
+kind at one of them to tell them a copy (NEAREST-COPY-P).")
+
+(defun nearest-copy-p (g p d next theirs type-height type-width &optional backed)
   "True when the characters G and P, D apart, are copies by likeness: alike
 to half of their likeness, or each the other's nearest (THEIRS, P's nearest
 entry) twice as near as the NEXT of either; no marks without grain, pieces
 of rules (TYPE-HEIGHT and TYPE-WIDTH being the type's), or strokes alone but
-by the paper about them too."
+by the paper about them too. Strokes whose paper differs are copies still
+when a sign of another kind stands at one of them and not at the other
+\(BACKED, a function of a character, or NIL), each the other's nearest and
+*BACKED-STROKE-TIMES* as near as their likeness and as the next of either:
+a copy laid where the page was changed, its source where it was not. For
+those the value is :BACKED, so that they are told so and back no other
+sign in turn (JOIN-NEAREST-COPIES)."
   (let ((both (min (glyph-alike g) (glyph-alike p))))
     (and (or (<= d (/ both 2))
              (and theirs (eq (first theirs) g) next (third theirs) (< d (* 3/4 both))
@@ -1130,8 +1153,14 @@ by the paper about them too."
          ;; pieces of rules are no characters; strokes alone come alike by chance, and tell a copy only by the paper
          ;; about them too, each the other's nearest
          (not (and (plusp d) (or (rule-piece-p g type-height type-width) (rule-piece-p p type-height type-width))))
-         (not (and (plusp d) (or (shapeless-glyph-p g) (shapeless-glyph-p p))
-                   (not (and theirs (eq (first theirs) g) (<= (glyph-ring-distance g p) (/ both 2)))))))))
+         (or (not (plusp d))
+             (not (or (shapeless-glyph-p g) (shapeless-glyph-p p)))
+             (and theirs (eq (first theirs) g)
+                  (or (<= (glyph-ring-distance g p) (/ both 2))
+                      (let ((far (* *backed-stroke-times* d)))
+                        (and backed next (third theirs) (<= far both) (<= far next) (<= far (third theirs))
+                             (not (eq (not (funcall backed g)) (not (funcall backed p))))
+                             :backed))))))))
 
 (defparameter *uneven-counted-share* 1/4
   "How much, at least, of the ink of a typical character of their picture
@@ -1547,7 +1576,8 @@ save leaves honest prints apart (RESAVED-PAGE-P)."
               do (setf (gethash g out) p)))
     out))
 
-(defun join-nearest-copies (joins judged nearest type-height type-width dct grids stepped uneven peers)
+(defun join-nearest-copies (joins judged nearest type-height type-width dct grids stepped uneven peers
+                            &optional backed)
   "Join in JOINS the characters of NEAREST (NEAREST-COPIES) that are copies by
 likeness (NEAREST-COPY-P), on a picture too UNEVEN to judge (UNEVEN-PICTURES)
 only those far nearer still (UNEVEN-COPY-P): worth a look at most, but for ink
@@ -1557,18 +1587,21 @@ number of JPEG blocks apart on a picture once saved as a JPEG (ON-ONE-GRID-P,
 GRIDS). Join too, but on an UNEVEN picture, worth a look, those that are what
 a JPEG save with their page's steps makes of their nearest laid over them and
 of no other of their PEERS, on a page whose other characters among JUDGED a
-trial save leaves apart (RESAVED-COPIES), alike or not."
+trial save leaves apart (RESAVED-COPIES), alike or not. BACKED is as
+NEAREST-COPY-P takes it; strokes it alone tells a copy are joined apart,
+:backed, worth a look."
   (loop with resaved-copies = (resaved-copies judged nearest type-height type-width peers)
         with scales = (uneven-scales judged uneven)
         for g being the hash-keys of nearest using (hash-value (p d next counted))
         for resaved = (gethash g resaved-copies)
         for theirs = (gethash p nearest)
+        for near = (nearest-copy-p g p d next theirs type-height type-width backed)
         when (if (uneven-pair-p g p uneven)
-                 (and (nearest-copy-p g p d next theirs type-height type-width)
-                      (uneven-copy-p g (list p d next counted) theirs scales judged peers nearest))
-                 (or resaved (nearest-copy-p g p d next theirs type-height type-width)))
+                 (and near (uneven-copy-p g (list p d next counted) theirs scales judged peers nearest))
+                 (or resaved near))
           do (cond ((uneven-pair-p g p uneven) (join-copies joins g p d :strength :look :reason :uneven))
                    (resaved (join-copies joins g p d :strength :look :reason :resaved))
+                   ((eq near :backed) (join-copies joins g p d :strength :backed))
                    ((or (plusp d) (glyph-bare g) (glyph-bare p))
                     (join-copies joins g p d :strength :look))
                    ;; a JPEG keeps clean prints alike: their likeness proves nothing there
@@ -1588,6 +1621,89 @@ trial save leaves apart (RESAVED-COPIES), alike or not."
                               (list g p))
                     (join-copies joins g p d :strength :look :reason :smooth))
                    (t (join-copies joins g p d)))))
+
+(defparameter *alike-near-most* 1/4
+  "How near two prints of a picture that are not the same pixel for pixel
+must lie, as a share of how alike its prints of one shape typically are, for
+the picture to be one whose prints come alike with no grain between them
+\(PICTURES-MADE-ALIKE). See doc/measures.org.")
+
+(defparameter *alike-signs-least* 3
+  "How many signs that a picture's prints come alike it must show, at the
+least, to be one whose prints have no grain between them
+\(PICTURES-MADE-ALIKE): pairs of prints nearer than *ALIKE-NEAR-MOST*, one
+of them at the least, and groups the same pixel for pixel. See
+doc/measures.org.")
+
+(defparameter *alike-groups-least* 10
+  "At how many moves, at the least, a picture's groups of characters the same
+pixel for pixel must lie for it to be one that repeats its prints
+\(PICTURES-MADE-ALIKE), when they also hold *ALIKE-GROUPS-SHARE* of its
+characters. See doc/measures.org.")
+
+(defparameter *alike-groups-share* 1/20
+  "The share of a picture's judged characters that must lie in groups the
+same pixel for pixel for the picture to be one that repeats its prints
+\(PICTURES-MADE-ALIKE), when the groups number more than
+*ALIKE-GROUPS-LEAST*.")
+
+(defparameter *doubled-share-least* 1/12
+  "The share of a picture's columns or rows that must be the same as the one
+before them (REPEATED-PIXELS) for the picture to be one made larger by the
+nearest pixel (PICTURES-MADE-ALIKE). A picture made 11/10 times as large
+repeats one in eleven. See doc/measures.org.")
+
+(defun pictures-made-alike (judged nearest copies grids doubled)
+  "A table of the pictures of the characters JUDGED whose making lays prints
+alike, each (PICTURE . PAGE) with the sign of it. :DOUBLED is one of
+DOUBLED, the pictures whose columns or rows repeat. :NEAR is one with two
+prints not the same but nearer than *ALIKE-NEAR-MOST* of how alike its
+prints typically are (NEAREST, NEAREST-COPIES), not a whole number of JPEG
+blocks apart on a picture of GRIDS, when such pairs and its groups of
+COPIES the same pixel for pixel by a strong sign number *ALIKE-SIGNS-LEAST*
+or more together. :MANY is one whose groups the same pixel for pixel by a
+strong sign lie at more than *ALIKE-GROUPS-LEAST* moves and hold
+*ALIKE-GROUPS-SHARE* of its judged characters or more. A move is how far
+the two characters of a pair lie apart (GRID-MOVE): the letters of a word
+or a line laid again share one move and count once there, as one piece."
+  (let ((made (make-hash-table :test 'equal)) (characters (make-hash-table :test 'equal))
+        (groups (make-hash-table :test 'equal)) (moves (make-hash-table :test 'equal))
+        (held (make-hash-table :test 'equal)) (near (make-hash-table :test 'equal))
+        (partners (make-hash-table :test 'eq)))
+    (dolist (g judged) (incf (gethash (picture-key g) characters 0)))
+    (loop for (members difference nil nil strength) in copies
+          do (when (and (eq strength :strong) (zerop difference))
+               (dolist (key (remove-duplicates (mapcar #'picture-key members) :test #'equal))
+                 (incf (gethash key groups 0))
+                 (pushnew (grid-move (first members) (second members) 0 0) (gethash key moves) :test #'equal)
+                 (incf (gethash key held 0) (count key members :key #'picture-key :test #'equal)))))
+    (loop for key being the hash-keys of moves using (hash-value pieces)
+          do (when (and (> (length pieces) *alike-groups-least*)
+                        (>= (gethash key held) (* *alike-groups-share* (gethash key characters 1))))
+               (setf (gethash key made) :many)))
+    (loop for g being the hash-keys of nearest using (hash-value (p d))
+          do (when (and (plusp d) (< d (* *alike-near-most* (min (glyph-alike g) (glyph-alike p))))
+                        (not (on-one-grid-p g p grids))
+                        ;; a pair is found from each of its two characters, and counts once
+                        (not (member g (gethash p partners))))
+               (push p (gethash g partners))
+               (dolist (key (remove-duplicates (list (picture-key g) (picture-key p)) :test #'equal))
+                 (incf (gethash key near 0)))))
+    (loop for key being the hash-keys of near using (hash-value pairs)
+          do (when (>= (+ pairs (gethash key groups 0)) *alike-signs-least*)
+               (setf (gethash key made) :near)))
+    (dolist (g judged)
+      (when (member (glyph-picture g) doubled) (setf (gethash (picture-key g) made) :doubled)))
+    made))
+
+(defun copies-made-alike (copies made)
+  "COPIES, the groups COPIED-GLYPHS gathers, with every group the same pixel
+for pixel by a strong sign that holds a character of a picture of MADE
+\(PICTURES-MADE-ALIKE) made worth a look, its reason that picture's sign."
+  (dolist (group copies copies)
+    (when (and (eq (fifth group) :strong) (zerop (second group)))
+      (let ((sign (some (lambda (g) (gethash (picture-key g) made)) (first group))))
+        (when sign (setf (fifth group) :look (sixth group) sign))))))
 
 (defun bare-marks (judged bare)
   "The groups of the characters JUDGED the same pixel for pixel without grain
@@ -1632,9 +1748,11 @@ of them or more."
   "The groups of copies of STRENGTH gathered in JOINS, each ((GLYPH...)
 DIFFERENCE BLOCK ALIKE STRENGTH WHY LAID) as COPIED-GLYPHS gives them; FAINT
 and PICTURES as COPIED-GLYPHS reads them, MIDDLE the type's height on each
-picture (TYPE-HEIGHTS)."
+picture (TYPE-HEIGHTS). For STRENGTH :backed, the pairs told copies only by
+a sign of another kind at one of them: worth a look, their WHY :REWRITTEN,
+groups of their own whatever other groups their characters stand in."
   (let* ((glyphs (copy-joins-glyphs joins))
-         (parent (if (eq strength :strong) (copy-joins-strong joins) (copy-joins-look joins)))
+         (parent (copy-family joins strength))
          (closest (copy-joins-closest joins)) (blocks (copy-joins-blocks joins))
          (members (make-hash-table)))
     (loop for g in glyphs for k from 0
@@ -1649,12 +1767,13 @@ picture (TYPE-HEIGHTS)."
                                  (reduce (lambda (a b) (if (or (null a) (and b (> (third b) (third a)))) b a))
                                          group :key (lambda (g) (gethash (cons strength g) blocks)) :initial-value nil))
                             (reduce #'min group :key (lambda (g) (or (glyph-alike g) (gethash (picture-key g) faint))))
-                            strength
-                            (and (eq strength :look)
-                                 (let ((why (mapcar (lambda (g) (gethash g (copy-joins-why joins))) group)))
-                                   ;; an honest cause of likeness named in the group stands before a save
-                                   (or (find-if (lambda (w) (and w (not (eq w :resaved)))) why)
-                                       (find :resaved why))))
+                            (if (eq strength :strong) :strong :look)
+                            (case strength
+                              (:backed :rewritten)
+                              (:look (let ((why (mapcar (lambda (g) (gethash g (copy-joins-why joins))) group)))
+                                       ;; an honest cause of likeness named in the group stands before a save
+                                       (or (find-if (lambda (w) (and w (not (eq w :resaved)))) why)
+                                           (find :resaved why)))))
                             (laid-group-p group middle pictures))))))
 
 (defun read-pictures (glyphs drawn ruled)
@@ -1688,7 +1807,7 @@ them. RUNS is the runs of characters copied within black and white pages
 \(BLACK-AND-WHITE-RUNS)."
   scans copies alike pieces marks bare not-judged pictures (left 0) not-read (runs '()))
 
-(defun copied-glyphs (glyphs &key dct drawn ruled once-jpeg)
+(defun copied-glyphs (glyphs &key dct drawn ruled once-jpeg doubled backed)
   "The characters of GLYPHS, those of all the scanned pictures of a file, that
 are copies of one another, as a SCAN-READING whose SCANS, PIECES and NOT-READ
 are left for SCANS-READ to fill. Its COPIES are the groups of copies, each
@@ -1705,12 +1824,17 @@ MIDDLE), and LEFT how many strips EXACT-COPIES left out. DCT lists the pictures
 kept as JPEGs, ONCE-JPEG those kept without loss but once saved as JPEGs
 \(JPEG-HISTORY), each (PICTURE COLUMN ROW), the corner of its grid, DRAWN those
 whose blank paper strays by less than half a grey level, RULED those drawn on a
-grid by a program (READ-PICTURES). STRENGTH is :STRONG or :LOOK; DIFFERENCE the
-root of the mean squared difference of the closest pair, 0 for an exact copy;
-BLOCK the widest block found the same, (WIDTH HEIGHT INK), else NIL; WHY the
-reason a group is worth a look at most (:GRID :STAMP :JPEG :SMOOTH :FAINT
-:STEPPED :FLAT :UNEVEN :REGREYED, or :LIGHT, LIGHT-COPIES); LAID true when the
-group was laid on the pages by software."
+grid by a program (READ-PICTURES). DOUBLED lists those kept without loss whose
+columns or rows repeat, as a picture made larger by the nearest pixel has them.
+BACKED, a function of a character or NIL, is true for one a sign of another kind
+stands at (NEAREST-COPY-P). A group the same pixel for pixel on a picture whose
+making lays prints alike is worth a look at most (PICTURES-MADE-ALIKE), whatever
+told it a copy. STRENGTH is :STRONG or :LOOK; DIFFERENCE the root of the mean
+squared difference of the closest pair, 0 for an exact copy; BLOCK the widest
+block found the same, (WIDTH HEIGHT INK), else NIL; WHY the reason a group is
+worth a look at most (:GRID :STAMP :JPEG :SMOOTH :FAINT :STEPPED :FLAT :UNEVEN
+:REGREYED :REWRITTEN, :DOUBLED :NEAR :MANY, or :LIGHT, LIGHT-COPIES); LAID true
+when the group was laid on the pages by software."
   (let* ((type-height (upper-height glyphs))
          (type-width (typical-width glyphs))
          (tall (* 2 (or type-height 0)))
@@ -1733,15 +1857,19 @@ group was laid on the pages by software."
         (let ((peers (apart-peers judged uneven)) (joins (make-copy-joins glyphs)))
           (multiple-value-bind (left settled) (join-exact-copies joins grids stepped uneven)
             (multiple-value-bind (nearest not-judged) (nearest-copies judged peers settled)
-              (join-nearest-copies joins judged nearest type-height type-width dct grids stepped uneven peers)
+              (join-nearest-copies joins judged nearest type-height type-width dct grids stepped uneven peers
+                                   backed)
               (join-regreyed-copies joins even type-height type-width)
               (let* ((bare (bare-words even))
                      (marks (bare-marks even bare))
                      (told (make-hash-table :test 'eq))
                      (middle (type-heights glyphs)))
                 (dolist (group marks) (dolist (g group) (setf (gethash g told) t)))
-                (make-scan-reading :copies (append (copy-groups joins :strong faint middle pictures)
-                                                   (copy-groups joins :look faint middle pictures))
+                (make-scan-reading :copies (let ((copies (append (copy-groups joins :strong faint middle pictures)
+                                                                 (copy-groups joins :look faint middle pictures)
+                                                                 (copy-groups joins :backed faint middle pictures))))
+                                             (copies-made-alike
+                                              copies (pictures-made-alike judged nearest copies grids doubled)))
                                    :alike alike :marks marks :bare bare
                                    :not-judged (remove-if (lambda (g) (gethash g told)) not-judged)
                                    :pictures pictures :left left))))))))
@@ -2015,7 +2143,22 @@ characters' pixels let go but for those named, for the drawing
                                      :once-jpeg (loop for scan in scans
                                                       when (scan-picture-once-jpeg scan)
                                                         collect (cons (mark-object (scan-picture-mark scan))
-                                                                      (scan-picture-once-jpeg scan)))))
+                                                                      (scan-picture-once-jpeg scan)))
+                                     ;; a picture kept as a JPEG is judged on its grid of blocks
+                                     :doubled (loop for scan in scans
+                                                    for detail = (scan-picture-detail scan)
+                                                    for object = (mark-object (scan-picture-mark scan))
+                                                    when (and detail
+                                                              (>= (scan-detail-doubled detail) *doubled-share-least*)
+                                                              (not (picture-jpeg-p pdf revision object)))
+                                                      collect object)
+                                     ;; a stroke laid where a later save changed its page
+                                     :backed (let ((changed (remove-if-not
+                                                             (lambda (scan)
+                                                               (consp (cdr (assoc :rewritten
+                                                                                  (scan-picture-traces scan)))))
+                                                             scans)))
+                                               (and changed (lambda (g) (rewritten-at-p changed g))))))
              (copies (scan-reading-copies reading)))
         ;; judged: its characters differ as prints do (the gate of PICTURE-LIKENESS), and not drawn
         (dolist (scan scans)
@@ -2216,9 +2359,26 @@ in words: KEY of *SCAN-MEASURES* with its OWN value and the USUAL one. For
 pixel at X in its row Y made level."
   (round (+ y (* (or (scan-picture-tilt scan) 0) x))))
 
+(defun words-beside-words (scan words)
+  "A clause saying that WORDS, words of a line of SCAN beside the word named
+in it (OTHERS-APART), differ from the words over and under them where the
+word named does not, with the box round them in the picture and the honest
+causes of such a line."
+  (let ((m (scan-picture-mark scan))
+        (x0 (reduce #'min words :key #'word-box-x0)) (y0 (reduce #'min words :key #'word-box-y0))
+        (x1 (reduce #'max words :key #'word-box-x1)) (y1 (reduce #'max words :key #'word-box-y1)))
+    (format nil "the words over and under it are as it is, and the ~:[word~;words~] beside it (~a) ~
+                 ~:[differs~;differ~] from those over and under ~:[it~;them~] the other way: the line's ~
+                 difference lies with them. Values printed in another pass than their labels, or a column ~
+                 running into other text, give such a line"
+            (rest words) (pixels-words m x0 (scan-row scan x0 y0) x1 (scan-row scan x0 y1))
+            (rest words) (rest words))))
+
 (defun odd-word-details (scan odd)
   "For each word of ODD, (WORD WAY...) of SCAN, where it is on the page and
-in the picture and each way it is unlike the words beside it, in words."
+in the picture and each way it is unlike the words beside it, in words; and
+for a way that keeps the words beside it that stand apart in its stead, where
+those are (WORDS-BESIDE-WORDS)."
   (let ((m (scan-picture-mark scan)))
     (loop for (word . ways) in odd
           collect (destructuring-bind (x0 y0 x1 y1)
@@ -2229,11 +2389,16 @@ in the picture and each way it is unlike the words beside it, in words."
                             (round x0) (round y0)
                             (pixels-words m (word-box-x0 word) (scan-row scan (word-box-x0 word) (word-box-y0 word))
                                           (word-box-x1 word) (scan-row scan (word-box-x0 word) (word-box-y1 word)))
-                            (append (loop for (key own usual nil glyph) in ways
-                                          collect (odd-way-words key own usual word glyph m))
+                            (append (loop for (key own usual nil glyph beside) in ways
+                                          collect (odd-way-words key own usual word glyph m)
+                                          when beside collect (words-beside-words scan beside))
                                     (when (some (lambda (way) (eq (fifth way) :pair)) ways)
                                       (list (format nil "set beside the words it stands with, which stand as far apart ~
-                                                         the other way: one of them was moved or put there")))))))))
+                                                         the other way: one of them was moved or put there")))
+                                    (when (some (lambda (way) (eq (fifth way) :row)) ways)
+                                      (list (format nil "alone on its line, so set beside the words of its row, where ~
+                                                         a word written by hand or a form's printed word among ~
+                                                         typed ones stands apart too")))))))))
 
 (defparameter *odd-words-rules*
   '("A page scanned in one go has one ink, one blur and one paper throughout, and its words stand on their lines; a ~
@@ -2413,33 +2578,51 @@ for the record."
                                           (objects-at m (list (cons (scan-row scan x0 y0) (scan-row scan x0 y1)))))
              :method :pasted-on-scan))))
 
-(defun scan-word-findings (pdf revision scan)
-  "The findings of SCAN's words unlike the rest of it: its blocks of lines
-and bands of paper set apart together, each one finding for the record,
-then its other words unlike the rest, those unlike it both in how they look
-and where they sit apart from the others, worth a look at most; those of
-them in running text or boilerplate (SCAN-WORD-PLACES), and those off their
-line by the baseline alone, for the record."
+(defun scan-words-sorted (pdf revision scan)
+  "SCAN's words unlike the rest of it as their findings sort them: its blocks
+of lines and bands of paper set apart together (SCAN-AREAS), then of its
+other words, (WORD WAY...) each, those unlike it both in how they look and
+where they sit, the rest worth a look, those in running text or boilerplate
+\(SCAN-WORD-PLACES) and those off their line by the baseline alone, as six
+values: AREAS BOTH OTHER PROSE BASELINE and FIELD, those of the words that
+lie on a place worth changing."
   (multiple-value-bind (areas odd) (scan-areas (scan-picture-odd scan) (scan-picture-bands scan))
     (let* ((places (scan-word-places pdf revision scan odd))
            (prose (loop for o in odd for place in places when (eq place :prose) collect o))
            (field (loop for o in odd for place in places when (eq place :field) collect o)))
       (flet ((both-p (o) (looks-and-sits-unlike-p (cdr o) (scan-picture-paper scan)))
              (baseline-p (o) (baseline-only-p (cdr o)))
-             (prose-p (o) (member o prose :test #'eq))
-             (place (words) (and (some (lambda (o) (member o field :test #'eq)) words) :field)))
-        (let ((both (remove-if-not (lambda (o) (and (both-p o) (not (prose-p o)))) odd))
-              (other (remove-if (lambda (o) (or (both-p o) (baseline-p o) (prose-p o))) odd)))
-          (remove nil (append (loop for area in areas collect (area-finding pdf revision scan area))
-                              (list (odd-words-finding pdf revision scan both :both (place both))
-                                    (odd-words-finding pdf revision scan other :other (place other))
-                                    (odd-words-finding pdf revision scan
-                                                       (remove-if-not (lambda (o) (and (prose-p o)
-                                                                                       (not (baseline-p o))))
-                                                                      odd)
-                                                       :prose)
-                                    (odd-words-finding pdf revision scan (remove-if-not #'baseline-p odd)
-                                                       :baseline)))))))))
+             (prose-p (o) (member o prose :test #'eq)))
+        (values areas
+                (remove-if-not (lambda (o) (and (both-p o) (not (prose-p o)))) odd)
+                (remove-if (lambda (o) (or (both-p o) (baseline-p o) (prose-p o))) odd)
+                (remove-if-not (lambda (o) (and (prose-p o) (not (baseline-p o)))) odd)
+                (remove-if-not #'baseline-p odd)
+                field)))))
+
+(defun scan-look-words (pdf revision scan)
+  "The words of SCAN unlike the rest of it whose finding is worth a look
+\(SCAN-WORDS-SORTED), when any of SCAN's words keeps words beside it that
+stand apart in its stead (OTHERS-APART); else NIL."
+  (when (loop for (nil . ways) in (scan-picture-odd scan) thereis (some #'sixth ways))
+    (destructuring-bind (areas both other &rest rest) (multiple-value-list (scan-words-sorted pdf revision scan))
+      (declare (ignore areas rest))
+      (mapcar #'car (append both other)))))
+
+(defun scan-word-findings (pdf revision scan)
+  "The findings of SCAN's words unlike the rest of it (SCAN-WORDS-SORTED):
+its blocks of lines and bands of paper set apart together, each one finding
+for the record, then its other words unlike the rest, those unlike it both
+in how they look and where they sit apart from the others, worth a look at
+most; those of them in running text or boilerplate, and those off their
+line by the baseline alone, for the record."
+  (multiple-value-bind (areas both other prose baseline field) (scan-words-sorted pdf revision scan)
+    (flet ((place (words) (and (some (lambda (o) (member o field :test #'eq)) words) :field)))
+      (remove nil (append (loop for area in areas collect (area-finding pdf revision scan area))
+                          (list (odd-words-finding pdf revision scan both :both (place both))
+                                (odd-words-finding pdf revision scan other :other (place other))
+                                (odd-words-finding pdf revision scan prose :prose)
+                                (odd-words-finding pdf revision scan baseline :baseline)))))))
 
 (defparameter *copy-why-words*
   '((:grid . "a whole number of blocks of 8 by 8 pixels apart on the grid of the JPEG the page is kept as, ~
@@ -2454,7 +2637,12 @@ line by the baseline alone, for the record."
                  picture of few grey levels steps them")
     (:resaved . "one of them what a JPEG save with the page's own steps makes of the other laid over it")
     (:uneven . "on a page whose prints of one character are too unlike each other to judge it as a whole")
-    (:regreyed . "one of them the other with its greys changed by one rule, darker or lighter"))
+    (:regreyed . "one of them the other with its greys changed by one rule, darker or lighter")
+    (:rewritten . "strokes alone, one of them where a later save changed the page's picture, the other where it ~
+                   did not")
+    (:doubled . "on a page whose columns or rows repeat, as one made larger by the nearest pixel has them")
+    (:near . "on a page where prints that are not the same come nearer than a scanner's grain leaves them")
+    (:many . "on a page that repeats its prints pixel for pixel all over"))
   "Why a group of copies is named as it is (the sixth of a group COPIED-GLYPHS
 gives), in words.")
 
@@ -2510,6 +2698,26 @@ gives), in words.")
           dithering and then smoothed, wherever two prints' black and white fell alike: their characters share most ~
           of their ink grey for grey with the prints about them. A copy laid pixel for pixel on such a page is named ~
           here, with which of these holds, worth a look, never missed; a strong sign it is not.")
+   (list :look :same
+         (lambda (c) (and (eq (fifth c) :look) (member (sixth c) '(:doubled :near :many))))
+         "~:d characters of the scanned page~p are the same pixel for pixel on a page whose making lays prints ~
+          alike: prints made the same so, or copied within the scan."
+         "No scanner draws a character twice alike: its grain keeps even the nearest two prints of a page apart. A ~
+          page made larger or smaller, a black and white page written again in greys, or a page drawn by a program ~
+          and saved with loss has no grain between its prints. What strays in their ink is the making's, a JPEG's ~
+          ringing or a filter's edge, the same wherever two prints fell alike on the pixels they were made from, ~
+          and such a page holds prints the same pixel for pixel with nothing copied. Three signs of it are read ~
+          from the page and its own characters. Its columns or rows repeat, one in twelve or more the same as the ~
+          one before from end to end, as a page made larger by the nearest pixel has them. Or two of its prints ~
+          that are not the same lie nearer than a quarter of how alike its prints of one shape typically are, ~
+          where a scanner's grain would keep them apart, and such pairs and the groups the same pixel for pixel ~
+          number three or more together; pairs a whole number of blocks apart on a JPEG's grid, which the grid ~
+          explains, do not count, and one such pair beside one group the same is a copy saved again beside a ~
+          copy. Or its groups the same pixel for pixel lie at more than ten moves, one character in twenty or ~
+          more among them. A move is how far apart the two of a pair lie: the letters of a word or a line laid ~
+          again share one move and count once, so a forger's copy of a line is no such sign. Characters the same ~
+          pixel for pixel on such a page are named here, worth a look, never missed; a strong sign they are not, ~
+          since a copy laid there cannot be told from the page's own prints.")
    (list :look :same
          (lambda (c) (eq (sixth c) :light))
          "~:d characters of the scanned page~p are the same pixel for pixel, far lighter than the page's text: a ~
@@ -2605,7 +2813,8 @@ a format control of nothing.")
 only for being nearer than prints of one character are: worth a look, and
 named for no other reason (*COPY-WHY-WORDS*)."
   (not (or (eq (fifth group) :strong)
-           (member (sixth group) '(:stamp :faint :stepped :flat :light :resaved :uneven :regreyed)))))
+           (member (sixth group)
+                   '(:stamp :faint :stepped :flat :light :resaved :uneven :regreyed :doubled :near :many)))))
 
 (defparameter *near-pairs-page-most* 5
   "The most groups of characters near one another (NEAR-COPY-P) a page may
@@ -2914,33 +3123,44 @@ left unread, or fewer than *SCAN-READ-LEAST* of those its ink holds."
 (defun near-twin-findings (revision scans)
   "The findings of the scanned pictures of SCANS that show the page of one
 read before them again, their pixels a little changed (NEAR-TWIN): for the
-record when every character of it lies as the first picture's does, worth a
-look when some do not, where the two differ named."
+record when every character and mark of it lies as the first picture's does,
+worth a look when some do not, where the two differ named."
   (loop for scan in scans
         for near = (scan-picture-near scan)
         for twin = (scan-picture-twin scan)
         when near
-          collect (destructuring-bind (count differs) near
+          collect (destructuring-bind (count differs marks) near
                     (let ((page (1+ (page-index (scan-picture-page scan))))
-                          (first (1+ (page-index (scan-picture-page twin)))))
-                      (found (if differs :look :record)
-                             (if differs
+                          (first (1+ (page-index (scan-picture-page twin))))
+                          (boxes (append differs
+                                         (mapcar (lambda (m) (list (ink-mark-x0 m) (ink-mark-y0 m)
+                                                                   (ink-mark-x1 m) (ink-mark-y1 m)))
+                                                 marks))))
+                      (found (if boxes :look :record)
+                             (if boxes
                                  (format nil "The scanned page ~d shows page ~d again, its pixels a little changed, ~
-                                              but for ~:d of its ~:d characters, which differ from page ~d's at ~
-                                              their place, from ~d,~d to ~d,~d in its pixels."
-                                         page first (length differs) count first
-                                         (reduce #'min differs :key #'first) (reduce #'min differs :key #'second)
-                                         (reduce #'max differs :key #'third) (reduce #'max differs :key #'fourth))
+                                              but for ~{~a~^ and ~}, which differ from page ~d's at their place, ~
+                                              from ~d,~d to ~d,~d in its pixels."
+                                         page first
+                                         (append (and differs (list (format nil "~:d of its ~:d characters"
+                                                                            (length differs) count)))
+                                                 (and marks (list (format nil "~:d mark~:p as large as a signature ~
+                                                                               or a stamp"
+                                                                          (length marks)))))
+                                         first
+                                         (reduce #'min boxes :key #'first) (reduce #'min boxes :key #'second)
+                                         (reduce #'max boxes :key #'third) (reduce #'max boxes :key #'fourth))
                                  (format nil "The scanned page ~d shows page ~d again, its pixels a little changed: ~
                                               its characters were checked for copies and grain on page ~d."
                                          page first first))
                              :rule (concatenate 'string "A page kept twice, decoded by another program or saved "
-                                                        "again, keeps its characters where they were and nearly the "
-                                                        "same, pixel for pixel; two scans of a page do not. Its "
-                                                        "characters are checked once, on the first, as they would "
-                                                        "all be copies of one another else. Characters that differ "
-                                                        "from the first's at their place were changed on one of the "
-                                                        "two.")
+                                                        "again, keeps its characters and marks where they were "
+                                                        "and nearly the same, pixel for pixel; two scans of a page "
+                                                        "do not. Its characters are checked once, on the first, as "
+                                                        "they would all be copies of one another else, and of its "
+                                                        "marks only those unlike the first's are set beside the "
+                                                        "others. Characters or marks that differ from the first's "
+                                                        "at their place were changed on one of the two.")
                              :revision (revision-index revision) :page page
                              :objects (remove nil (list (mark-object (scan-picture-mark scan))
                                                         (mark-object (scan-picture-mark twin)))))))))

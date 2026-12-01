@@ -448,8 +448,7 @@ loss since is searched: paper copied after that save is the same pixel for
 pixel, and the blocks of flat paper the save repeats lie at the whole-block
 shifts COPIED-PAPER leaves out."
   (unless (picture-lossy-p pdf revision mark)
-    (handler-case (values (copied-paper grey width height words tilt level))
-      ((or error storage-condition) (condition) condition))))
+    (found-or-condition (lambda () (values (copied-paper grey width height words tilt level))))))
 
 (defun check-copied-paper (pdf revision)
   "The scanned pages of REVISION of PDF whose paper is alike pixel for pixel

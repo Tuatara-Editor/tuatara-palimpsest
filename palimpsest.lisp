@@ -18,7 +18,7 @@ octets alone."))
  '("pdftoppm" "reads fax (CCITT) and JBIG2 pictures" :install "install poppler-utils (poppler)"))
 
 (dolist (file '("groups" "pdf" "shut-in" "content" "covers" "findings" "metadata" "producers" "structure"
-                "page-checks" "objects" "signatures" "widths" "pixels" "marks" "unlike" "copies" "pieces" "local"
-                "resolution" "methods" "jpeg" "credentials" "generated" "copied" "layers" "chat" "figures"
+                "page-checks" "objects" "signatures" "widths" "pixels" "marks" "unlike" "copies" "pieces" "turned"
+                "local" "resolution" "methods" "jpeg" "credentials" "generated" "copied" "layers" "chat" "figures"
                 "reference" "picture" "dates" "header" "report" "draw" "shapes" "repeats" "checks" "install"))
   (load-package-file (format nil "~a.lisp" file)))

@@ -452,10 +452,18 @@ and its text under a point tall."
                   (format nil "Page ~d holds text too small to read (under 1 pt): ~s." p (marks-text tiny 120))
                   "Text smaller than a point cannot be read on the page." tiny :method :hidden-text :kind :hidden))))
 
+(defparameter *appended-marks-listed* 6
+  "How many of the things a content stream appended in a later save draws are
+listed with their places in its finding (CHECK-CONTENT-STREAMS).")
+
 (defun check-content-streams (check)
   "Add to CHECK, when its page draws from more than one content stream, a
 finding saying so: worth a look when one was appended in a later save,
-else for the record."
+else for the record. The first *APPENDED-MARKS-LISTED* things an appended
+stream draws, itself or through the forms it draws, are listed with the
+object whose operators draw each and where it is on the page, and how many
+more there are. Things drawn alike by one object are listed once, with how
+many times."
   (let* ((pdf (page-check-pdf check)) (revision (page-check-revision check)) (page (page-check-page check))
          (p (page-check-number check)) (contents (page-contents page)))
     (when (> (length contents) 1)
@@ -468,6 +476,27 @@ else for the record."
                      :rule (format nil "A page's /Contents may be an array of streams drawn one after another; a ~
                                         stream added in a later save draws over what was there.")
                      :revision (revision-index revision) :page p :objects contents
+                     :details (and late
+                                   (let* ((first (reduce #'min written))
+                                          (appended (loop for w in written for stream from 0
+                                                          when (> w first) collect stream))
+                                          (seen (make-hash-table :test 'equal))
+                                          (drawn '()))
+                                     ;; each line once, with how many times it is drawn, in drawing order
+                                     (loop for m across (page-check-marks check)
+                                           when (member (mark-stream m) appended)
+                                             do (let* ((line (format nil "object ~d draws ~a" (mark-source m)
+                                                                     (mark-words page m)))
+                                                       (entry (gethash line seen)))
+                                                  (if entry
+                                                      (incf (cdr entry))
+                                                      (push (setf (gethash line seen) (cons line 1)) drawn))))
+                                     (setf drawn (nreverse drawn))
+                                     (let ((more (reduce #'+ (nthcdr *appended-marks-listed* drawn) :key #'cdr)))
+                                       (append (loop for (line . times) in drawn repeat *appended-marks-listed*
+                                                     collect (format nil "~a~@[, ~:d times~]" line
+                                                                     (and (> times 1) times)))
+                                               (and (plusp more) (list (format nil "and ~:d more" more)))))))
                      :evidence (loop for c in contents for w in written
                                      append (cons (format nil "content stream object ~d, written in revision ~d" c
                                                           (1+ w))

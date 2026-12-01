@@ -46,6 +46,41 @@ copied (SAME-SCAN-PLACE-P), as (APART . SAMPLES): SAMPLES grey levels evenly
 round the box APART pixels outside its ink. A copy pasted with a patch of its
 paper seldom reaches so far.")
 
+(defparameter *page-ink-cells* 512
+  "The most cells across or down the ink of a scanned picture is summed up in
+\(PAGE-INK-OF), each cell 8 pixels square or more.")
+
+(defstruct (page-ink (:copier nil) (:predicate nil))
+  "The ink of a scanned picture summed up coarsely (PAGE-INK-OF), words, rules
+and marks alike: CELLS, how much of each cell is ink, 0 for none to 255 for
+all of it, ACROSS by DOWN of them a row at a time, each CELL pixels square, of
+a picture WIDTH by HEIGHT pixels."
+  cells (across 0) (down 0) (cell 8) (width 0) (height 0))
+
+(defun page-cell-size (width height)
+  "How many pixels square a cell of the PAGE-INK of a picture WIDTH by HEIGHT
+is (*PAGE-INK-CELLS*)."
+  (max 8 (ceiling (max width height) *page-ink-cells*)))
+
+(defun page-ink-of (grey width height level)
+  "The PAGE-INK of the scanned picture GREY (WIDTH by HEIGHT, its ink darker
+than LEVEL). The time grows with the pixels of the picture."
+  (declare (type grey-pixels grey) (type fixnum width height level))
+  (let* ((cell (page-cell-size width height)) (across (ceiling width cell)) (down (ceiling height cell))
+         (counts (make-array (* across down) :element-type 'fixnum :initial-element 0))
+         (cells (make-array (* across down) :element-type '(unsigned-byte 8))))
+    (declare (type fixnum cell across down))
+    (dotimes (y height)
+      (let ((row (* (floor y cell) across)) (at (* y width)))
+        (declare (type fixnum row at) (optimize speed))
+        (dotimes (x width)
+          (when (< (aref grey (+ at x)) level) (incf (aref counts (+ row (floor x cell))))))))
+    (dotimes (j down)
+      (dotimes (i across)
+        (let ((pixels (* (- (min width (* (1+ i) cell)) (* i cell)) (- (min height (* (1+ j) cell)) (* j cell)))))
+          (setf (aref cells (+ (* j across) i)) (floor (* 255 (aref counts (+ (* j across) i))) pixels)))))
+    (make-page-ink :cells cells :across across :down down :cell cell :width width :height height)))
+
 (defstruct (ink-mark (:copier nil) (:predicate nil))
   "A mark of a scanned picture larger than its type, as a signature, a stamp
 or a seal is (SCAN-INK-MARKS). SCAN is the SCAN-PICTURE it is on. X0 Y0 X1
@@ -60,8 +95,9 @@ grey levels of its paper round it (*MARK-RING*), -1 off the picture. LOSSY
 is true when its picture is kept as a JPEG or a JPEG 2000, or was once saved
 as a JPEG. SOURCE is the name of the file it is in, for the marks of several
 files set beside one another (COMPARED-FILES), and PLACE where it is in that
-file, in words (MARK-PLACE-WORDS), kept when its scan is not."
-  scan x0 y0 x1 y1 pixels (across 0) (level 0) (ink 0) (middle '(0 . 0)) coarse ring lossy source place)
+file, in words (MARK-PLACE-WORDS), kept when its scan is not. SHEET is the
+PAGE-INK of its picture, one for all the marks of a picture, or NIL."
+  scan x0 y0 x1 y1 pixels (across 0) (level 0) (ink 0) (middle '(0 . 0)) coarse ring lossy source place sheet)
 
 (defun ink-cells (grey width height level words type)
   "The ink of the scanned picture GREY (WIDTH by HEIGHT, its ink darker than
@@ -239,10 +275,11 @@ picture without type to measure by."
                                            (* (- (svref box 2) (svref box 0)) (- (svref box 3) (svref box 1)))))))
                               boxes)
                              #'> :key (lambda (box) (svref box 4)))))
-            (loop for box in kept
+            (loop with sheet = (and kept (page-ink-of grey width height level))
+                  for box in kept
                   for mark = (mark-cut grey width height level cells parent across box)
                   when mark
-                    do (setf (ink-mark-lossy mark) lossy)
+                    do (setf (ink-mark-lossy mark) lossy (ink-mark-sheet mark) sheet)
                     and collect mark into marks
                   while (< (length marks) *marks-page-most*)
                   finally (return marks))))))))

@@ -15,7 +15,8 @@
 
 (defstruct (trace-region (:copier nil) (:predicate nil))
   "A region of a scanned picture whose traces of a JPEG save fall short of
-the rest of the page's (LOCAL-TRACES). KIND is :LATTICE, a picture kept
+the rest of the page's (LOCAL-TRACES), or that a later save changed
+\(PICTURE-CHANGES, kind :REWRITTEN). KIND is :LATTICE, a picture kept
 without loss whose blocks were once a JPEG's (LATTICE-TILES), or
 :REQUANTISED, a JPEG saved twice whose blocks show the first save's steps
 \(REQUANTISED-TILES), or :FLAT, paper with far less grain than the page's,
@@ -42,12 +43,13 @@ all of its tiles together.")
 (defun trace-regions (counts sums deviation tiles-across x0 y0 kind
                       &key (rate (/ (reduce #'+ sums) (max 1 (reduce #'+ counts)))) (least *trace-tile-least*))
   "The regions of a page cut into tiles (*TRACE-TILE*), TILES-ACROSS to a
-row, the first at pixel X0, Y0, whose measure falls short of the page's.
+row, the first at pixel X0, Y0, whose measure stands apart from the page's.
 COUNTS and SUMS hold, for each tile, how many values were measured and
 their sum; DEVIATION, called with the page's RATE, a count and a sum, says
-how many standard deviations that sum stands from what the rate gives for
-so many values, more being further on the side that falls short. RATE is
-the sum of SUMS over the sum of COUNTS unless given. A tile of 4 values or
+how far that sum stands from what the rate gives for so many values, in
+the measure's own units (standard deviations, or times as far as is
+typical), more being further on the side that tells. RATE is the sum of
+SUMS over the sum of COUNTS unless given. A tile of 4 values or
 more standing LEAST or more (*TRACE-TILE-LEAST* unless given) joins its
 neighbours that do, across and down and on the slant; each region so joined
 is judged on the counts and sums of all its tiles together. As
@@ -463,27 +465,36 @@ NIL when it holds none."
             (and data (member why '("/DCTDecode" "/DCT") :test #'equal)
                  (third (multiple-value-list (jpeg-tables data)))))))))
 
-(defun local-traces (pdf revision numbers grey width height colours once words level)
-  "The local traces of the scanned picture of REVISION kept as the objects
-NUMBERS, more than one for strips joined, top first, whose pixels are GREY
-\(WIDTH by HEIGHT, in COLOURS as PICTURE-GREY gives them), whose WORDS are
-WORD-BOXes and whose ink is darker than LEVEL. As a list of two entries,
-each (KIND . FOUND), each measured on its own so that one failing leaves
-the other standing:
+(defun rewritten-trace (pdf revision mark page grey width height)
+  "The entry (:REWRITTEN . FOUND) of a scanned picture's local traces
+\(LOCAL-TRACES): the picture MARK draws on PAGE of REVISION, its pixels
+GREY (WIDTH by HEIGHT), set beside the pictures its page drew before
+\(PICTURE-CHANGES), or the condition comparing them failed with."
+  (cons :rewritten (found-or-condition (lambda () (picture-changes pdf revision mark page grey width height)))))
+
+(defun local-traces (pdf revision mark page grey width height colours once words level)
+  "The local traces of the scanned picture MARK draws on PAGE of REVISION,
+joined from strips or not, whose pixels are GREY (WIDTH by HEIGHT, in
+COLOURS as PICTURE-GREY gives them), whose WORDS are WORD-BOXes and whose
+ink is darker than LEVEL. As a list of three entries, each (KIND . FOUND),
+each measured on its own so that one failing leaves the others standing:
 - :JPEG, the regions lacking the traces of a JPEG save the rest of it
   carries (JPEG-TRACES);
 - :FLAT, its regions of paper painted over (FLAT-REGIONS), or :CROWDED when
-  the page's smooth paper lies all over it and it was not judged.
-FOUND is a list of TRACE-REGIONs, the furthest first, at most
-*TRACE-REGIONS-MOST*; or, when measuring failed on what the picture holds,
-the condition, so that the check is said not to have finished
-\(CHECK-LOCAL-TRACES)."
-  (flet ((guarded (measure)
-           (handler-case (let ((found (funcall measure)))
-                           (if (listp found) (subseq found 0 (min (length found) *trace-regions-most*)) found))
-             ((or error storage-condition) (condition) condition))))
-    (list (cons :jpeg (guarded (lambda () (jpeg-traces pdf revision numbers grey width height colours once))))
-          (cons :flat (guarded (lambda () (flat-regions grey width height level words)))))))
+  the page's smooth paper lies all over it and it was not judged;
+- :REWRITTEN, the picture set beside those its page drew before the save
+  that wrote it, as PICTURE-CHANGES gives them (REWRITTEN-TRACE).
+For the first two FOUND is a list of TRACE-REGIONs, the furthest first, at
+most *TRACE-REGIONS-MOST*. For each, when measuring failed on what the
+picture holds, it is the condition, so that the check is said not to have
+finished (CHECK-LOCAL-TRACES)."
+  (flet ((regions (measure)
+           (let ((found (found-or-condition measure)))
+             (if (listp found) (subseq found 0 (min (length found) *trace-regions-most*)) found))))
+    (list (cons :jpeg (regions (lambda ()
+                                 (jpeg-traces pdf revision (mark-objects mark) grey width height colours once))))
+          (cons :flat (regions (lambda () (flat-regions grey width height level words))))
+          (rewritten-trace pdf revision mark page grey width height))))
 
 (defun jpeg-traces (pdf revision numbers grey width height colours once)
   "The regions of the scanned picture LOCAL-TRACES is given that lack the
@@ -547,10 +558,41 @@ strips are so only when they share one table. Others have none."
                             "same sign honestly; so do correction fluid, a glossy label or a flash's glare, which "
                             "clip to white, and a page whose paper was made white in parts.")
      "its paper strays ~,2f grey levels from its mean, the page's ~,2f, ~,1f times less"
-     :painted-over))
+     :painted-over)
+    (:rewritten
+     ("differs from the picture the page drew before" "differ from the picture the page drew before")
+     #.(concatenate 'string "A later save that writes a page's picture again leaves the pictures it replaced in "
+                            "the file. Saved again unchanged, two of them differ by what the save's rounding "
+                            "makes, little on blank paper and more where ink lies; a tile far further apart "
+                            "than the page's tiles of like content typically lie was changed between the saves. A "
+                            "page number, a Bates number or a filing stamp burnt into the page, a blanking, a "
+                            "scanning program that whitens borders and punch holes or takes specks off, and a "
+                            "page that now draws another sheet of the same form change it honestly; so does "
+                            "the same sheet scanned again, which is told by its grain and said for the record.")
+     "~,1f times as far from that picture as tiles of like content typically lie"
+     :picture-editor))
   "For each kind of TRACE-REGION: what it shows, in words, said of one region
 and of several; the rule; the detail of its measure, given its own, the
-page's and its score; and the way of editing it tells of (*METHODS*).")
+page's and its score (for :REWRITTEN its score alone); and the way of
+editing it tells of (*METHODS*).")
+
+(defun trace-region-detail (mark region width height &optional more)
+  "The line of REGION, a TRACE-REGION of the picture MARK draws (WIDTH by
+HEIGHT), in a finding's details: its place, its measure in words
+\(*TRACE-REGION-WORDS*), how many tiles it holds, and MORE, further words,
+when given."
+  (format nil "~a: ~?, over ~d tile~:p of ~d by ~d pixels~@[; ~a~]"
+          (pixels-place mark (trace-region-x0 region) (trace-region-y0 region) (trace-region-x1 region)
+                        (trace-region-y1 region) width height)
+          (fourth (assoc (trace-region-kind region) *trace-region-words*))
+          (let ((own (trace-region-own region)) (usual (trace-region-usual region))
+                (score (trace-region-score region)))
+            (case (trace-region-kind region)
+              (:requantised (list (* 100 own) (* 100 usual) score))
+              (:flat (list (sqrt own) (sqrt usual) (sqrt score)))
+              (:rewritten (list score))
+              (t (list own usual score))))
+          (trace-region-tiles region) *trace-tile* *trace-tile* more))
 
 (defun strip-table-findings (pdf revision)
   "For each scanned page of REVISION joined from strips kept as JPEGs
@@ -590,6 +632,534 @@ told too."
                          :evidence (pictures-evidence pdf revision (mapcar (lambda (s) (mark-object (first s))) odd))
                          :method :piece-laid-in)))
 
+;;; A page's picture written again in a later save
+;;;
+;;; A later save that writes a page's picture again leaves the pictures it
+;;; replaced in the file. Saved again unchanged, two of them differ by what
+;;; the save's rounding makes: little on blank paper, more where ink lies.
+;;; Edited in between, they differ far more where the edit lies. So each
+;;; tile is set beside the tiles of like content on its own page, ink
+;;; beside ink and paper beside paper.
+
+(defparameter *rewritten-times* 4
+  "How many times as far apart as tiles of like content typically lie a
+tile of a page's picture written again in a later save must lie from a
+picture the page drew before for a save to have changed it
+\(PICTURE-REGIONS). See doc/measures.org.")
+
+(defparameter *rewritten-least* 1
+  "The least taken for how far apart tiles of like content of a page's
+picture written again and a picture it replaced typically lie, in grey
+levels (PICTURE-REGIONS): a save without loss leaves them the same, and
+rounding alone moves a pixel by one.")
+
+(defparameter *rewritten-spreads* '(2 4 8 16 32 48 64)
+  "The grey levels that part the tiles of a picture by how far their pixels
+stray from their mean (PICTURE-REGIONS): blank paper, its grain, the edge of
+a word, light ink and heavy. A save moves ink further than paper, so a tile
+is set beside tiles of its own kind.")
+
+(defparameter *rewritten-ink-spread* 16
+  "How far, at least, in grey levels, the pixels of a tile stray from their
+mean for the tile to hold ink (PICTURE-REGIONS). Tiles of ink are never
+taken together with tiles of paper.")
+
+(defparameter *rewritten-alike-least* 32
+  "How many tiles of one kind, at least, say how far apart tiles of that
+kind typically lie (PICTURE-REGIONS); a kind holding fewer is taken together
+with the kinds next to it, ink with ink and paper with paper, and where
+those hold fewer too, its tiles are not judged.")
+
+(defparameter *rewritten-reach* 5
+  "How many pixels each way a save's move of a page's picture is looked for
+\(PICTURE-SHIFT). A picture moved fewer is laid back over the picture it
+replaced; one that lies nearest at the end of the reach was moved further,
+and is not.")
+
+(defparameter *rewritten-weak-times* 6
+  "How many times as far apart as is typical of its kind a region of a
+page's picture written again must lie to count however many such regions
+the page holds (PICTURE-REGIONS). Regions nearer than that, just over
+*REWRITTEN-TIMES*, count only where the two pictures hold no more than
+*REWRITTEN-WEAK-MOST* of them. See doc/measures.org.")
+
+(defparameter *rewritten-weak-most* 2
+  "How many regions just over *REWRITTEN-TIMES* two pictures of a page may
+hold for them to tell of a place (PICTURE-REGIONS). More, scattered over
+the page, are what a coarse save or another exposure leaves.")
+
+(defparameter *rewritten-grain-kept* 1/8
+  "How much of the earlier picture's grain, at least, the paper of a page's
+picture written again must keep for the two to be one capture of the sheet
+\(PICTURE-REGIONS): by how much either grain follows the other, pixel for
+pixel. A sheet scanned again has grain of its own that follows the earlier
+by nothing; a coarse save's is what it made of the earlier. See
+doc/measures.org.")
+
+(defparameter *rewritten-sample* 256
+  "How many tiles holding ink, at most, are laid over the earlier picture at
+every shift to tell how far a save moved the page (PICTURE-SHIFT).")
+
+(defparameter *rewritten-agree-least* 2/3
+  "The least share of the sampled tiles of ink that must lie nearest the
+earlier picture at one and the same shift for two pictures of a page to be
+set side by side (PICTURE-REGIONS). Fewer, and their ink does not lie where
+the earlier picture's does: a page scanned again, turned or drawn anew,
+which tells of no place. See doc/measures.org.")
+
+(defparameter *rewritten-pixels-most* 100000000
+  "How many pixels of earlier pictures, at most, are read to set a page's
+picture written again beside those it replaced (PICTURES-BEFORE): the
+latest of them and the first are read first.")
+
+(defun pictures-before (pdf revision mark page width height)
+  "The scanned pictures PAGE drew in the saves before the one that wrote the
+picture MARK draws in REVISION (WIDTH by HEIGHT pixels), each (MARK REVISION
+BY-PLACE), the latest first: each picture once, however many saves kept it.
+The page is followed by its object's number, so that a page put in or moved
+by a save is not taken for another. Where an earlier save holds no such
+page, but at the page's place one that the later save no longer has, that
+one is taken, BY-PLACE true: a page taken out and put in again by one save.
+The list ends where neither is found, or the page drew no scanned picture
+\(SCAN-PICTURE-P) or more than one. Where reading them all would take more
+than *REWRITTEN-PIXELS-MOST* pixels, the latest and the first are kept and
+those between left out. NIL for a picture written in the first save or
+joined from strips. Each step reads one page of an earlier revision."
+  (let ((written (and (null (mark-strips mark)) (written-in pdf revision (mark-object mark)))) (out '()))
+    (when written
+      (loop with r = (1- (revision-index written))
+            with number = (page-number page) and index = (page-index page)
+            with later = (mapcar #'page-number (pages-of pdf revision))
+            while (>= r 0)
+            do (let* ((before (aref (pdf-revisions pdf) r))
+                      (pages (pages-of pdf before))
+                      (same (find number pages :key #'page-number))
+                      (old (or same
+                               (let ((there (nth index pages)))
+                                 (and there (not (member (page-number there) later)) there))))
+                      (scans (and old (loop for m across (marks-of pdf before old)
+                                            when (scan-picture-p old m) collect m)))
+                      (wrote (and scans (null (rest scans)) (written-in pdf before (mark-object (first scans))))))
+                 (unless wrote (return))
+                 (push (list (first scans) before (not same)) out)
+                 (setf r (1- (revision-index wrote)) number (page-number old) index (page-index old)
+                       later (mapcar #'page-number pages)))))
+    (let ((out (nreverse out)) (most (max 2 (floor *rewritten-pixels-most* (max 1 (* width height))))))
+      (if (> (length out) most)
+          (append (subseq out 0 (1- most)) (last out))
+          out))))
+
+(defun picture-shift (grey was width spreads across)
+  "By how many pixels across and down the picture GREY lies moved against
+WAS, a picture of its size (WIDTH across), whose tiles' pixels stray by
+SPREADS, ACROSS tiles to a row (TILES-APART): as three values, the shift
+across, the shift down, and the share of the tiles sampled that lie nearest
+at that shift. Up to *REWRITTEN-SAMPLE* tiles holding ink
+\(*REWRITTEN-INK-SPREAD*), spread over the page and none at its edge, are
+laid over GREY at every shift of *REWRITTEN-REACH* pixels or fewer each way;
+the shift is the one at which they lie nearest taken together, the lesser
+shift of two as near. A tile lies nearest at that shift when it lies there
+within a quarter of its own least distance: a tile of a rule lies as near at
+every shift along the rule, give or take what a save's rounding makes, and
+so agrees with the page's. NIL when fewer than *REWRITTEN-ALIKE-LEAST* tiles
+hold ink."
+  (declare (type grey-pixels grey was) (type fixnum width across))
+  (let* ((tile *trace-tile*) (reach *rewritten-reach*) (side (1+ (* 2 reach)))
+         (down (floor (length spreads) (max 1 across)))
+         (inked (loop for k below (length spreads)
+                      when (and (>= (aref spreads k) *rewritten-ink-spread*)
+                                (< 0 (mod k across) (1- across)) (< 0 (floor k across) (1- down)))
+                        collect k)))
+    (declare (type fixnum tile reach side down))
+    (when (>= (length inked) *rewritten-alike-least*)
+      (let* ((step (max 1 (floor (length inked) *rewritten-sample*)))
+             (sampled (loop for k in inked by (lambda (rest) (nthcdr step rest))
+                            repeat *rewritten-sample* collect k))
+             (apart (make-array (* (length sampled) side side) :element-type 'fixnum :initial-element 0))
+             (totals (make-array (* side side) :initial-element 0)))
+        (loop for k in sampled for i from 0
+              do (let ((x0 (* tile (mod k across))) (y0 (* tile (floor k across))))
+                   (declare (type fixnum x0 y0))
+                   (dotimes (j (* side side))
+                     (let ((dx (- (mod j side) reach)) (dy (- (floor j side) reach)) (sum 0))
+                       (declare (type fixnum dx dy sum))
+                       (loop for y from y0 below (+ y0 tile)
+                             do (loop for x from x0 below (+ x0 tile)
+                                      do (let ((d (- (aref grey (+ (* (+ y dy) width) x dx))
+                                                     (aref was (+ (* y width) x)))))
+                                           (incf sum (* d d)))))
+                       (setf (aref apart (+ (* i side side) j)) sum)
+                       (incf (svref totals j) sum)))))
+        (flet ((far (j) (+ (abs (- (mod j side) reach)) (abs (- (floor j side) reach)))))
+          (let ((best 0))
+            (dotimes (j (* side side))
+              (when (or (< (svref totals j) (svref totals best))
+                        (and (= (svref totals j) (svref totals best)) (< (far j) (far best))))
+                (setf best j)))
+            (values (- (mod best side) reach) (- (floor best side) reach)
+                    (/ (loop for i below (length sampled)
+                             count (<= (* 4 (aref apart (+ (* i side side) best)))
+                                       (* 5 (loop for j below (* side side)
+                                                  minimize (aref apart (+ (* i side side) j))))))
+                       (length sampled)))))))))
+
+(defun tiles-apart (grey was width height dx dy)
+  "For each tile (*TRACE-TILE*) of WAS, a picture WIDTH by HEIGHT, set beside
+GREY, a picture of its size laid DX pixels across and DY down from it, as
+five values. Three are vectors of double-floats: the sum of the squared
+differences of their pixels; how far GREY's pixels stray there from their
+mean, the root of their mean squared difference from it; and how far WAS's
+do. The fourth is how many tiles lie across (TILE-GRID). The fifth, a
+vector of double-floats, is how the two stray together there: the mean of
+the products of how far each pixel of the two lies from its tile's mean. A
+pixel GREY does not hold there counts as the same. One pass over the pixels
+of both."
+  (declare (type grey-pixels grey was) (type fixnum width height dx dy))
+  (multiple-value-bind (across down) (tile-grid width height 0 0)
+    (let* ((tile *trace-tile*) (area (* tile tile)) (n (* across down))
+           (apart (make-array n :element-type 'double-float :initial-element 0d0))
+           (spreads (make-array n :element-type 'double-float :initial-element 0d0))
+           (was-spreads (make-array n :element-type 'double-float :initial-element 0d0))
+           (together (make-array n :element-type 'double-float :initial-element 0d0)))
+      (declare (type fixnum tile area across down n))
+      (flet ((spread (total squares)
+               (sqrt (/ (max 0 (- (* area squares) (* total total))) (float (* area area) 1d0)))))
+        (dotimes (ty down)
+          (job-check-stop)
+          (dotimes (tx across)
+            (let* ((x0 (* tx tile)) (y0 (* ty tile)) (sum 0) (total 0) (squares 0) (was-total 0) (was-squares 0)
+                   (products 0)
+                   ;; the whole tile lies within GREY once moved: no pixel of it need be asked
+                   (inside (and (<= 0 (+ x0 dx)) (<= (+ x0 dx tile) width)
+                                (<= 0 (+ y0 dy)) (<= (+ y0 dy tile) height))))
+              (declare (type fixnum x0 y0 sum total squares was-total was-squares products))
+              (loop for y of-type fixnum from y0 below (+ y0 tile)
+                    do (loop for x of-type fixnum from x0 below (+ x0 tile)
+                             do (let* ((old (aref was (+ (* y width) x)))
+                                       (new (if (or inside (and (< -1 (+ x dx) width) (< -1 (+ y dy) height)))
+                                                (aref grey (+ (* (+ y dy) width) x dx))
+                                                old))
+                                       (d (- new old)))
+                                  (declare (type fixnum old new d))
+                                  (incf sum (* d d)) (incf total new) (incf squares (* new new))
+                                  (incf was-total old) (incf was-squares (* old old)) (incf products (* old new)))))
+              (let ((k (+ (* ty across) tx)))
+                (setf (aref apart k) (float sum 1d0)
+                      (aref spreads k) (spread total squares)
+                      (aref was-spreads k) (spread was-total was-squares)
+                      (aref together k) (/ (- (* area products) (* total was-total)) (float (* area area) 1d0))))))))
+      (values apart spreads was-spreads across together))))
+
+(defun picture-regions (grey was width height)
+  "The regions in which GREY, a page's picture written again (WIDTH by
+HEIGHT), lies further from WAS, a picture of the same size the page drew
+before, than a save's rounding takes it: TRACE-REGIONs of kind :REWRITTEN,
+the furthest first. GREY is first laid back over WAS where a save moved it
+\(PICTURE-SHIFT). The tiles (TILES-APART) are parted into kinds by how far
+the pixels stray in them, in whichever of the two they stray further
+\(*REWRITTEN-SPREADS*). How far apart the tiles of a kind typically lie is
+the distance nine tenths of its steady tiles lie nearer than, those within
+a step of that kind in both pictures, *REWRITTEN-LEAST* at least, so that
+tiles a save turned from paper into ink or back do not say what is typical
+of ink; a kind of fewer than *REWRITTEN-ALIKE-LEAST* such tiles is taken
+together with the kinds next to it, ink (*REWRITTEN-INK-SPREAD*) with ink
+and paper with paper, and is not judged where those hold fewer too. A tile
+*REWRITTEN-TIMES* as far apart as is typical of its kind, or more, is
+changed, and changed tiles are joined (TRACE-REGIONS). A region's SCORE is
+how many times as far apart as typical its tiles lie, OWN the mean square
+of that, USUAL 1. Regions nearer than *REWRITTEN-WEAK-TIMES* are left out
+where there are more than *REWRITTEN-WEAK-MOST* of them, those of one tile
+and the wider ones counted apart. Six values: the regions; true for two
+pictures that cannot be set side by side, with no region, where the shift
+lies at the end of its reach or fewer than *REWRITTEN-AGREE-LEAST* of the
+tiles sampled lie nearest at it; the shift taken, (ACROSS DOWN); how many
+tiles of ink were not judged; true for another capture of the sheet, scanned
+again; and the regions left out. Another capture is one whose ink was
+moved by the save (a shift other than none), a second scan never lying
+where the first did, and whose grain is its own: over
+*REWRITTEN-ALIKE-LEAST* tiles of bare paper or more (straying
+*REWRITTEN-LEAST* or more and no further than half again the middle of the
+page's tiles under half *REWRITTEN-INK-SPREAD*, and half of those tiles or
+more), neither grain keeps *REWRITTEN-GRAIN-KEPT* of the other, and the
+later is no fainter than half the earlier. Grain alone is in an editor's
+hands: with the ink where it was, the regions stay. One pass over the
+pixels of both, a second where the picture was moved, then a step for each
+tile."
+  (multiple-value-bind (apart moved spreads across together) (tiles-apart grey was width height 0 0)
+    (multiple-value-bind (dx dy share) (picture-shift grey was width spreads across)
+      (if (and dx (or (= (max (abs dx) (abs dy)) *rewritten-reach*)
+                      (and share (< share *rewritten-agree-least*))))
+          (values '() t)
+          (progn
+            ;; a picture the save moved is set beside the earlier one again where it lies
+            (when (and dx (not (and (zerop dx) (zerop dy))))
+              (multiple-value-setq (apart moved spreads across together)
+                (tiles-apart grey was width height dx dy)))
+            (let* ((n (length apart)) (area (* *trace-tile* *trace-tile*)) (edges *rewritten-spreads*)
+                   (kinds (1+ (length edges))) (members (make-array kinds :initial-element '()))
+                   (steady (make-array kinds :initial-element '()))
+                   (ink (or (position-if (lambda (edge) (< *rewritten-ink-spread* edge)) edges) (length edges)))
+                   (unjudged 0))
+              (flet ((weak-p (region) (< (trace-region-score region) *rewritten-weak-times*))
+                     (kind-of (spread) (or (position-if (lambda (edge) (< spread edge)) edges) (length edges)))
+                     (typical (kind)
+                       ;; how far apart the steady tiles of KIND typically lie, the kinds next to it on its side
+                       ;; of ink and paper taken in until enough tiles are held; NIL when they never are
+                       (let* ((floor (if (>= kind ink) ink 0)) (top (if (>= kind ink) (1- kinds) (1- ink)))
+                              (low kind) (high kind) (count (length (svref steady kind))))
+                         (loop while (and (< count *rewritten-alike-least*) (or (> low floor) (< high top)))
+                               do (when (> low floor)
+                                    (decf low)
+                                    (incf count (length (svref steady low))))
+                                  (when (and (< count *rewritten-alike-least*) (< high top))
+                                    (incf high)
+                                    (incf count (length (svref steady high)))))
+                         (when (>= count *rewritten-alike-least*)
+                           (let ((values (make-array count :element-type 'double-float)) (i 0))
+                             (loop for j from low to high
+                                   do (dolist (k (svref steady j)) (setf (aref values i) (aref apart k)) (incf i)))
+                             (max *rewritten-least*
+                                  (sqrt (/ (nth-least values count (floor (* 9 count) 10)) area))))))))
+                ;; a tile is judged by the kind of the picture in which its pixels stray further; what is
+                ;; typical of a kind is told by the tiles that stayed within a step of their kind
+                (dotimes (k n)
+                  (let* ((was-kind (kind-of (aref spreads k))) (now-kind (kind-of (aref moved k)))
+                         (kind (max was-kind now-kind)))
+                    (push k (svref members kind))
+                    (when (<= (abs (- was-kind now-kind)) 1) (push k (svref steady kind)))))
+                ;; each tile's distance in units of what is typical of its kind, every kind's typical worked
+                ;; out before any distance is rescaled; a kind not judged lies nowhere
+                (loop for kind below kinds
+                      for typical in (loop for kind below kinds collect (and (svref members kind) (typical kind)))
+                      do (when (and (null typical) (>= kind ink)) (incf unjudged (length (svref members kind))))
+                         (dolist (k (svref members kind))
+                           (setf (aref apart k) (if typical (/ (aref apart k) (* typical typical)) 0d0))))
+                (let* ((regions (trace-regions (make-array n :element-type 'fixnum :initial-element area) apart
+                                               (lambda (rate count sum)
+                                                 (declare (ignore rate))
+                                                 (float (sqrt (/ sum count)) 1d0))
+                                               across 0 0 :rewritten :rate 1d0 :least *rewritten-times*))
+                       ;; regions just over the bar: lone tiles and wider regions are counted apart, so that a
+                       ;; few lone tiles do not take the wider ones with them
+                       (lone (count-if (lambda (r) (and (weak-p r) (= (trace-region-tiles r) 1))) regions))
+                       (wider (count-if (lambda (r) (and (weak-p r) (> (trace-region-tiles r) 1))) regions))
+                       (kept (remove-if (lambda (r)
+                                          (and (weak-p r)
+                                               (> (if (= (trace-region-tiles r) 1) lone wider) *rewritten-weak-most*)))
+                                        regions)))
+                  (values kept nil (list (or dx 0) (or dy 0)) unjudged
+                          ;; another capture: over the tiles of bare paper, straying no further than half
+                          ;; again the middle of the page's grainy tiles, the later grain follows the earlier by
+                          ;; next to nothing and is no fainter than half of it
+                          (let* ((under (loop for k below n
+                                              when (< (aref spreads k) (/ *rewritten-ink-spread* 2))
+                                                collect (aref spreads k)))
+                                 (most (and under (* 3/2 (median-of under))))
+                                 (paper 0) (old 0d0) (new 0d0) (both 0d0))
+                            (when most
+                              (dotimes (k n)
+                                (when (<= *rewritten-least* (aref spreads k) most)
+                                  (incf paper)
+                                  (incf old (expt (aref spreads k) 2)) (incf new (expt (aref moved k) 2))
+                                  (incf both (aref together k)))))
+                            ;; the ink was moved, the page's paper is grainy as a whole, and neither grain
+                            ;; follows the other
+                            (and dx (not (and (zerop dx) (zerop dy)))
+                                 (>= paper *rewritten-alike-least*) (>= (* 2 paper) (length under))
+                                 (< (abs both) (* *rewritten-grain-kept* old))
+                                 (< (abs both) (* *rewritten-grain-kept* new))
+                                 (>= (* 4 new) old)))
+                          (remove-if (lambda (r) (member r kept :test #'eq)) regions))))))))))
+
+(defun fitted-greys (colours grey width height)
+  "The picture in COLOURS, (OCTETS . CHANNELS) as PICTURE-GREY gives them
+\(WIDTH by HEIGHT), as the grey levels a later save made of it: the mix of
+its red, green and blue, and a level added, that lies nearest GREY, the
+later picture of its size, by least squares over every fourth pixel of
+every fourth row. A page in colours written again in greys is so set
+beside the greys its own colours give by the later save's rule, whichever
+it was: one channel, their mean, a weighted sum. NIL where no mix can be
+told (a picture of one colour throughout)."
+  (declare (type grey-pixels grey) (type fixnum width height))
+  (destructuring-bind (octets . channels) colours
+    (declare (type grey-pixels octets) (type fixnum channels))
+    (let ((sums (make-array '(4 5) :element-type 'double-float :initial-element 0d0))
+          (row (make-array 5 :element-type 'double-float :initial-element 1d0)))
+      ;; the normal equations of red, green, blue and one against the later grey
+      (loop for y from 0 below height by 4
+            do (loop for x from 0 below width by 4
+                     do (let ((at (* channels (+ (* y width) x))))
+                          (dotimes (c 3) (setf (aref row c) (float (aref octets (+ at c)) 1d0)))
+                          (setf (aref row 4) (float (aref grey (+ (* y width) x)) 1d0))
+                          (dotimes (i 4) (dotimes (j 5) (incf (aref sums i j) (* (aref row i) (aref row j))))))))
+      ;; solved by elimination, the largest left first; a pivot next to nothing beside the sums tells no mix
+      (dotimes (i 4)
+        (let ((pivot (loop with best = i for k from i below 4
+                           when (> (abs (aref sums k i)) (abs (aref sums best i))) do (setf best k)
+                           finally (return best))))
+          (when (< (abs (aref sums pivot i)) (* 1d-9 (max 1d0 (aref sums 3 3) (aref sums 0 0))))
+            (return-from fitted-greys nil))
+          (dotimes (j 5) (rotatef (aref sums i j) (aref sums pivot j)))
+          (dotimes (k 4)
+            (unless (= k i)
+              (let ((factor (/ (aref sums k i) (aref sums i i))))
+                (dotimes (j 5) (decf (aref sums k j) (* factor (aref sums i j)))))))))
+      ;; the mix in whole numbers, 65,536 to one, so that each pixel takes three multiplications and a shift
+      (let ((out (make-array (* width height) :element-type '(unsigned-byte 8))))
+        (destructuring-bind (red green blue level)
+            (loop for i below 4 collect (round (* 65536 (/ (aref sums i 4) (aref sums i i)))))
+          (declare (type fixnum red green blue level))
+          (dotimes (k (* width height) out)
+            (let ((at (* channels k)))
+              (declare (type fixnum at))
+              (setf (aref out k)
+                    (max 0 (min 255 (ash (+ (* red (aref octets at)) (* green (aref octets (+ at 1)))
+                                            (* blue (aref octets (+ at 2))) level 32768)
+                                         -16)))))))))))
+
+(defun picture-changes (pdf revision mark page grey width height)
+  "The picture MARK draws on PAGE of REVISION, its pixels GREY (WIDTH by
+HEIGHT), set beside each picture the page drew before the save that wrote
+it (PICTURES-BEFORE): a list of (BEFORE OLD OUTCOME DATA SHIFT UNJUDGED
+BY-PLACE CAPTURE WEAK), the latest first, BEFORE the earlier revision and
+OLD its picture's mark, BY-PLACE true where the page was taken by its place,
+CAPTURE true where the two are two captures of the sheet and WEAK the
+regions just over the bar left out (PICTURE-REGIONS).
+OUTCOME is :REGIONS, DATA the regions the saves between changed
+\(PICTURE-REGIONS), none for two alike, SHIFT how far the picture was laid
+back, (ACROSS DOWN), and UNJUDGED how many tiles of ink were too few to
+judge; :ANOTHER for another picture of the page; :SIZE, DATA the earlier
+picture's (WIDTH HEIGHT), for one of another size, told from its
+dictionary before it is read where that says so; :UNREAD, DATA why in
+words, for one that cannot be read. An earlier picture in colours is taken
+through the mix of its colours nearest the later greys (FITTED-GREYS). NIL
+when the page drew no picture before."
+  (loop for (old before by-place) in (pictures-before pdf revision mark page width height)
+        collect (let ((said (list (pdf-get (mark-actual old) "/Width") (pdf-get (mark-actual old) "/Height"))))
+                  (if (and (every #'integerp said) (not (equal said (list width height))))
+                      (list before old :size said nil nil by-place)
+                      (multiple-value-bind (was was-width was-height colours) (mark-grey pdf before old)
+                        (cond ((null was) (list before old :unread was-width nil nil by-place))
+                              ((not (and (eql was-width width) (eql was-height height)))
+                               (list before old :size (list was-width was-height) nil nil by-place))
+                              (t (multiple-value-bind (regions another shift unjudged capture weak)
+                                     (picture-regions grey (or (and colours (fitted-greys colours grey width height))
+                                                               was)
+                                                      width height)
+                                   (if another
+                                       (list before old :another nil nil nil by-place)
+                                       (list before old :regions regions shift unjudged by-place capture
+                                             weak))))))))))
+
+(defun rewritten-at-p (scans glyph)
+  "True when the character GLYPH lies at a region a later save changed
+\(PICTURE-CHANGES) of its picture among SCANS, SCAN-PICTUREs, the regions
+by which two captures of a sheet differ left out."
+  (some (lambda (scan)
+          (and (eql (glyph-page glyph) (page-index (scan-picture-page scan)))
+               (eql (glyph-picture glyph) (mark-object (scan-picture-mark scan)))
+               (let ((compared (cdr (assoc :rewritten (scan-picture-traces scan)))))
+                 (and (listp compared)
+                      (loop for (nil nil outcome regions nil nil nil capture) in compared
+                            thereis (and (eq outcome :regions) (not capture)
+                                         (some (lambda (region)
+                                                 (box-at-region-p region (glyph-x0 glyph) (glyph-y0 glyph)
+                                                                  (glyph-x1 glyph) (glyph-y1 glyph)))
+                                               regions)))))))
+        scans))
+
+(defun rewritten-findings (pdf revision scan compared)
+  "The findings of SCAN, a scanned page of REVISION whose picture a later
+save wrote again, COMPARED with the pictures the page drew before as
+PICTURE-CHANGES gives it. Worth a look, the regions the saves changed, each
+once, against the latest picture it differs from, all counted and the
+furthest *TRACE-REGIONS-MOST* listed, with both pictures in the evidence.
+For the record, each earlier picture it could not be set beside, and why,
+each beside which its ink was too little to judge, and each that is another
+capture of the sheet, scanned again, with the regions by which the two
+captures differ: what one scan holds and the other lacks is no edit."
+  (let* ((m (scan-picture-mark scan)) (page (1+ (page-index (scan-picture-page scan))))
+         (width (scan-picture-width scan)) (height (scan-picture-height scan))
+         (written (written-in pdf revision (mark-object m)))
+         (named (format nil "On page ~d, ~a, written again in ~a," page (scan-named m) (revision-name written)))
+         (rule (third (assoc :rewritten *trace-region-words*)))
+         (kept '()) (out '()))
+    (loop for (before old outcome data shift unjudged by-place capture weak) in compared
+          for earlier = (format nil "the picture ~a drew~:[~; on the page then at its place, taken out by the ~
+                                     later save~] (object ~d)"
+                                (revision-name before) by-place (mark-object old))
+          do (flet ((note (words &optional details)
+                      (push (found :record (format nil "~a ~a" named words)
+                                   :rule rule :revision (revision-index written) :page page
+                                   :objects (list (mark-object m) (mark-object old))
+                                   :details details
+                                   :evidence (append (pictures-evidence pdf revision (list (mark-object m)))
+                                                     (object-evidence pdf before (mark-object old))))
+                            out)))
+               (when (and (eq outcome :regions) capture)
+                 ;; two captures: what they differ by is told, for the record, and is not named as an edit
+                 (note (format nil "is another capture than ~a, as the same sheet scanned again, another sheet of ~
+                                    its form or a picture that no longer reads whole is: its ink lies moved and the ~
+                                    paper's grain is its own in each. ~[Beyond that the two differ nowhere~:;They ~
+                                    differ in ~:*~d region~:p beyond that, as a speck, the shadow of a fold or of ~
+                                    the sheet's edge, or a mark made between the scans leaves; an edit moved and ~
+                                    given new grain reads the same~]: for the record."
+                               earlier (length data))
+                       (loop for r in (subseq data 0 (min (length data) *trace-regions-most*))
+                             collect (trace-region-detail m r width height (format nil "beside ~a" earlier))))
+                 (setf data '()))
+               (ecase outcome
+                 ;; a region already told against a later picture is the same change seen again
+                 (:regions
+                  (dolist (r data)
+                    (unless (some (lambda (entry)
+                                    (box-at-region-p (car entry) (trace-region-x0 r) (trace-region-y0 r)
+                                                     (trace-region-x1 r) (trace-region-y1 r)))
+                                  kept)
+                      (push (list r (if (equal shift '(0 0))
+                                        earlier
+                                        (format nil "~a, laid back ~{~d across and ~d down~}" earlier shift)))
+                            kept)))
+                  (when weak
+                    (note (format nil "holds ~d region~:p only just over what is typical of ~:[its~;their~] kind, ~
+                                       scattered over it beside ~a, as a coarse save or another exposure leaves; ~
+                                       marks laid on by hand read the same: not named, for the record."
+                                  (length weak) (rest weak) earlier)
+                          (loop for r in (subseq weak 0 (min (length weak) *trace-regions-most*))
+                                collect (trace-region-detail m r width height (format nil "beside ~a" earlier)))))
+                  (when (plusp unjudged)
+                    (note (format nil "holds ~d tile~:p of ink, too few to tell what a save moved there: its ink ~
+                                       was not set beside ~a, its paper was."
+                                  unjudged earlier))))
+                 (:another (note (format nil "was not set beside ~a: its ink does not lie where that one's does, ~
+                                              as a page scanned again, moved far, turned or drawn anew does, or ~
+                                              a picture that no longer reads whole, and the two tell of no place."
+                                         earlier)))
+                 (:size (note (format nil "was not set beside ~a: that one is ~{~a by ~a~} pixels, this one ~d by ~d."
+                                      earlier data width height)))
+                 (:unread (note (format nil "was not set beside ~a: that one ~a." earlier data))))))
+    (when kept
+      (let* ((kept (sort kept #'> :key (lambda (entry) (trace-region-score (first entry)))))
+             (listed (subseq kept 0 (min (length kept) *trace-regions-most*)))
+             (olds (loop for (before old outcome) in compared when (eq outcome :regions) collect (list before old))))
+        (push (found :look
+                     (format nil "~a differs from the picture~p the page drew before in ~d region~:p~@[, the ~d ~
+                                  furthest apart listed~]: changed between the saves there, as an edit made in a ~
+                                  picture editor and saved over the page changes it."
+                             named (length (remove-duplicates (mapcar #'second listed) :test #'string=))
+                             (length kept) (and (rest (nthcdr (1- (length listed)) kept)) (length listed)))
+                     :rule rule :revision (revision-index written) :page page
+                     :objects (cons (mark-object m) (mapcar (lambda (o) (mark-object (second o))) olds))
+                     :tally (list (length kept) "region")
+                     :details (loop for (r beside) in listed
+                                    collect (trace-region-detail m r width height (format nil "beside ~a" beside)))
+                     :evidence (append (pictures-evidence pdf revision (list (mark-object m)))
+                                       (loop for (before old) in olds
+                                             append (object-evidence pdf before (mark-object old))))
+                     :method (fifth (assoc :rewritten *trace-region-words*)) :kind :picture-rewritten)
+              out)))
+    out))
+
 (defparameter *trace-backing-reach* 12
   "How many pixels from a region whose traces of a JPEG save fall short
 another sign may lie and still stand at it (TRACE-BACKING): the regions are
@@ -615,14 +1185,16 @@ number or a fax header that software drew on the page after it was saved
 lacks the traces too, and repeats its figures alike: but its twins stand
 in the stamp, within the regions or on their rows, and its characters
 stand on one line as they were drawn. Copies laid on the pages by
-software, stamps, light inks and prints a page's steps make alike are no
+software, stamps, light inks, prints a page's steps make alike, and strokes
+told a copy only by a region a later save changed (NEAREST-COPY-P) are no
 backing."
   (let ((page (page-index (scan-picture-page scan))) (picture (mark-object (scan-picture-mark scan))))
     (flet ((here-p (g) (and (eql (glyph-page g) page) (eql (glyph-picture g) picture) (not (glyph-bare g))))
            (at-p (g r) (box-at-region-p r (glyph-x0 g) (glyph-y0 g) (glyph-x1 g) (glyph-y1 g))))
       (cond ((loop for (group nil nil nil nil why laid) in copies
                    thereis (and (not laid)
-                                (not (member why '(:stamp :light :faint :stepped :flat :uneven)))
+                                (not (member why '(:stamp :light :faint :stepped :flat :uneven :rewritten
+                                                   :doubled :near :many)))
                                 (some (lambda (g) (and (here-p g) (at-p g region))) group)
                                 (some (lambda (g)
                                         (and (here-p g)
@@ -668,18 +1240,24 @@ strong sign, in a finding of their own, the regions lacking a save's traces
 that a copied character or a character off its line backs (TRACE-BACKING);
 for a page whose measuring of either failed, that it could not finish; and,
 for the record, a page whose smooth paper lies all over it, not judged for
-paint. Before them, the strips of a page joined from JPEG strips saved with
+paint. With them, the regions a later save changed in a page's picture
+written again, and what it could not be set beside (REWRITTEN-FINDINGS):
+never strong, and backing nothing. Before them, the strips of a page joined from JPEG strips saved with
 other tables than the rest (STRIP-TABLE-FINDINGS)."
   (let ((out (reverse (strip-table-findings pdf revision))) (reading (scans-read pdf revision)))
     (dolist (scan (remove-if #'scan-picture-twin (scan-reading-scans reading)) (nreverse out))
       (let ((page (1+ (page-index (scan-picture-page scan)))) (traces '()))
         (loop for (kind . found) in (scan-picture-traces scan)
               do (cond ((typep found 'condition)
-                        (push (unfinished (format nil (if (eq kind :flat) "the paper's grain of page ~d"
-                                                          "the JPEG traces of page ~d")
+                        (push (unfinished (format nil (ecase kind
+                                                        (:flat "the paper's grain of page ~d")
+                                                        (:jpeg "the JPEG traces of page ~d")
+                                                        (:rewritten "the picture of page ~d beside those it replaced"))
                                                   page)
                                           found)
                               out))
+                       ((eq kind :rewritten)
+                        (dolist (finding (rewritten-findings pdf revision scan found)) (push finding out)))
                        ((eq found :crowded)
                         (push (found :record (format nil "Page ~d was not judged for paper painted over: its smooth ~
                                                           paper lies in many pieces all over it, as a JPEG whose ~
@@ -705,6 +1283,7 @@ other tables than the rest (STRIP-TABLE-FINDINGS)."
                                      when (eq (and b t) (eq strength :strong)) collect (cons r b))))
                   (when regions
                     (destructuring-bind ((shows show) rule detail method) (rest (assoc kind *trace-region-words*))
+                      (declare (ignore detail))
                       (flet ((at (r)
                                (pixels-place m (trace-region-x0 r) (trace-region-y0 r) (trace-region-x1 r)
                                              (trace-region-y1 r) width height)))
@@ -728,19 +1307,8 @@ other tables than the rest (STRIP-TABLE-FINDINGS)."
                                        :revision (revision-index revision) :page page :objects (regions-objects m only)
                                        :tally (list (length regions) "region")
                                        :details (loop for (r . b) in regions
-                                                      collect (format nil "~a: ~?, over ~d tile~:p of ~d by ~d ~
-                                                                           pixels~@[; ~a~]"
-                                                                      (at r) detail
-                                                                      (let ((own (trace-region-own r))
-                                                                            (usual (trace-region-usual r)))
-                                                                        (case kind
-                                                                          (:requantised (list (* 100 own) (* 100 usual)
-                                                                                              (trace-region-score r)))
-                                                                          (:flat (list (sqrt own) (sqrt usual)
-                                                                                       (sqrt (trace-region-score r))))
-                                                                          (t (list own usual (trace-region-score r)))))
-                                                                      (trace-region-tiles r) *trace-tile* *trace-tile*
-                                                                      (cdr (assoc b *trace-backing-words*))))
+                                                      collect (trace-region-detail
+                                                               m r width height (cdr (assoc b *trace-backing-words*))))
                                        :evidence (pictures-evidence pdf revision (regions-objects m only))
                                        :method method)
                                 out))))))))))))))

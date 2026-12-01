@@ -2038,33 +2038,33 @@ words: near the top left, in the middle, at the bottom right..."
         ((< (- (reduce #'max colour) (reduce #'min colour)) 0.03) (format nil "grey (~,2f)" (first colour)))
         (t (format nil "red ~,2f, green ~,2f, blue ~,2f" (first colour) (second colour) (third colour)))))
 
+(defun point-words (page x y)
+  "The point X Y on PAGE, in points from the page's bottom left, in words:
+where it is and where on the page that lies."
+  (format nil "at x ~d, y ~d, ~a" (round x) (round y) (place-words page x y)))
+
+(defun box-words (page x0 y0 x1 y1)
+  "The box X0 Y0 X1 Y1 on PAGE, in points from the page's bottom left, in
+words: its width and height, where its corner is and where on the page that
+lies."
+  (format nil "~d by ~d pt ~a" (round (- x1 x0)) (round (- y1 y0)) (point-words page x0 y0)))
+
 (defun mark-words (page mark)
   "MARK, a thing PAGE draws, in words with where it is, in points from the page's bottom left."
-  (let ((where (format nil
-                       "at x ~d, y ~d, ~a"
-                       (round (mark-x0 mark))
-                       (round (mark-y0 mark))
-                       (place-words page (mark-x0 mark) (mark-y0 mark))))
-        (width (round (mark-width mark))) (height (round (mark-height mark))))
+  (let ((box (box-words page (mark-x0 mark) (mark-y0 mark) (mark-x1 mark) (mark-y1 mark))))
     (ecase (mark-kind mark)
       (:text (format nil
                      "text ~s ~a, ~,1f pt~@[ in ~a~]"
                      (shorten-string (mark-text mark) 80 :one-line t)
-                     where
+                     (point-words page (mark-x0 mark) (mark-y0 mark))
                      (mark-size mark)
                      (and (mark-font mark) (font-base (mark-font mark)))))
-      (:fill (format nil "~a ~d by ~d pt ~a, ~a"
+      (:fill (format nil "~a ~a, ~a"
                      (cond ((equal (mark-text mark) "rectangle") "a filled rectangle")
                            ((shading-mark-p mark) "a shading")
                            (t "a filled shape"))
-                     width height where (colour-words (mark-colour mark))))
-      (:image (format nil
-                      "picture ~a~@[ (object ~d)~] ~d by ~d pt ~a"
-                      (mark-text mark)
-                      (mark-object mark)
-                      width
-                      height
-                      where)))))
+                     box (colour-words (mark-colour mark))))
+      (:image (format nil "picture ~a~@[ (object ~d)~] ~a" (mark-text mark) (mark-object mark) box)))))
 
 (defun mark-key (mark)
   "What MARK is, for telling whether two revisions draw the same: its kind, text, place and colour, rounded."

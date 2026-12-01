@@ -286,13 +286,14 @@ nothing is left."
   (declare (type (simple-array double-float (*)) sorted) (type fixnum count))
   (let ((left (- count (if first 1 0) (if (and second (not (eql second first))) 1 0))))
     (when (plusp left)
-      ;; the (floor left 2)th of those kept
-      (let ((wanted (floor left 2)) (seen -1))
-        (declare (type fixnum wanted seen))
-        (dotimes (i count)
-          (unless (or (eql i first) (eql i second))
-            (incf seen)
-            (when (= seen wanted) (return (aref sorted i)))))))))
+      ;; the (floor left 2)th of those kept: each place left out at or before it moves it one on
+      (let ((at (floor left 2))
+            (low (if (and first second) (min first second) (or first second)))
+            (high (and first second (/= first second) (max first second))))
+        (declare (type fixnum at))
+        (when (and low (<= low at)) (incf at))
+        (when (and high (<= high at)) (incf at))
+        (aref sorted at)))))
 
 (defun page-trend (lines value usable)
   "How far, by VALUE (a function of a word), the lines of LINES (from
@@ -1009,8 +1010,11 @@ the widest a word set beside others may be. The rest is scratch, made once:
 OTHERS, ORDER, PLACES, VALUES, SORTED, MIDDLES and SCRATCH for one line's
 words, as long as the longest line; SIDES and FARS for every word's
 distances; and the tables of each measure (NEAR, TWO-SIDED, FAR, LINE-NEAR,
-LINE-FAR)."
+LINE-FAR). ROWS is each word alone on its line with the words of its row
+\(WORD-ROWS), made by the first look read; ROW-WAYS, the looks each such
+word stands apart from its row by, each (PASS . OFF) (ROWS-UNLIKE)."
   lines tilt kept flat bend light aside (out '()) (inked '()) middle (factors (make-hash-table :test 'eq)) widest
+  rows (row-ways (make-hash-table :test 'eq))
   (others #() :type simple-vector) (order (make-array 0 :element-type 'fixnum) :type fixnums)
   (places (make-array 0 :element-type 'fixnum) :type fixnums)
   (values (make-array 0 :element-type 'double-float) :type doubles)
@@ -1207,10 +1211,12 @@ neighbours (LINE-NEAR)."
     (let ((jitter (if (>= (length nears) 3) (median-of nears) 0)))
       (loop for word across line do (setf (gethash word (unlike-reading-line-near reading)) jitter)))))
 
-(defun record-unlike (reading pass word off &optional block)
+(defun record-unlike (reading pass word off &optional block beside)
   "Note in READING that WORD is unlike the rest by PASS's measure, by OFF,
-with BLOCK, the block of lines it is set apart with or :pair; kept on the
-word too for where it sits."
+with BLOCK, the block of lines it is set apart with, :pair, or :row for a
+word alone on its line set beside its row; kept on the word too for where it
+sits. BESIDE, the words of its line that stand apart where it does not
+\(OTHERS-APART), are kept after BLOCK when there are any."
   (let ((key (unlike-pass-key pass)))
     (when (eq key :offset) (setf (word-box-offset word) off))
     (when (eq key :turn) (setf (word-box-turn word) off))
@@ -1219,7 +1225,8 @@ word too for where it sits."
         (push (if (unlike-pass-sits pass)
                   (list key off 0 (if (minusp off) (unlike-pass-fewer pass) (unlike-pass-more pass)) block)
                   (let ((v (funcall (unlike-pass-measure pass) word)))
-                    (list key v (- v off) (if (minusp off) (unlike-pass-fewer pass) (unlike-pass-more pass)) block)))
+                    (list* key v (- v off) (if (minusp off) (unlike-pass-fewer pass) (unlike-pass-more pass)) block
+                           (and beside (list beside)))))
               (cdr entry))))))
 
 (defun near-off (reading pass word line at spread usual)
@@ -1265,6 +1272,36 @@ from the rest of their lines."
          (bar (and d line (cdr kept) (* (unlike-pass-times pass) (max far-spread line (median-of kept))))))
     (and bar (> (abs d) bar) (> (abs d) (unlike-pass-least pass)) d)))
 
+(defun others-apart (reading pass word line at off far-spread)
+  "The other words of LINE, the line AT, that stand apart where WORD does
+not, left to right, or NIL. WORD stands OFF from the rest of its line by
+PASS, a look, yet within a quarter of OFF of the words over and under it
+\(COLUMN-MATES, two at least). Each of the others stands the other way from
+the words over and under it, three such words at least: by half of OFF or
+more, by more than PASS's times the distance those words typically stand
+from their middle, and by more than FAR-SPREAD, how far the page's words
+typically stand from the rest of their lines. For a line of N words, N times
+COLUMN-MATES."
+  (let ((measure (unlike-pass-measure pass)) (usable (unlike-pass-usable pass)) (times (unlike-pass-times pass))
+        (lines (unlike-reading-lines reading)) (have (unlike-reading-line-near reading)))
+    (flet ((from-column (w least-mates)
+             ;; how far W stands from its column's middle, and how far the column's words typically stand from it
+             (let ((mates (column-mates w lines at have)))
+               (when (>= (length mates) least-mates)
+                 (let* ((measures (mapcar measure mates)) (middle (median-of measures)))
+                   (values (- (funcall measure w) middle)
+                           (median-of (mapcar (lambda (v) (abs (- v middle))) measures))))))))
+      (let ((own (from-column word 2)))
+        (and own
+             (<= (abs own) (/ (abs off) 4))
+             (loop for o across line
+                   when (and (not (eq o word)) (funcall usable o)
+                             (multiple-value-bind (theirs spread) (from-column o 3)
+                               (and theirs (minusp (* theirs off))
+                                    (>= (abs theirs) (/ (abs off) 2))
+                                    (> (abs theirs) (max (* times spread) far-spread)))))
+                     collect o))))))
+
 (defun line-partner (reading pass word line off)
   "The other word of LINE, a line of two on a flat page, when WORD is unlike
 by OFF only as set beside it, so that which of them moved cannot be told;
@@ -1278,11 +1315,119 @@ else NIL."
          (let ((pair (remove-if (lambda (w) (and sits (word-box-cut w))) line)))
            (and (= (length pair) 2) (find word pair) (find-if-not (lambda (w) (eq w word)) pair))))))
 
+(defparameter *scan-row-share* 9/10
+  "How much of a look's least difference a word alone on its line must
+stand from the words of its row, in two looks at once, to be named
+\(ROWS-UNLIKE). See doc/measures.org.")
+
+(defparameter *scan-row-taller-most* 2
+  "How many times as tall as the other, at most, either of two words may be
+for them to stand in one row (WORD-ROWS): the words of a line share its
+height, and a mark far taller than the words beside it, a logo, a stamp or
+a heading, is no word of their line.")
+
+(defun word-rows (lines usable judged)
+  "A table of each word alone on its line to the words of its row, from left
+to right, itself among them. A word is alone when it is JUDGED (a function
+of a word) and no other word of its line of LINES (from SCAN-LINES) is
+USABLE (a function of a word). Its row is the usable words of other lines
+whose rows meet its own over more than half of the less tall of the two,
+neither more than *SCAN-ROW-TALLER-MOST* times as tall as the other. A band
+of lines too crooked to part, as a page photographed leaves them, is read
+in pieces across (BAND-LINES), each piece a line of its own, and its words
+have no neighbours but these. For N words, N log N to sort them, then a
+step for each two whose rows meet."
+  (let ((rows (make-hash-table :test 'eq)) (all '()))
+    (loop for line across lines
+          for count = (count-if usable line)
+          do (loop for word across line
+                   for mine = (funcall usable word)
+                   do (cond ((and (funcall judged word) (= count (if mine 1 0)))
+                             (setf (gethash word rows) (list word))
+                             (push word all))
+                            (mine (push word all)))))
+    (when (plusp (hash-table-count rows))
+      (let ((all (sort (coerce all 'simple-vector) #'< :key #'word-box-y0)))
+        (flet ((tall (w) (- (word-box-y1 w) (word-box-y0 w))))
+          (loop for i from 0 below (length all)
+                for a = (svref all i)
+                do (loop for j from (1+ i) below (length all)
+                         for b = (svref all j)
+                         while (< (word-box-y0 b) (word-box-y1 a))
+                         do (when (and (or (gethash a rows) (gethash b rows))
+                                       (> (* 2 (- (min (word-box-y1 a) (word-box-y1 b)) (word-box-y0 b)))
+                                          (min (tall a) (tall b)))
+                                       (<= (max (tall a) (tall b)) (* *scan-row-taller-most* (min (tall a) (tall b)))))
+                              (when (and (gethash a rows) (funcall usable b)) (push b (gethash a rows)))
+                              (when (and (gethash b rows) (funcall usable a)) (push a (gethash b rows))))))))
+      (maphash (lambda (word row)
+                 (setf (gethash word rows) (sort (coerce row 'simple-vector) #'< :key #'word-centre)))
+               rows))
+    rows))
+
+(defun rows-unlike (reading pass spread)
+  "Note in READING (ROW-WAYS), by PASS, a look, each word alone on its line
+that stands apart from the words on both sides of its row (WORD-ROWS), the
+same way from both, further than *SCAN-ROW-SHARE* of the look's least. A
+look is read so only on a page that keeps even by it: the look's multiple of
+SPREAD, how far the page's words typically stand from their neighbours, and
+of how far the other words alone typically stand from the words on either
+side of them, is within the least. Handwriting, whose words differ from one
+to the next, is not. The word's own two sides are left out of that middle,
+so that one or two such words on a page are judged too. For N such words,
+N log N."
+  (let* ((usable (unlike-pass-usable pass)) (measure (unlike-pass-measure pass))
+         (rows (or (unlike-reading-rows reading)
+                   (setf (unlike-reading-rows reading)
+                         (word-rows (unlike-reading-lines reading) usable (unlike-pass-judged pass)))))
+         (apart '()))
+    (when (plusp (hash-table-count rows))
+      (loop for line across (unlike-reading-lines reading)
+            do (loop for word across line
+                     for row = (gethash word rows)
+                     do (when row
+                          (multiple-value-bind (left right) (line-residuals word row measure usable '() 0)
+                            (when (and left right) (push (list word left right) apart))))))
+      (when apart
+        (let* ((count (* 2 (length apart)))
+               (sides (make-array count :element-type 'double-float))
+               (order (make-array count :element-type 'fixnum))
+               (places (make-array count :element-type 'fixnum))
+               (sorted (make-array count :element-type 'double-float)))
+          (loop for (nil left right) in apart
+                for i from 0 by 2
+                do (setf (aref sides i) (abs (float left 1d0)) (aref sides (1+ i)) (abs (float right 1d0))))
+          (dotimes (i count) (setf (aref order i) i))
+          (setf order (sort order #'< :key (lambda (i) (aref sides i))))
+          (dotimes (k count) (setf (aref sorted k) (aref sides (aref order k)) (aref places (aref order k)) k))
+          (loop for (word left right) in apart
+                for i from 0 by 2
+                for off = (both-sides left right)
+                for typical = (max spread (or (middle-skipping sorted (aref places i) (aref places (1+ i)) count) 0))
+                when (and (<= typical (/ (unlike-pass-least pass) (unlike-pass-times pass)))
+                          (> (abs off) (* *scan-row-share* (unlike-pass-least pass))))
+                  do (push (cons pass off) (gethash word (unlike-reading-row-ways reading)))))))))
+
+(defun name-row-words (reading)
+  "Name in READING the words alone on their lines that stand apart from the
+words of their row in two looks at once (ROWS-UNLIKE), each by the looks
+it was not found unlike the rest by already, its ways marked :ROW
+\(RECORD-UNLIKE)."
+  (let ((ways (unlike-reading-row-ways reading)))
+    (when (plusp (hash-table-count ways))
+      (loop for line across (unlike-reading-lines reading)
+            do (loop for word across line
+                     for found = (gethash word ways)
+                     do (when (rest found)
+                          (loop for (pass . off) in (reverse found)
+                                do (record-unlike reading pass word off :row))))))))
+
 (defun read-measure (reading pass)
   "Read the words of READING by PASS: each word's distances first, then
 each word unlike the rest, beside its neighbours or else beside the rest of
-its line, and, for how a word looks, the blocks of lines set apart together
-where the paper's light is even."
+its line, and, for how a word looks, the words alone on their lines beside
+their rows (ROWS-UNLIKE) and the blocks of lines set apart together where
+the paper's light is even."
   (let ((lines (unlike-reading-lines reading)) (least (unlike-pass-least pass)) (times (unlike-pass-times pass)))
     (loop for line across lines for at from 0 do (measure-line reading pass line at))
     (let* ((n-sides (unlike-pass-n-sides pass)) (n-fars (unlike-pass-n-fars pass))
@@ -1293,15 +1438,18 @@ where the paper's light is even."
            (usual (and (unlike-pass-between pass) (median-of (unlike-pass-between pass)))))
       (loop for line across lines for at from 0
             do (loop for word across line
-                     for off = (or (and (gethash word (unlike-reading-near reading))
-                                        (near-off reading pass word line at spread usual))
-                                   (far-off reading pass word at far-spread))
+                     for near = (and (gethash word (unlike-reading-near reading))
+                                     (near-off reading pass word line at spread usual))
+                     for off = (or near (far-off reading pass word at far-spread))
                      when off
                        do (let ((partner (line-partner reading pass word line off)))
                             (if partner
                                 (progn (record-unlike reading pass word off :pair)
                                        (record-unlike reading pass partner (- off) :pair))
-                                (record-unlike reading pass word off)))))
+                                (record-unlike reading pass word off nil
+                                               (and (not near) (not (unlike-pass-sits pass))
+                                                    (others-apart reading pass word line at off far-spread)))))))
+      (unless (unlike-pass-sits pass) (rows-unlike reading pass spread))
       ;; how it looks: blocks of lines set apart together, their ink set beside the paper's light; a block of ink
       ;; alone is kept until the others are known
       (when (and (unlike-reading-light reading) (not (unlike-pass-sits pass)))
@@ -1348,7 +1496,9 @@ light is even, LIGHT then being how it falls across the page
 \(LIGHT-TREND), else NIL. Their ink is set beside the paper's light there.
 A block set apart by its ink alone is named only where its paper
 \(PAPER-APART-P), edges or grain stand apart too. Words ASIDE says (a
-function of a word) are set beside no block of others (REGIONS-UNLIKE)."
+function of a word) are set beside no block of others (REGIONS-UNLIKE). A
+word alone on its line is set beside the words of its row, and named when
+it stands apart from them in two looks at once (NAME-ROW-WORDS)."
   (let ((reading (make-unlike-reading lines tilt kept flat light bend aside)))
     (dolist (entry *scan-measures*)
       (job-check-stop)
@@ -1356,6 +1506,7 @@ function of a word) are set beside no block of others (REGIONS-UNLIKE)."
       (unless (eq (first entry) :character)
         (read-measure reading (make-unlike-pass reading entry))))
     (name-inked-blocks reading)
+    (name-row-words reading)
     (let ((out (unlike-reading-out reading)))
       (dolist (entry out) (setf (cdr entry) (nreverse (cdr entry))))
       (nreverse out))))
@@ -1455,13 +1606,18 @@ the page's paper."
 each (WORD (KEY OWN USUAL MORE-OR-LESS-WORDS)...), by each measure of
 *SCAN-MEASURES*, read twice: the second time the words the first found are
 no one's neighbours, so that two or three words pasted side by side or in
-a column do not hide each other. Then, on a page that lies flat
-\(FLAT-PAGE-P), columns set off their lines together are added
-\(WITH-COLUMNS).
+a column do not hide each other. A word alone on its line, what a band
+of lines read in pieces across leaves, is set beside the words of its row
+instead, and named when two looks at once set it apart (ROWS-UNLIKE).
+Then, on a page that lies flat (FLAT-PAGE-P), columns set off their lines
+together are added (WITH-COLUMNS).
 
 OWN is how far the word's baseline is from its line's, in pixels, or how far
 it is turned, in degrees, its USUAL 0; for the others, its own measure, and
-USUAL what it is set beside. NIL for a page of fewer than 12 words."
+USUAL what it is set beside. After them a way keeps the block of lines the
+word is set apart with, or :pair, and then, when there are any, the words of
+its line that stand apart where it does not (OTHERS-APART). NIL for a page of
+fewer than 12 words."
   (when (>= (length words) 12)
     (let* ((tall (median-of (mapcar (lambda (w) (- (word-box-y1 w) (word-box-y0 w))) words)))
            (lines (scan-lines (remove-if (lambda (w) (< (* 2 (- (word-box-y1 w) (word-box-y0 w))) tall)) words)))
@@ -1729,28 +1885,31 @@ SCAN-PICTURE read before it whose picture is kept in the file the same octet for
 octet and drawn alike, decodes to the same pixels, or shows the same page again
 with its pixels a little changed (SCAN-PICTURES), its characters left to that
 one's. NEAR is, for a TWIN that shows its page again a little changed
-\(NEAR-TWIN), how many of its characters were set beside the twin's and the
-boxes (X0 Y0 X1 Y1) of those unlike the twin's at their place; NIL else. DRAWN is :FLAT or :RULED when it was drawn by a
-program, not scanned (SCANS-READ): flat (DRAWN-FLAT-P) or on a grid
-\(DRAWN-RULED-P); NIL else. BANDS is its bands of rows whose paper stands apart
-from the paper above and below them (PAPER-BANDS). DETAIL is how much detail its
-pixels hold (PICTURE-DETAIL). RENDERED is true when the whole page is this one
-picture, drawn by a program from a page whose text it would have kept as text
-\(RENDERED-PAGE-P). ONCE-JPEG is the corner its grid of JPEG blocks begins at,
-\(COLUMN ROW), when it is kept without loss but was once saved as a JPEG
-\(JPEG-HISTORY), else NIL. TRACES is its local traces by kind (LOCAL-TRACES):
-its regions whose traces of a JPEG save fall short of the rest of it and its
-regions of paper painted over, each list or the condition measuring it failed
-with. GRID is how strongly its flat parts carry the pattern an image generator
-leaves (SCAN-GENERATOR-GRID), NIL for a picture kept as a JPEG or one that
-cannot be measured. COPIED is its regions of paper alike with paper elsewhere on
-it (SCAN-COPIED-PAPER), NIL for a picture not searched. LAYER is its page's
-invisible text layer set against its pixels (SCAN-LAYER), NIL for a page with
-none. MARKS is its marks as large as a signature or a stamp (SCAN-INK-MARKS),
-the condition finding them failed with, or :LET-GO when they were let go to keep
-the pixels of the file's marks bounded (MARKS-KEPT). PIXELS-KEY is its size and
-the hashes of its grey levels and colours, the same for two pictures that decode
-to the same pixels (SCAN-PICTURES)."
+\(NEAR-TWIN), how many of its characters were set beside the twin's, the boxes
+\(X0 Y0 X1 Y1) of those unlike the twin's at their place, and its marks unlike
+the twin's (MARKS-NOT-SHOWN-BEFORE), the only marks it keeps; NIL else. DRAWN
+is :FLAT or :RULED when it was drawn by a program, not scanned (SCANS-READ):
+flat (DRAWN-FLAT-P) or on a grid (DRAWN-RULED-P); NIL else. BANDS is its bands
+of rows whose paper stands apart from the paper above and below them
+\(PAPER-BANDS). DETAIL is how much detail its pixels hold (PICTURE-DETAIL).
+RENDERED is true when the whole page is this one picture, drawn by a program
+from a page whose text it would have kept as text (RENDERED-PAGE-P). ONCE-JPEG
+is the corner its grid of JPEG blocks begins at, (COLUMN ROW), when it is kept
+without loss but was once saved as a JPEG (JPEG-HISTORY), else NIL. TRACES is
+its local traces by kind (LOCAL-TRACES): its regions whose traces of a JPEG save
+fall short of the rest of it, its regions of paper painted over, and what
+setting it beside the pictures its page drew before gave, each list or the
+condition measuring it failed with. GRID is how strongly its flat parts carry
+the pattern an image generator leaves (SCAN-GENERATOR-GRID), NIL for a picture
+kept as a JPEG or one that cannot be measured. COPIED is its regions of paper
+alike with paper elsewhere on it (SCAN-COPIED-PAPER), NIL for a picture not
+searched. LAYER is its page's invisible text layer set against its pixels
+\(SCAN-LAYER), NIL for a page with none. MARKS is its marks as large as a
+signature or a stamp (SCAN-INK-MARKS), the condition finding them failed with,
+or :LET-GO when they were let go to keep the pixels of the file's marks bounded
+\(MARKS-KEPT). PIXELS-KEY is its size and the hashes of its grey levels and
+colours, the same for two pictures that decode to the same pixels
+\(SCAN-PICTURES)."
   page mark width height tilt odd glyphs paper paper-grain ruled (rules 0) (ink 0)
   (tall-bands 0) characters unread judged twin near drawn bands detail rendered once-jpeg traces grid copied layer
   (marks '()) pixels-key)
@@ -1955,7 +2114,7 @@ many its ink holds, none of the measures of the page."
                                         :characters (and middle (plusp middle) (round ink middle))
                                         :detail detail
                                         :once-jpeg once
-                                        :traces (local-traces pdf revision (mark-objects mark) grey width height
+                                        :traces (local-traces pdf revision mark page grey width height
                                                               colours once words level)
                                         :grid (scan-generator-grid pdf revision mark grey width height once)
                                         :copied (scan-copied-paper pdf revision mark grey width height words tilt
@@ -1965,11 +2124,12 @@ many its ink holds, none of the measures of the page."
                                                  (error (e)
                                                    (make-layer-reading :unjudged (format nil "it could not be read: ~a"
                                                                                          e))))
-                                        :marks (handler-case (and *scan-marks-wanted*
-                                                                  (scan-ink-marks grey width height level words glyphs
-                                                                                  (or once (picture-lossy-p
-                                                                                            pdf revision mark))))
-                                                 ((or error storage-condition) (condition) condition)))))))
+                                        :marks (found-or-condition
+                                                (lambda ()
+                                                  (and *scan-marks-wanted*
+                                                       (scan-ink-marks grey width height level words glyphs
+                                                                       (or once (picture-lossy-p pdf revision
+                                                                                                 mark)))))))))))
                 ;; a picture of a page from which no words could be read: said so, not passed over
                 (if characters-only
                     (make-scan-picture :page page :mark mark :width width :height height :unread t)
@@ -1981,6 +2141,7 @@ many its ink holds, none of the measures of the page."
                                                                  :one-bit (picture-one-bit-p pdf revision
                                                                                              (mark-object mark)))
                                          :once-jpeg once
+                                         :traces (list (rewritten-trace pdf revision mark page grey width height))
                                          :grid (scan-generator-grid pdf revision mark grey width height
                                                                     once))))))))))
 
@@ -2136,31 +2297,104 @@ or decoding are told apart. It is NIL for none."
 characters of a picture read before it lie, their pixels nearly the same
 \(NEAR-TWIN), for it to be taken as that page shown again.")
 
+(defun boxes-within-p (apart ax0 ay0 ax1 ay1 bx0 by0 bx1 by1)
+  "True when the boxes AX0 AY0 AX1 AY1 and BX0 BY0 BX1 BY1 lie at the same place
+within APART pixels, each side of one APART pixels or less from the same side
+of the other."
+  (and (<= (abs (- ax0 bx0)) apart) (<= (abs (- ay0 by0)) apart)
+       (<= (abs (- ax1 bx1)) apart) (<= (abs (- ay1 by1)) apart)))
+
+(defun cuts-nearly-same-p (pa ax ay aw pb bx by bw &optional skip)
+  "True when two cuts of grey levels of pictures of one size are nearly the
+same where they meet: PA, AW pixels wide, its first pixel at AX AY in its
+picture, and PB, BW wide, at BX BY. Over where they meet three pixels in four
+or more are within a grey level of each other and at most one in twenty
+differs by more than 12. SKIP, when given, is called with a pixel's place X Y
+in the picture and its grey in PA and in PB, and the pixels it is true for are
+not counted. A page decoded by another program, or kept again without loss,
+keeps its pixels so; two scans of a page set them apart in the grain of their
+ink, which moves most pixels by more than a level, and where the scanner's
+pixels fall. NIL when they do not meet, or when SKIP leaves none. The time
+grows with the pixels where they meet."
+  (declare (type grey-pixels pa pb) (type fixnum ax ay aw bx by bw) (type (or null function) skip))
+  (let ((x0 (max ax bx)) (y0 (max ay by))
+        (x1 (min (+ ax aw) (+ bx bw)))
+        (y1 (min (+ ay (floor (length pa) aw)) (+ by (floor (length pb) bw))))
+        (n 0) (far 0) (near 0))
+    (declare (type fixnum x0 y0 x1 y1 n far near))
+    (loop for y from y0 below y1
+          do (loop for x from x0 below x1
+                   do (let ((ga (aref pa (+ (* (- y ay) aw) (- x ax))))
+                            (gb (aref pb (+ (* (- y by) bw) (- x bx)))))
+                        (unless (and skip (funcall skip x y ga gb))
+                          (let ((d (abs (- ga gb))))
+                            (incf n) (when (<= d 1) (incf near)) (when (> d 12) (incf far)))))))
+    (and (plusp n) (>= (* 4 near) (* 3 n)) (<= (* 20 far) n))))
+
 (defun glyphs-nearly-same-p (a b)
-  "True when the characters A and B, of two pictures of one size, lie at
-the same place within a pixel and their pixels there are nearly the same:
-over where their cuts meet, three pixels in four or more are within a grey
-level of each other and at most one in twenty differs by more than 12. A
-page decoded by another program, or kept again without loss, keeps its
-characters so; two scans of a page set them apart in the grain of their ink,
-which moves most pixels by more than a level, and where the scanner's pixels
-fall."
-  (and (<= (abs (- (glyph-x0 a) (glyph-x0 b))) 1) (<= (abs (- (glyph-y0 a) (glyph-y0 b))) 1)
-       (<= (abs (- (glyph-x1 a) (glyph-x1 b))) 1) (<= (abs (- (glyph-y1 a) (glyph-y1 b))) 1)
-       (let* ((ax (- (glyph-x0 a) 2)) (ay (- (glyph-y0 a) 2)) (bx (- (glyph-x0 b) 2)) (by (- (glyph-y0 b) 2))
-              (aw (glyph-width a)) (bw (glyph-width b))
-              (pa (glyph-pixels a)) (pb (glyph-pixels b))
-              (x0 (max ax bx)) (y0 (max ay by))
-              (x1 (min (+ ax aw) (+ bx bw)))
-              (y1 (min (+ ay (floor (length pa) aw)) (+ by (floor (length pb) bw))))
-              (n 0) (far 0) (near 0))
-         (declare (type fixnum n far near))
-         (loop for y from y0 below y1
-               do (loop for x from x0 below x1
-                        do (let ((d (abs (- (aref pa (+ (* (- y ay) aw) (- x ax)))
-                                            (aref pb (+ (* (- y by) bw) (- x bx)))))))
-                             (incf n) (when (<= d 1) (incf near)) (when (> d 12) (incf far)))))
-         (and (plusp n) (>= (* 4 near) (* 3 n)) (<= (* 20 far) n)))))
+  "True when the characters A and B, of two pictures of one size, lie at the
+same place within a pixel (BOXES-WITHIN-P) and their pixels there are nearly
+the same (CUTS-NEARLY-SAME-P)."
+  (and (boxes-within-p 1 (glyph-x0 a) (glyph-y0 a) (glyph-x1 a) (glyph-y1 a)
+                       (glyph-x0 b) (glyph-y0 b) (glyph-x1 b) (glyph-y1 b))
+       (cuts-nearly-same-p (glyph-pixels a) (- (glyph-x0 a) 2) (- (glyph-y0 a) 2) (glyph-width a)
+                           (glyph-pixels b) (- (glyph-x0 b) 2) (- (glyph-y0 b) 2) (glyph-width b))))
+
+(defun mark-ink-outside (mark x0 y0 x1 y1)
+  "How many pixels of the ink of MARK (an INK-MARK) lie outside the box X0 Y0
+X1 Y1 of its picture. The time grows with the pixels of MARK."
+  (let* ((pixels (ink-mark-pixels mark)) (across (ink-mark-across mark)) (level (ink-mark-level mark))
+         (left (- (ink-mark-x0 mark) *mark-margin*)) (top (- (ink-mark-y0 mark) *mark-margin*)) (out 0))
+    (declare (type grey-pixels pixels) (type fixnum across level left top out))
+    (dotimes (k (length pixels) out)
+      (when (< (aref pixels k) level)
+        (multiple-value-bind (j i) (floor k across)
+          (let ((x (+ left i)) (y (+ top j)))
+            (unless (and (<= x0 x) (< x x1) (<= y0 y) (< y y1))
+              (incf out))))))))
+
+(defun sheet-ink-at-p (sheet x y)
+  "True when the cell of SHEET (a PAGE-INK, or NIL) holding the pixel X Y of its
+picture has ink in it."
+  (and sheet (< -1 x (page-ink-width sheet)) (< -1 y (page-ink-height sheet))
+       (plusp (aref (page-ink-cells sheet)
+                    (+ (* (floor y (page-ink-cell sheet)) (page-ink-across sheet)) (floor x (page-ink-cell sheet)))))))
+
+(defun marks-nearly-same-p (a b)
+  "True when the mark A (an INK-MARK) of a page shown again lies where the mark
+B of the first page lies and is nearly the same. Their boxes are within a cell
+\(*MARK-CELL*) on every side, or more than half the smaller box lies within
+the other: a faint tail, a dot or a neighbour joined to a mark on one of the
+two moves its box. Their pixels are nearly the same where the two cuts meet
+\(CUTS-NEARLY-SAME-P), leaving out a pixel white (255) in one, which may be
+the ink of another mark made white there, when the other has ink there and the
+page of the white one has ink about it (PAGE-INK). And no more than one
+fiftieth of A's ink lies outside B's cut, so that a stroke added to a mark is
+not passed over. The time grows with the pixels of the two."
+  (let* ((m *mark-margin*)
+         (ax0 (ink-mark-x0 a)) (ay0 (ink-mark-y0 a)) (ax1 (ink-mark-x1 a)) (ay1 (ink-mark-y1 a))
+         (bx0 (ink-mark-x0 b)) (by0 (ink-mark-y0 b)) (bx1 (ink-mark-x1 b)) (by1 (ink-mark-y1 b))
+         (shared (* (max 0 (- (min ax1 bx1) (max ax0 bx0))) (max 0 (- (min ay1 by1) (max ay0 by0))))))
+    (and (or (boxes-within-p *mark-cell* ax0 ay0 ax1 ay1 bx0 by0 bx1 by1)
+             (> (* 2 shared) (min (* (- ax1 ax0) (- ay1 ay0)) (* (- bx1 bx0) (- by1 by0)))))
+         (<= (* 50 (mark-ink-outside a (- bx0 m) (- by0 m) (+ bx1 m) (+ by1 m))) (ink-mark-ink a))
+         (let ((level-a (ink-mark-level a)) (level-b (ink-mark-level b))
+               (sheet-a (ink-mark-sheet a)) (sheet-b (ink-mark-sheet b)))
+           (cuts-nearly-same-p (ink-mark-pixels a) (- ax0 m) (- ay0 m) (ink-mark-across a)
+                               (ink-mark-pixels b) (- bx0 m) (- by0 m) (ink-mark-across b)
+                               (lambda (x y ga gb)
+                                 (or (and (= ga 255) (< gb level-b) (sheet-ink-at-p sheet-a x y))
+                                     (and (= gb 255) (< ga level-a) (sheet-ink-at-p sheet-b x y)))))))))
+
+(defun marks-not-shown-before (scan earlier)
+  "The marks as large as a signature or a stamp of SCAN, a page showing the
+page of EARLIER again (NEAR-TWIN), that no mark of EARLIER lies at nearly the
+same (MARKS-NEARLY-SAME-P): marks laid on, moved or changed on one of the
+two. NIL when the marks of either were not kept. The time grows with the
+product of their counts."
+  (let ((own (scan-picture-marks scan)) (theirs (scan-picture-marks earlier)))
+    (and (listp own) (listp theirs)
+         (remove-if (lambda (m) (some (lambda (e) (marks-nearly-same-p m e)) theirs)) own))))
 
 (defun near-twin (scan earlier places)
   "Whether SCAN shows the page of EARLIER, a scanned picture of its size read
@@ -2199,11 +2433,12 @@ one; a picture joined from strips is so when each of its strips is. So is a
 picture kept otherwise (packed by another filter, say) that decodes to the same
 pixels as one read already (PIXELS-KEY), and so is one that shows the page of
 one read already again with its pixels a little changed (NEAR-TWIN), its
-characters unlike that one's at their place told in its NEAR. A document
-showing one picture twice would otherwise make every character of it a copy,
-and leave its prints too alike to be judged. One that cannot be read is left out, and given as a second
-value, each (PAGE MARK WHY), WHY in words. The characters of those past
-*SCAN-CHARACTERS-IN-ALL* are not kept, nor the marks of those past
+characters unlike that one's at their place told in its NEAR, and only its
+marks unlike that one's kept (MARKS-NOT-SHOWN-BEFORE). A document showing one
+picture twice would otherwise make every character of it a copy, and leave its
+prints too alike to be judged. One that cannot be read is left out, and given
+as a second value, each (PAGE MARK WHY), WHY in words. The characters of those
+past *SCAN-CHARACTERS-IN-ALL* are not kept, nor the marks of those past
 *MARKS-PIXELS-IN-ALL* (MARKS-KEPT)."
   (let ((out '()) (not-read '()) (characters 0) (pixels 0) (kept (make-hash-table :test 'equal))
         (decoded (make-hash-table :test 'equal)) (corners (make-hash-table :test 'eq))
@@ -2248,11 +2483,12 @@ value, each (PAGE MARK WHY), WHY in words. The characters of those past
                                       (when near
                                         (setf twin earlier
                                               (scan-picture-near scan) (list (length (scan-picture-glyphs scan))
-                                                                             differs))
+                                                                             differs
+                                                                             (marks-not-shown-before scan earlier)))
                                         (return))))))
                               (if twin
                                   (setf (scan-picture-twin scan) twin (scan-picture-glyphs scan) '()
-                                        (scan-picture-marks scan) '())
+                                        (scan-picture-marks scan) (third (scan-picture-near scan)))
                                   (progn
                                     (setf (gethash (scan-picture-pixels-key scan) decoded) scan)
                                     (when (every #'identity places)
@@ -2575,11 +2811,14 @@ PAPER or less (BLANK-PAPER-NOISE). Then two measures apart from each other
 agree, and the finding says so, still worth a look at most. Its ink alone
 is not enough: a stamp, a form filled in or a line printed in another pass
 has another ink and sits apart for one cause; and narrow strokes read as
-softer edges and, within a word's box, as cleaner paper."
-  (and (some (lambda (w) (destructuring-bind (key own usual &rest more) w
-                           (declare (ignore more))
-                           (case key
-                             (:edges (< own usual))
-                             (:noise (and paper (< own usual) (<= own (/ paper 2)))))))
+softer edges and, within a word's box, as cleaner paper. Nor is a look
+told beside a word's row alone (ROWS-UNLIKE), which is a rougher measure
+than a line's."
+  (and (some (lambda (w) (destructuring-bind (key own usual words &optional block beside) w
+                           (declare (ignore words beside))
+                           (and (not (eq block :row))
+                                (case key
+                                  (:edges (< own usual))
+                                  (:noise (and paper (< own usual) (<= own (/ paper 2))))))))
              ways)
        (some (lambda (w) (not (member (first w) *scan-looks*))) ways)))

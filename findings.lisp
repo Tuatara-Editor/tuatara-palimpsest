@@ -56,6 +56,13 @@ STEPS are put on one line (ONE-LINE-TEXT): they may quote what the file wrote."
          :steps (mapcar #'one-line-text steps)
          parts))
 
+(defun finding-pages (finding)
+  "The pages FINDING holds for, numbers from 1 in order: those its tally
+gives, else its own page; NIL for a finding of the file as a whole."
+  (let ((pages (third (finding-tally finding))))
+    (cond (pages (sort (copy-list pages) #'<))
+          ((finding-page finding) (list (finding-page finding))))))
+
 (defun unfinished (name condition)
   "The finding that the check of NAME could not finish on this file, failing with CONDITION."
   (found :record (format nil "The check of ~a could not finish on this file: ~a"
@@ -72,6 +79,13 @@ value, or FINDINGS with that finding pushed."
     `(handler-case (progn ,@body)
        ((or error storage-condition) (,condition)
          (push (unfinished (format nil ,format ,@arguments) ,condition) ,findings)))))
+
+(defun found-or-condition (measure)
+  "What MEASURE, a function of nothing, returns; or, when it fails on what
+the file holds, the condition it failed with, kept in its place so that
+the check can say it could not finish (UNFINISHED) and the rest stands."
+  (handler-case (funcall measure)
+    ((or error storage-condition) (condition) condition)))
 
 (defparameter *strengths* '(:strong :look :record)
   "The strengths of findings, the strongest first.")
@@ -116,12 +130,20 @@ value, or FINDINGS with that finding pushed."
     (:page-made-picture 2 "a page drawn as one picture by a program" "a page printed to a picture, a screenshot")
     (:page-size 7 "a page of another size" "an attachment or a form of another paper size joined in")
     (:picture-added 1 "a picture added in a later save" "a signature or a stamp added honestly and saved")
+    (:picture-rewritten 0 "a page's picture changed in places by a later save"
+     #.(concatenate 'string "a page number, a Bates number or a filing stamp burnt into the page, a blanking, a "
+                            "scanning program whitening borders and punch holes or taking specks off, another "
+                            "sheet of the same form drawn by the page, the same sheet scanned again"))
     (:picture-metadata 4 "a picture keeping metadata of its own" "a logo or a photograph made elsewhere and placed")
-    (:marks-twice 1 "a mark repeated on the page" "a stamp or a logo printed twice"))
+    (:marks-twice 1 "a mark repeated on the page" "a stamp or a logo printed twice")
+    (:marks-turned 0 "a mark in two places at two sizes or turns, its grain shared"
+     #.(concatenate 'string "a page kept or scanned twice with little on it but its mark, a picture with its "
+                            "ground printed by a program at two sizes, a detail of a page shown again enlarged")))
   "Each kind of sign worth a look that honest files show too, (KIND FILES
 NAME CAUSES): FILES, how many of the *HONEST-FILES-MEASURED* honest files
-measured show it at all, worth a look or noted; NAME, the
-sign in a few words; CAUSES, its known honest causes.
+measured show it at all, worth a look or noted (0 for a sign with known
+honest causes that none of them held); NAME, the sign in a few words;
+CAUSES, its known honest causes.
 doc/measures.org (Honest files worth a look) says how they were counted. A
 finding of such a kind says so in a sentence of its own (HONEST-SENTENCE);
 a kind not here, which no honest file measured showed, says nothing more.")
@@ -133,14 +155,19 @@ a kind not here, which no honest file measured showed, says nothing more.")
 (defun honest-sentence (kinds)
   "The sentence saying how often the honest files measured show the KINDS
 of a finding (a kind of *HONEST-KINDS*, or a list of them) and their known
-honest causes; NIL when none is a kind honest files show."
-  (let ((entries (remove nil (mapcar #'honest-kind (if (listp kinds) kinds (list kinds))))))
+honest causes; NIL when none is a kind honest files show. Kinds that none
+of the files measured held are said so, with the causes honest files would
+show them by."
+  (let* ((entries (remove nil (mapcar #'honest-kind (if (listp kinds) kinds (list kinds)))))
+         (causes (remove-duplicates (mapcar #'fourth entries) :test #'string= :from-end t)))
     (when entries
-      (format nil "Honest files show this too: of ~:d measured, ~{~{~:d show ~a~}~^, ~}; known honest causes: ~
-                   ~{~a~^; ~}."
-              *honest-files-measured*
-              (mapcar (lambda (e) (list (second e) (third e))) entries)
-              (remove-duplicates (mapcar #'fourth entries) :test #'string= :from-end t)))))
+      (if (every (lambda (e) (zerop (second e))) entries)
+          (format nil "Honest files can show this too, though none of the ~:d measured held ~{~a~^, ~}; known ~
+                       honest causes: ~{~a~^; ~}."
+                  *honest-files-measured* (mapcar #'third entries) causes)
+          (format nil "Honest files show this too: of ~:d measured, ~{~{~:d show ~a~}~^, ~}; known honest causes: ~
+                       ~{~a~^; ~}."
+                  *honest-files-measured* (mapcar (lambda (e) (list (second e) (third e))) entries) causes)))))
 
 (defun weigh-finding (finding)
   "FINDING, its words given the sentence of how often honest files show its

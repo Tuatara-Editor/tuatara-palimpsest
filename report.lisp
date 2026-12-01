@@ -498,7 +498,10 @@ log but for its date line."
          (format s "Signs found in this revision: ~d~%------------------------------~%" (length signs))
          (loop for f in signs for n from 1
                do (format s "~%[~d] ~a: ~a~%" n (strength-words (finding-strength f)) (finding-words f))
-                  (when (finding-page f) (format s "    Page: ~d~%" (finding-page f)))
+                  (let ((pages (finding-pages f)))
+                    (when pages
+                      (let ((words (pages-words pages :ranges t)))
+                        (format s "    Page~p: ~a~%" (length pages) (subseq words (1+ (position #\Space words)))))))
                   (let ((check (find-check (finding-check f))))
                     (when check (format s "    Check: ~a~%" (check-label check))))
                   (when (finding-objects f)
@@ -582,10 +585,7 @@ second value that strength, NIL when it has no findings."
         ((null findings) "none")
         (t
          (flet ((pages-of (some)
-                  (sort (remove-duplicates (loop for f in some
-                                                 append (or (third (finding-tally f))
-                                                            (and (finding-page f) (list (finding-page f))))))
-                        #'<)))
+                  (sort (remove-duplicates (loop for f in some append (finding-pages f))) #'<)))
            (let* ((strength (find-if (lambda (s) (find s findings :key #'finding-strength)) *strengths*))
                   (these (remove strength findings :key #'finding-strength :test-not #'eq))
                   (measured (remove :dpi these :key (lambda (f) (second (finding-tally f))) :test-not #'eq))
@@ -750,7 +750,9 @@ each with where it is and its details."
               (put (format nil "~a~%" (finding-words f)) (if (eq strength :strong) :warning nil))
               (let ((revision (aref (pdf-revisions pdf) (finding-revision f))))
                 (unless picture
-                  (put (format nil "    ~a~@[, page ~d~]" (revision-name revision) (finding-page f)) :list-note)
+                  (put (format nil "    ~a~@[, ~a~]" (revision-name revision)
+                               (let ((pages (finding-pages f))) (and pages (pages-words pages :ranges t))))
+                       :list-note)
                   (when (finding-objects f)
                     (put ", objects " :list-note)
                     (mapc #'put (object-pieces revision (finding-objects f) 20)))

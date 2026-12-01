@@ -572,12 +572,15 @@ scanner's grain. See doc/measures.org.")
 its pixels by a straight line each way, a pixel's middle at its index and a
 half; -1 off the cut."
   (declare (type grey-pixels pixels) (type fixnum across rows) (type double-float x y))
-  (let* ((x (- x 0.5d0)) (y (- y 0.5d0)) (x0 (floor x)) (y0 (floor y)) (fx (- x x0)) (fy (- y y0)))
-    (declare (type fixnum x0 y0) (type double-float fx fy))
-    (if (and (<= 0 x0) (< (1+ x0) across) (<= 0 y0) (< (1+ y0) rows))
-        (flet ((p (i j) (float (aref pixels (+ (* j across) i)) 1d0)))
-          (+ (* (- 1 fx) (- 1 fy) (p x0 y0)) (* fx (- 1 fy) (p (1+ x0) y0))
-             (* (- 1 fx) fy (p x0 (1+ y0))) (* fx fy (p (1+ x0) (1+ y0)))))
+  (let ((x (- x 0.5d0)) (y (- y 0.5d0)))
+    (declare (type double-float x y))
+    (if (and (>= x 0d0) (>= y 0d0) (< x (float (1- across) 1d0)) (< y (float (1- rows) 1d0)))
+        (let* ((x0 (truncate (the (double-float 0d0 1d9) x))) (y0 (truncate (the (double-float 0d0 1d9) y)))
+               (fx (- x x0)) (fy (- y y0)))
+          (declare (type fixnum x0 y0) (type double-float fx fy))
+          (flet ((p (i j) (float (aref pixels (+ (* j across) i)) 1d0)))
+            (+ (* (- 1 fx) (- 1 fy) (p x0 y0)) (* fx (- 1 fy) (p (1+ x0) y0))
+               (* (- 1 fx) fy (p x0 (1+ y0))) (* fx fy (p (1+ x0) (1+ y0))))))
         -1d0)))
 
 (defun copy-ink (copy)
@@ -756,35 +759,36 @@ the lightest grey of the box."
         (let ((g (aref pixels (+ (* (+ j 2) across) i 2)))) (setf lo (min lo g) hi (max hi g)))))
     (values (- hi (floor (- hi lo) 4)) lo hi)))
 
-(defun grain-pairs (copy source pixels radians dx dy)
-  "The fine grain of the paper about COPY's ink beside SOURCE's, SOURCE laid
-under COPY turned RADIANS, DX and DY pixels off middle to middle. For each
-pixel of COPY's box two pixels or more from its ink (the 25 about it all
-lighter than three quarters of the way from the darkest to the lightest grey
-of the box) whose 9 fall on paper of PIXELS too (SOURCE's grey levels or one
-of its colours, read between its pixels, lighter than three quarters of the
-way across SOURCE's box), how far it lies from the middle grey of its 9 and
-how far PIXELS lie from theirs there, as (COPY'S . SOURCE'S). Pixels of a
-column or row of COPY's box holding fewer than 3 are left out, and the mean
-of each column and then of each row is taken out of both, as a streak a
-scanner draws down or across a page lies in every print alike. In a list,
-NIL for none; as a second value, how many of them are free once the means
-are taken out, their number less the columns and the rows, plus one."
-  (let* ((w (glyph-box-width copy)) (h (glyph-box-height copy))
-         (pc (glyph-pixels copy)) (wc (glyph-width copy))
-         (across (glyph-width source)) (rows (floor (length pixels) across))
-         (c (cos radians)) (s (sin radians))
-         (mx (+ 2 (/ (glyph-box-width source) 2d0) dx))
-         (my (+ 2 (/ (glyph-box-height source) 2d0) dy))
-         (light (box-light pc wc w h))
-         (theirs-light (float (box-light pixels across (glyph-box-width source)
-                                         (glyph-box-height source))
-                              1d0))
-         (own (make-array 9 :element-type 'double-float))
-         (theirs (make-array 9 :element-type 'double-float))
-         (cells '()))
-    (declare (type grey-pixels pc pixels) (type fixnum w h wc across rows light)
-             (type double-float c s mx my theirs-light))
+(defun cut-grain (own own-across w h light theirs across rows theirs-light mx my c s
+                  &key (margin 2) (clear margin) (white 256))
+  "The fine grain of the paper of one cut beside another's laid under it, as
+three values: two vectors of double floats, how far each pixel asked lies
+from the middle grey of its 9 in the first cut and how far the second lies
+from its own there, and how many of the pixels are free. OWN is the grey
+levels of the first, OWN-ACROSS wide, its box W by H beginning MARGIN pixels
+into it; THEIRS those of the second, ACROSS wide and ROWS tall. The pixel U,
+Z from the middle of the first's box is set beside the place of the second
+at MX + C U + S Z across and MY + C Z - S U down, a pixel's middle at its
+index and a half (CUT-GREY-AT): C and S are the cosine and the sine of the
+turn, each times how much larger the second is. Asked is each pixel of the
+first's box CLEAR pixels or more from its ink (every pixel within CLEAR of it
+lighter than LIGHT and darker than WHITE, the grey paper is clipped at; with
+CLEAR above MARGIN only the pixels so much further within the box) whose
+9 fall on paper of the second too (lighter than THEIRS-LIGHT, darker than
+WHITE). Pixels of a column or row of the box holding fewer than 3 are left
+out, and the mean of each column and then of each row is taken out of both.
+The pixels come last first, the bottom row's from the right. Free are their
+number less the columns and the rows, plus one; 1 for no pixel at all. The
+time grows with the pixels of the box."
+  (declare (type grey-pixels own theirs) (type fixnum own-across w h light across rows margin clear white)
+           (type double-float theirs-light mx my c s))
+  (let* ((nine (make-array 9 :element-type 'double-float))
+         (theirs-nine (make-array 9 :element-type 'double-float))
+         (most (* w h)) (n 0) (white-grey (float white 1d0))
+         (at (make-array most :element-type 'fixnum)) (as (make-array most :element-type 'double-float))
+         (bs (make-array most :element-type 'double-float)) (live (make-array most :element-type 'bit)))
+    (declare (type fixnum most n) (type double-float white-grey) (type (simple-array fixnum (*)) at)
+             (type (simple-array double-float (*)) as bs) (type simple-bit-vector live))
     (flet ((middle (nine)
              ;; the middle of the 9, sorted in place
              (declare (type (simple-array double-float (9)) nine))
@@ -794,70 +798,177 @@ are taken out, their number less the columns and the rows, plus one."
                             do (rotatef (aref nine b) (aref nine (1- b)))))
              (aref nine 4))
            (clear-p (i j)
-             ;; the 25 about I J all paper; the cut's margin of two pixels holds them
-             (loop for dj fixnum from -2 to 2
-                   always (loop for di fixnum from -2 to 2
-                                always (> (aref pc (+ (* (+ j 2 dj) wc) i 2 di)) light)))))
-      (dotimes (j h)
-        (dotimes (i w)
-          (when (clear-p i j)
-            (let ((k 0) (paper t))
-              (declare (type fixnum k))
-              (loop for dj fixnum from -1 to 1
-                    do (loop for di fixnum from -1 to 1
-                             do (let* ((u (- (+ i di 0.5d0) (/ w 2d0)))
-                                       (z (- (+ j dj 0.5d0) (/ h 2d0)))
-                                       (g (cut-grey-at pixels across rows (+ mx (* c u) (* s z))
-                                                       (+ my (- (* c z) (* s u))))))
-                                  (declare (type double-float u z g))
-                                  (unless (> g theirs-light) (setf paper nil))
-                                  (setf (aref own k) (float (aref pc (+ (* (+ j 2 dj) wc) i 2 di)) 1d0)
-                                        (aref theirs k) g)
-                                  (incf k))))
-              (when paper
-                (let ((mine (aref own 4)) (source-grey (aref theirs 4)))
-                  (push (list i j (- mine (middle own)) (- source-grey (middle theirs))) cells))))))))
-    ;; cells of columns or rows holding fewer than 3 left out, until none is; then the mean of each column, then
-    ;; of each row, taken out of both
-    (let ((counts (list (make-hash-table) (make-hash-table))))
-      (loop for before = (length cells)
-            do (loop for key in (list #'first #'second) for count in counts
-                     do (clrhash count)
-                        (dolist (cell cells) (incf (gethash (funcall key cell) count 0)))
-                        (setf cells (remove-if (lambda (cell) (< (gethash (funcall key cell) count) 3)) cells)))
-            until (= before (length cells)))
-      (let ((columns (hash-table-count (first counts)))
-            (rows (hash-table-count (second counts))))
-        (dolist (key (list #'first #'second))
-          (let ((sums (make-hash-table)))
-            (dolist (cell cells)
-              (let ((at (gethash (funcall key cell) sums (list 0 0d0 0d0))))
-                (setf (gethash (funcall key cell) sums)
-                      (list (1+ (first at)) (+ (second at) (third cell)) (+ (third at) (fourth cell))))))
-            (dolist (cell cells)
-              (destructuring-bind (n a b) (gethash (funcall key cell) sums)
-                (decf (third cell) (/ a n))
-                (decf (fourth cell) (/ b n))))))
-        (values (mapcar (lambda (cell) (cons (third cell) (fourth cell))) cells)
-                (max 0 (- (+ (length cells) 1) columns rows)))))))
+             ;; every pixel within CLEAR all paper; the cut's margin holds them
+             (declare (type fixnum i j) (optimize speed))
+             (loop for dj fixnum from (- clear) to clear
+                   always (loop for di fixnum from (- clear) to clear
+                                always (< light (aref own (+ (* (+ j margin dj) own-across) i margin di)) white)))))
+      (declare (inline middle))
+      (loop with inset = (max 0 (- clear margin))
+            for j from inset below (- h inset)
+            do (loop for i from inset below (- w inset)
+                     do (when (clear-p i j)
+                         (let ((k 0) (paper t))
+                           (declare (type fixnum k))
+                           (loop for dj fixnum from -1 to 1
+                                 do (loop for di fixnum from -1 to 1
+                                          do (let* ((u (- (+ i di 0.5d0) (/ w 2d0)))
+                                                    (z (- (+ j dj 0.5d0) (/ h 2d0)))
+                                                    (g (cut-grey-at theirs across rows (+ mx (* c u) (* s z))
+                                                                    (+ my (- (* c z) (* s u))))))
+                                               (declare (type double-float u z g))
+                                               (unless (< theirs-light g white-grey) (setf paper nil))
+                                               (setf (aref nine k)
+                                                     (float (aref own (+ (* (+ j margin dj) own-across) i margin di))
+                                                      1d0)
+                                                     (aref theirs-nine k) g)
+                                               (incf k))))
+                           (when paper
+                             (let ((mine (aref nine 4)) (source-grey (aref theirs-nine 4)))
+                               (declare (type double-float mine source-grey))
+                               (setf (aref at n) (+ (* j w) i) (aref as n) (- mine (middle nine))
+                                     (aref bs n) (- source-grey (middle theirs-nine)) (sbit live n) 1)
+                               (incf n))))))))
+    ;; pixels of columns or rows holding fewer than 3 left out, until none is; then the mean of each column, then
+    ;; of each row, taken out of both, the pixels taken last first
+    (let ((column-count (make-array w :element-type 'fixnum)) (row-count (make-array h :element-type 'fixnum))
+          (left n))
+      (declare (type fixnum left))
+      (loop for before = left
+            do (loop for counts in (list column-count row-count) for column-p in '(t nil)
+                     do (fill counts 0)
+                        (dotimes (k n)
+                          (when (= 1 (sbit live k))
+                            (incf (aref counts (if column-p (mod (aref at k) w) (floor (aref at k) w))))))
+                        (dotimes (k n)
+                          (when (and (= 1 (sbit live k))
+                                     (< (aref counts (if column-p (mod (aref at k) w) (floor (aref at k) w))) 3))
+                            (setf (sbit live k) 0)
+                            (decf left))))
+            until (= before left))
+      (let ((columns (count-if #'plusp column-count)) (rows (count-if #'plusp row-count)))
+        (dolist (column-p '(t nil))
+          (let* ((lines (if column-p w h)) (counts (make-array lines :element-type 'fixnum :initial-element 0))
+                 (sum-a (make-array lines :element-type 'double-float :initial-element 0d0))
+                 (sum-b (make-array lines :element-type 'double-float :initial-element 0d0)))
+            (declare (type (simple-array fixnum (*)) counts) (type (simple-array double-float (*)) sum-a sum-b))
+            (loop for k from (1- n) downto 0
+                  do (when (= 1 (sbit live k))
+                       (let ((line (if column-p (mod (aref at k) w) (floor (aref at k) w))))
+                         (incf (aref counts line))
+                         (setf (aref sum-a line) (+ (aref sum-a line) (aref as k))
+                               (aref sum-b line) (+ (aref sum-b line) (aref bs k))))))
+            (dotimes (k n)
+              (when (= 1 (sbit live k))
+                (let ((line (if column-p (mod (aref at k) w) (floor (aref at k) w))))
+                  (decf (aref as k) (/ (aref sum-a line) (aref counts line)))
+                  (decf (aref bs k) (/ (aref sum-b line) (aref counts line))))))))
+        (let ((own-grain (make-array left :element-type 'double-float))
+              (their-grain (make-array left :element-type 'double-float)) (to 0))
+          (loop for k from (1- n) downto 0
+                do (when (= 1 (sbit live k))
+                     (setf (aref own-grain to) (aref as k) (aref their-grain to) (aref bs k))
+                     (incf to)))
+          (values own-grain their-grain (max 0 (- (+ left 1) columns rows))))))))
+
+(defun cut-grain-pairs (own own-across w h light theirs across rows theirs-light mx my c s
+                        &key (margin 2) (clear margin) (white 256))
+  "The fine grain of the paper of one cut beside another's laid under it
+\(CUT-GRAIN, which see for the arguments), each pixel's as (OWN'S . THEIRS),
+in a list, NIL for none; as a second value, how many of them are free."
+  (multiple-value-bind (own-grain their-grain free)
+      (cut-grain own own-across w h light theirs across rows theirs-light mx my c s
+                 :margin margin :clear clear :white white)
+    (values (map 'list #'cons own-grain their-grain) free)))
+
+(defun grain-pairs (copy source pixels radians dx dy)
+  "The fine grain of the paper about COPY's ink beside SOURCE's, SOURCE laid
+under COPY turned RADIANS, DX and DY pixels off middle to middle
+\(CUT-GRAIN-PAIRS): the pixels of COPY's box two pixels or more from its ink
+\(the 25 about each all lighter than three quarters of the way from the
+darkest to the lightest grey of the box) whose 9 fall on paper of PIXELS too
+\(SOURCE's grey levels or one of its colours, lighter than three quarters of
+the way across SOURCE's box)."
+  (let ((across (glyph-width source)))
+    (cut-grain-pairs (glyph-pixels copy) (glyph-width copy) (glyph-box-width copy) (glyph-box-height copy)
+                     (box-light (glyph-pixels copy) (glyph-width copy) (glyph-box-width copy)
+                                (glyph-box-height copy))
+                     pixels across (floor (length pixels) across)
+                     (float (box-light pixels across (glyph-box-width source) (glyph-box-height source)) 1d0)
+                     (+ 2 (/ (glyph-box-width source) 2d0) dx) (+ 2 (/ (glyph-box-height source) 2d0) dy)
+                     (float (cos radians) 1d0) (float (sin radians) 1d0))))
+
+(defun middle-distance (numbers)
+  "The middle of the distances from 0 of NUMBERS, a vector of double floats
+that holds one or more: of an even count the upper of the two middle ones,
+as MEDIAN-OF gives it. The time grows with the numbers."
+  (declare (type (simple-array double-float (*)) numbers))
+  (let* ((n (length numbers)) (away (make-array n :element-type 'double-float))
+         (k (floor n 2)) (lo 0) (hi (1- n)))
+    (declare (type fixnum n k lo hi))
+    (dotimes (i n) (setf (aref away i) (abs (aref numbers i))))
+    ;; the Kth least, the vector parted about a pivot until K stands alone
+    (loop
+      (when (>= lo hi) (return (aref away k)))
+      (let ((pivot (aref away (ash (+ lo hi) -1))) (i lo) (j hi))
+        (declare (type double-float pivot) (type fixnum i j) (optimize speed))
+        (loop (loop while (< (aref away i) pivot) do (incf i))
+              (loop while (> (aref away j) pivot) do (decf j))
+              (when (<= i j)
+                (rotatef (aref away i) (aref away j))
+                (incf i)
+                (decf j))
+              (when (> i j) (return)))
+        (cond ((<= k j) (setf hi j))
+              ((>= k i) (setf lo i))
+              (t (return (aref away k))))))))
+
+(defun clipped-grain-correlations (own theirs apart)
+  "The correlations, each from -1 to 1, of two vectors of double floats as
+long as each other, OWN and THEIRS: for each whole number of APART, that of
+every number of OWN with the number of THEIRS that many places further on,
+round to the first again; 0 sets each beside its own. Each number farther
+from 0 than three times the middle of its vector's distances from 0 is
+counted as that far. NIL for no numbers, when half or more of either vector
+are 0, or when either does not vary. The time grows with the numbers for
+each of APART."
+  (declare (type (simple-array double-float (*)) own theirs))
+  (let ((n (length own)))
+    (declare (type fixnum n))
+    (when (plusp n)
+      (let ((most-a (* 3 (middle-distance own))) (most-b (* 3 (middle-distance theirs)))
+            (sa 0d0) (sb 0d0) (saa 0d0) (sbb 0d0))
+        (declare (type double-float most-a most-b sa sb saa sbb))
+        (when (and (plusp most-a) (plusp most-b))
+          (let ((as (make-array n :element-type 'double-float)) (bs (make-array n :element-type 'double-float)))
+            (declare (type (simple-array double-float (*)) as bs))
+            (dotimes (k n)
+              (let ((a (max (- most-a) (min most-a (aref own k)))) (b (max (- most-b) (min most-b (aref theirs k)))))
+                (declare (type double-float a b))
+                (setf (aref as k) a (aref bs k) b)
+                (incf sa a) (incf sb b) (incf saa (* a a)) (incf sbb (* b b))))
+            (let ((va (- saa (/ (* sa sa) n))) (vb (- sbb (/ (* sb sb) n))))
+              (declare (type double-float va vb))
+              (when (and (plusp va) (plusp vb))
+                (mapcar (lambda (shift)
+                          (let ((sab 0d0) (at (mod shift n)))
+                            (declare (type double-float sab) (type fixnum at) (optimize speed))
+                            (dotimes (k n)
+                              (incf sab (* (aref as k) (aref bs at)))
+                              (when (= (incf at) n) (setf at 0)))
+                            (/ (- sab (/ (* sa sb) n)) (sqrt (* va vb)))))
+                        apart)))))))))
 
 (defun clipped-correlation (pairs)
   "The correlation, from -1 to 1, of the pairs of numbers PAIRS, each
 \(A . B), each number farther from 0 than three times the middle of its
-kind's distances from 0 counted as that far: a few far from the rest do not
-carry it. NIL when half or more of either kind are 0, or either does not
-vary."
-  (let ((most-a (* 3 (median-of (mapcar (lambda (p) (abs (car p))) pairs))))
-        (most-b (* 3 (median-of (mapcar (lambda (p) (abs (cdr p))) pairs))))
-        (n (length pairs)) (sa 0d0) (sb 0d0) (saa 0d0) (sbb 0d0) (sab 0d0))
-    (declare (type double-float sa sb saa sbb sab))
-    (when (and (plusp most-a) (plusp most-b))
-      (loop for (a . b) in pairs
-            do (let ((a (max (- most-a) (min most-a a))) (b (max (- most-b) (min most-b b))))
-                 (incf sa a) (incf sb b) (incf saa (* a a)) (incf sbb (* b b)) (incf sab (* a b))))
-      (let ((va (- saa (/ (* sa sa) n))) (vb (- sbb (/ (* sb sb) n))))
-        (when (and (plusp va) (plusp vb))
-          (/ (- sab (/ (* sa sb) n)) (sqrt (* va vb))))))))
+kind's distances from 0 counted as that far (CLIPPED-GRAIN-CORRELATIONS).
+NIL for no pairs, when half or more of either kind are 0, or when either
+does not vary."
+  (first (clipped-grain-correlations
+          (map '(simple-array double-float (*)) (lambda (p) (float (car p) 1d0)) pairs)
+          (map '(simple-array double-float (*)) (lambda (p) (float (cdr p) 1d0)) pairs)
+          '(0))))
 
 (defun shared-grain (copy source radians dx dy)
   "How closely the fine grain of the paper about the ink of the character
@@ -1388,22 +1499,36 @@ for the region."
 
 (defun picture-page-box (mark box width height &optional tilt)
   "The box (X0 Y0 X1 Y1) on the page of BOX, pixels of the picture MARK draws,
-WIDTH by HEIGHT pixels: the picture fills its box on the page, its first row at
-the top. BOX is a GLYPH, a WORD-BOX, a BLOCK-PIECE or a list (X0 Y0 X1 Y1) of
-pixels, the last excluded. With TILT, BOX's rows are those of the picture made
-level, its lines falling TILT for each pixel across, as a word's are
-\(PICTURE-WORDS)."
+WIDTH by HEIGHT pixels: the picture fills its box on the page the way its
+matrix sets it there (MARK-MATRIX), flipped or turned with it; upright, its
+first row at the top, for a mark that keeps none. The box is the one round the
+pixels' four corners, so for a picture turned by other than quarters it is the
+upright box that holds them. BOX is a GLYPH, a WORD-BOX, a BLOCK-PIECE or a
+list (X0 Y0 X1 Y1) of pixels, the last excluded. With TILT, BOX's rows are
+those of the picture made level, its lines falling TILT for each pixel across,
+as a word's are (PICTURE-WORDS)."
   (multiple-value-bind (x0 y0 x1 y1)
       (etypecase box
         (glyph (values (glyph-x0 box) (glyph-y0 box) (glyph-x1 box) (glyph-y1 box)))
         (word-box (values (word-box-x0 box) (word-box-y0 box) (word-box-x1 box) (word-box-y1 box)))
         (block-piece (values (block-piece-x0 box) (block-piece-y0 box) (block-piece-x1 box) (block-piece-y1 box)))
         (list (values-list box)))
-    (let ((fall (* (or tilt 0) x0)) (across (mark-width mark)) (down (mark-height mark)))
-      (list (+ (mark-x0 mark) (* (/ x0 width) across))
-            (- (mark-y1 mark) (* (/ (+ y1 fall) height) down))
-            (+ (mark-x0 mark) (* (/ x1 width) across))
-            (- (mark-y1 mark) (* (/ (+ y0 fall) height) down))))))
+    (destructuring-bind (&optional (a 1) (b 0) (c 0) (d 1)) (mark-matrix mark)
+      (let* ((left (min 0 a c (+ a c))) (low (min 0 b d (+ b d)))
+             (wide (- (max 0 a c (+ a c)) left)) (high (- (max 0 b d (+ b d)) low)))
+        (when (or (zerop wide) (zerop high))
+          (setf a 1 b 0 c 0 d 1 left 0 low 0 wide 1 high 1))
+        ;; the matrix by the sides of the box it gives the picture's unit square, to be laid on the mark's
+        ;; own: a picture joined from strips keeps one strip's matrix over the box of them all
+        (let* ((ax (/ a wide)) (cx (/ c wide)) (by (/ b high)) (dy (/ d high))
+               (from-left (- cx (/ left wide))) (from-top (- (/ (+ low high) high) dy))
+               (top (/ (+ y0 (* (or tilt 0) x0)) height)) (bottom (/ (+ y1 (* (or tilt 0) x0)) height))
+               (near (/ x0 width)) (far (/ x1 width)))
+          (flet ((across (u down) (+ (mark-x0 mark) (* (+ from-left (- (* ax u) (* cx down))) (mark-width mark))))
+                 (up (u down) (- (mark-y1 mark) (* (+ from-top (- (* dy down) (* by u))) (mark-height mark)))))
+            (let ((xa (across near top)) (xb (across far top)) (xc (across near bottom)) (xd (across far bottom))
+                  (ya (up near top)) (yb (up far top)) (yc (up near bottom)) (yd (up far bottom)))
+              (list (min xa xb xc xd) (min ya yb yc yd) (max xa xb xc xd) (max ya yb yc yd)))))))))
 
 (defun picture-filters (pdf revision number)
   "The filters of the picture object NUMBER of REVISION, the names its

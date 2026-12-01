@@ -247,9 +247,18 @@ These bound what the checks of scanned pages and pictures can say.
   scan's text recognition may misread a figure, so its dates are for the record
   only. A date line written with figures alone (2017-11-20 on a line of its own)
   is not taken, as a due date set apart looks the same.
-- A signature or a stamp copied is found only as a picture laid on whole: the
-  same pixels, moved by whole pixels, neither scaled nor turned. One copied with
-  a scale or a turn, printed and scanned again, laid over other ink (a line, a
+- A signature or a stamp copied is found as a picture laid on whole, the same
+  pixels moved by whole pixels, or, made larger, smaller or turned, by the
+  grain of its paper where its source is in the file or among the files
+  compared. One scaled or turned whose paper is clipped white, whose source is
+  not at hand, or which was lifted from a scan of another resolution is missed;
+  so may one be that is laid at its source's place on another copy of one
+  printed form at the same size, turned under a degree, where the form's own
+  words lie over each other as one sheet's do, and so are two marks copied
+  together to a place where the two pages share little else, which move as
+  one sheet's marks do. On paper clipped white there is no grain to ask, and after a JPEG of
+  quality 75 a stamp's little paper keeps only some of it.
+  One printed and scanned again, laid over other ink (a line, a
   word) so that its mark joins that ink or is cut where words are taken out, or
   on a page kept as JBIG2 or drawn by a program, is missed; so is one smaller
   than twice the type, one copied into the same row or column of its page, and

@@ -414,7 +414,9 @@ tables than the rest. The check measures the traces tile by tile and names
 regions that lack them or were painted flat. Very smooth paper, or a scanner
 that sets its quality strip by strip, can look the same, so these are worth a
 look, and a strong sign only where a copy or a character off its line backs
-them (below)."
+them (below). Where a later save wrote a page's picture again, the pictures it
+replaced are still in the file: the check sets the picture beside them tile by
+tile and names the regions the saves changed, worth a look and never more."
   (:unless (scanned-reason pdf last))
   (check-local-traces pdf last))
 
@@ -446,8 +448,10 @@ is worth a look."
 or a stamp copied from one place to another is the same in both. The check
 lists pictures drawn in more than one place and lays the large marks of
 the scanned pages, those the size of a signature or a stamp, over each
-other pixel by pixel. Offices lay the same stamp or logo on their letters
-honestly, so whether the marks should differ is for the examiner to judge."
+other pixel by pixel, and at another size and turn, where the grain of
+their paper says whether one is the other resized or turned. Offices lay
+the same stamp or logo on their letters honestly, so whether the marks
+should differ is for the examiner to judge."
   (:unless (pictures-reason pdf last))
   (check-repeats pdf last))
 

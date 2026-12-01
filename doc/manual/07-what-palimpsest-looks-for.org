@@ -353,7 +353,11 @@ told whoever wrote the file. Invisible text is text in render mode 3 or 7; over 
 text recognition, recorded and set against the picture. Tagged text unlike what
 shows is =/ActualText= or =/Alt= saying that the text stands for something else.
 A page of several content streams, one appended later, had something laid over
-it by a later save.
+it by a later save. The finding lists the first six things the appended stream
+draws, itself or through a form it draws, each with the object whose operators
+draw it and its place on the page, and how many more there are. Things one
+object draws alike, as a form that draws itself does, are listed once with how
+many times.
 
 A figure placed unlike its own font's widths is worth a look, never strong: four
 or more characters of a figure in a row, two different pairs or more among them
@@ -662,9 +666,10 @@ others is said once, for the record, with each way it is unlike them: pasted in
 from elsewhere, as a signature, stamp or logo is, or kept otherwise by the
 program that made the file, as a scanner keeps its layers or a grey page among
 colour ones; on the honest run 11 of the 13 files with such a picture were real
-scans. A picture added in a later save was put on the page after it was made. A
-JPEG picture keeping metadata of its own was made or edited elsewhere; its EXIF
-and comments are listed, read as data only.
+scans. A picture added in a later save was put on the page after it was made;
+the finding gives its size and its place on the page. A JPEG picture keeping
+metadata of its own was made or edited elsewhere; its EXIF and comments are
+listed, read as data only.
 
 A picture made after the file is for the record: a JPEG picture's EXIF says it
 was made (=DateTimeOriginal=, =DateTimeDigitized=) after every date the file
@@ -766,6 +771,33 @@ where it sits. A word unlike its neighbours that lies in running text or
 boilerplate, read from the page's text there, is for the record (chapter 6,
 Where a sign lies).
 
+A band of lines too crooked to part, as a page photographed leaves them, is
+read in pieces across, each piece a line of its own, and its words have no
+neighbours on their line: a quarter of the words of the honest files measured.
+Such a word is set beside the words of its row instead, those of like height
+(neither twice as tall as the other) whose rows meet its own, three on each
+side. A look is read so only on a page that keeps even by it: six times how
+far its words typically stand from their neighbours, in lines and in rows, is
+within the look's least difference. Handwriting, whose words differ from one
+to the next, keeps no such row, and nothing is told there. On an even page a
+word alone is named when two of its ink, edges and paper at once stand apart
+from the words on both sides, each by nine tenths of what one alone must: a
+figure typed into a phone's photograph stood at 0.95 and 0.96. The report says
+the word was set beside its row. One look alone names too many honest words
+there, and is not taken; nor does a look told by a row count where two
+measures apart from each other are asked for.
+
+A word can differ from the rest of its line because the rest differs: a label
+printed as the labels over and under it are, beside a value typed anew. Where
+the word named stands within a quarter of its line's difference of the words
+over and under it, and words beside it stand the other way from the words over
+and under them, by half of that difference or more and further than those words
+and the page's words stray, the finding says the line's difference lies with
+those words and gives their place. It names the honest causes too: values
+printed in another pass than their labels, or a column running into other text.
+A finding worth a look has those words framed in the drawing as =unlike its
+column=. The word named and the finding's strength stay as they are.
+
 A block of lines set apart together from the lines above and below, by its
 paper, ink or edges, is for the record, its place given: a shaded row or box of
 a form sets a block apart so, a band printed in another pass too. On the honest
@@ -796,7 +828,10 @@ whose pixels are a little changed, decoded by another program or saved again,
 when four in five of its characters or more lie where the first's do and are
 nearly the same pixel for pixel; that is for the record. Its characters that
 differ from the first's at their place are worth a look, and where they lie is
-named.
+named. So are its signatures and stamps unlike the first's. Each is set beside
+the first's mark it overlaps and compared where the two meet, as a save can join
+a faint dot or tail to a mark or part it from one; a mark with more than a
+fiftieth of its ink beyond the first's is unlike it.
 
 A character copied and then the page saved again as a JPEG with its own steps is
 worth a look. On a page kept as a JPEG, a character that is, to a grey level or
@@ -856,11 +891,49 @@ on near pairs alone named three. Pairs alike only as each other's nearest,
 further apart than half of how alike the page's prints are, stay worth a look: a
 figure pasted by hand lay at 0.57.
 
+A stroke alone (l, I, 1, a bar) has too little shape for its likeness to tell a
+copy: two prints of a stroke come alike by chance, and are named only when the
+paper about them is alike too. Where a later save wrote the page's picture
+again and changed it at one of the two strokes and not at the other (under
+Regions without the JPEG's traces), that second sign stands in for the paper:
+the two are named, worth a look, when each is the other's nearest, four times
+as near as the page's prints of one shape typically come and as the next print
+of either. The finding says they were told so, and such a pair backs no other
+sign.
+
+A scanner's grain keeps even the nearest two prints of a page apart. A page
+made larger or smaller, a black and white page written again in greys, or a
+page drawn by a program and saved with loss has no grain between its prints.
+What strays in their ink is the making's, a JPEG's ringing or a filter's edge,
+the same wherever two prints fell alike on the pixels they were made from, and
+such a page holds prints the same pixel for pixel with nothing copied. Three
+signs of it are read from the page and its own characters. Its columns or rows
+repeat, one in twelve or more the same as the one before from end to end, as a
+page made larger by the nearest pixel has them. Or two of its prints that are
+not the same lie nearer than a quarter of how alike its prints of one shape
+typically are, and such pairs and the groups the same pixel for pixel number
+three or more together; pairs a whole number of blocks apart on a JPEG's
+grid, which the grid explains, do not count, and one such pair beside one
+group the same is a copy saved again beside a copy. Or its groups the same
+pixel for pixel lie at more than ten moves, one character in twenty or more
+among them. A move is how far apart the two of a pair lie: the letters of a
+word or a line laid again share one move and count once, so a line a forger
+copies is no such sign. The first sign is read on pages kept without loss; a
+page kept as a JPEG is judged on its grid of blocks. A page that shows one of
+the signs cannot carry a strong sign for copies at all: every character the
+same pixel for pixel there is worth a look, said so, since a copy laid there
+cannot be told from the page's own prints. A page with none of the three is
+judged as a scan, and a character copied there, on its page or from another,
+is a strong sign. A small page made larger with blending that holds one or
+two groups the same and no near pair shows none of the signs, and is judged
+as a scan too.
+
 Strength: Strong for characters the same pixel for pixel, the grain of their ink
-too, on a page whose grey levels are not stepped alike. Worth a look for
-characters nearer one another than prints are, and for the honest causes named
-in the finding. For the record for near pairs of pieces, pairs in running text
-or boilerplate and pages naming more than five.
+too, on a page whose grey levels are not stepped alike and whose making does
+not lay prints alike. Worth a look for characters nearer one another than
+prints are, and for the honest causes named in the finding. For the record for
+near pairs of pieces, pairs in running text or boilerplate and pages naming
+more than five.
 
 Runs on: a PDF or a picture file. Not run when: no scanned pages.
 
@@ -973,6 +1046,9 @@ than the rest. The check measures the traces tile by tile and names regions that
 lack them or were painted flat. Very smooth paper, or a scanner that sets its
 quality strip by strip, can look the same, so these are worth a look, and a
 strong sign only where a copy or a character off its line backs them (below).
+Where a later save wrote a page's picture again, the pictures it replaced are
+still in the file: the check sets the picture beside them tile by tile and
+names the regions the saves changed, worth a look and never more.
 
 A page once saved as a JPEG carries that save's traces in every block of 8 by 8
 pixels. Kept without loss since, its frequencies lie near whole numbers; saved
@@ -1033,7 +1109,61 @@ or a flash's glare gives the same sign. The check adds about 0.04 s to a page of
 1240 by 1754 pixels. Of 284 made-up boxes and brushes over words, 118 were named
 at their place and none elsewhere.
 
-Strength: Worth a look.
+A scanned page's picture written again in a later save is set beside each
+picture the page drew before, where the two are of one size, the latest first
+and the first of all always, so that an edit followed by plain saves is still
+seen. The page is followed by its own object, so a page put in or moved by a
+save is not taken for another; a page taken out and put in again by one save
+is set beside the page that stood at its place, and the finding says so.
+
+The picture is first laid back where a save moved it, up to four pixels each
+way. Then the two are compared in tiles of 16 pixels. A save moves ink
+further than paper, so each tile is set beside the tiles of like content on
+its own page, parted by how far their pixels stray (blank paper, grain, the
+edge of a word, light ink and heavy), ink never together with paper: a tile
+four times as far apart as nine tenths of its kind lie was changed between
+the saves. A page in colours written again in greys is taken through the mix
+of its colours that the later greys follow. Changed tiles are joined into
+regions, all counted and the ten furthest apart listed, each with its place,
+how many times as far apart as typical it lies and the picture it was set
+beside; both pictures are in the evidence.
+
+Of 94 forged later saves made for it 92 were named at their place: a
+character copied, a word typed anew or painted out, a photograph swapped,
+also when saved at JPEG quality 5, moved a pixel, smoothed, or under grain of
+a dozen grey levels. A page number, a Bates number, a filing stamp or a
+blanking burnt into the page, a scanning program whitening borders and punch
+holes or taking specks off, and a page that now draws another sheet of the
+same form are named too, which is why this is worth a look and never strong,
+and backs no other sign. The finding says so. Of 287 honest later saves of the
+same pixels or the same sheet one named a region, a sheet scanned again in the
+same place to the pixel.
+
+The same sheet scanned again is told by two things together: its ink lies
+moved, as a second scan never lies where the first did, and its paper's
+grain is its own, following the first scan's by nothing, where the same
+pixels saved again keep their grain or lose it. What two scans of a sheet
+differ by, a speck, the shadow of a fold or of the sheet's edge, or a mark
+made between them, is said for the record with its places, not named as a
+change. New grain alone, with the ink at the same pixels, is no second
+scan, and the regions stay named. More than two regions that lie only just
+over the bar (under six times as far apart as their kind), scattered over a
+page, are what a coarse save or another exposure leaves; they are left out,
+and their count and places are said for the record, to be looked at, since
+marks laid on by hand read the same. Regions of a single tile and wider ones
+are counted apart.
+
+Said for the record instead of named: where the ink of the two does not lie
+in the same place (a page turned, made larger or smaller, or moved five
+pixels or more), or the earlier picture is of another size or cannot be
+read, the two are not set side by side. Where a page holds fewer than 32
+tiles of ink, a sheet of a line or two, its ink is not judged, only its
+paper. A file written anew as a single save, as a program collecting garbage
+writes it, keeps no earlier picture at all, and nothing can be compared. An
+edit under grain of 25 grey levels or more added all over the page is not
+found: the grain stands as far as the edit does.
+
+Strength: Worth a look. Never strong for the regions a later save changed.
 
 Runs on: a PDF or a picture file. Not run when: no scanned pages.
 
@@ -1109,9 +1239,10 @@ Runs on: a PDF or a picture file. Not run when: no scanned pages.
 No hand signs twice alike and no stamp presses twice alike. A signature or a
 stamp copied from one place to another is the same in both. The check lists
 pictures drawn in more than one place and lays the large marks of the scanned
-pages, those the size of a signature or a stamp, over each other pixel by pixel.
-Offices lay the same stamp or logo on their letters honestly, so whether the
-marks should differ is for the examiner to judge.
+pages, those the size of a signature or a stamp, over each other pixel by pixel,
+and at another size and turn, where the grain of their paper says whether one is
+the other resized or turned. Offices lay the same stamp or logo on their letters
+honestly, so whether the marks should differ is for the examiner to judge.
 
 A picture that is no scan (16 by 16 pixels or more, drawn 24 by 12 points or
 more) kept the same octet for octet, and drawn alike, in two places or more, by
@@ -1139,11 +1270,68 @@ shared, are named. This is done within one file, between pages or on one page,
 and across files with ~M-x palimpsest-compare-files~. Characters smaller than
 that belong to the finding of copied characters.
 
+A mark copied and then made larger or smaller, or turned, is no longer the same
+pixel for pixel. It still carries the grain of the paper it was lifted with, or
+the dips of that grain when only its ink was laid on. So each mark of 300
+pixels of ink or more is also summed up by how its ink lies about its middle,
+in a way a turn and a change of size leave alone, and fitted to the 2 marks
+nearest to it so that it may be named with, one up to twice the size of the
+other: the larger is laid over the smaller at the size, turn and place that put
+the most of their ink over each other. Where 60% of the ink is shared, the grain
+of the paper 4 pixels or more clear of any ink (8 on a picture kept as a JPEG,
+whose blocks ring so far) is set beside the other's, as it is for copied
+characters: what each pixel lies from the middle grey of its 9.
+The pair is named, worth a look, when the two follow each other 0.1 or closer
+(1 is the same grain, 0 none of it) over 1,000 pixels or more, and 3.5 times as
+closely as the same pixels follow when each is set beside another pixel, 0.6
+times more for each tenfold of the pairs a search asks (4.1 times for 10 pairs,
+5.3 for 1,000). On a picture kept as a JPEG, which weakens the grain, 0.05 is
+enough when the two follow each other 6 times as closely as by chance: the rings
+a JPEG lays about ink follow each other between two marks of one shape, but
+nearly as closely by chance. A stamp pressed twice, a hand signing twice or a
+logo drawn at two sizes shares its shape at most, never its grain.
+
+Two kinds of pair are not named. Two marks of one size and turn (within 2%
+and 0.3 degrees) belong to the search above. One sheet that is in the file
+twice, or in two files compared, kept or scanned again at any size, turn or
+crop, is told by its page: the words and rules about the mark, in cells of 8
+pixels within 8 times the mark's size but further from it than its own size,
+lie over those of the other page as the marks do (they follow 0.55 or closer
+over 200 cells that hold ink, sought within 0.4 degrees and 0.6% of the marks'
+fit). A mark copied to another page, at its source's place or elsewhere, does
+not bring its page with it, and the words copied with it, a name beside a
+logo, lie too near it to count.
+
+Two more sheets are told. A second copy that was written on after, stamped
+or struck through, still holds the ink of the first: the pair is one sheet
+when the fuller page holds 0.8 of the other's ink, cell by cell, and the two
+follow 0.3 or closer. A page of little but its marks has fewer than 200 such
+cells; there the pair is one sheet when another pair of the page's marks moves
+with it, to the same place at the same size, since one sheet moves all its
+marks together and a copy moves one. The few words such a page has must follow
+too, as closely as a page's words do: a signature and a stamp pasted together
+at another size move as one, but leave the page's line of words where it was
+printed. A copy of such a sheet whose line lost part of its words at the scan,
+under a label or by toner dropping out, follows too little and is named; the
+finding then says that one sheet kept twice with part of its words covered or
+lost reads the same. Not told: a block that brings the source's line with it,
+darkened onto a copy that keeps its own line, so that the line shows twice.
+
+Honest pages give the finding too, and it says so. One picture with its
+ground that a program prints at two sizes, a letterhead's logo cut from a
+scan, shares its grain as truly as a pasted mark does, and nothing in the
+grain tells the two apart: it is named, and whether it is the program's doing
+is for the examiner to see. So is a detail of a page shown again enlarged, and
+a page kept or scanned twice with little on it but one mark, or with its
+second copy stretched one way as the two resolutions of a fax give.
+
 A picture kept twice with other octets (saved again in another way) is not set
 beside its twin as a picture, only as marks when it is a scan. The marks of a
 file keep 40 million pixels at most; each mark is set beside 64 of about its
 size, and 4,000 pairs reading 2,000 million pixels are laid over each other at
-most. Past them the rest are let go or not tried, and the report says so.
+most. Past them the rest are let go or not tried, and the report says so. The
+search at another size or turn takes 1,500 marks at most, and its fits read
+1,000 million pixels at most among them.
 
 Strength: Worth a look and for the record. Whether the marks should differ is
 for you to judge.
@@ -1292,8 +1480,9 @@ notes and stamps too.
 
 Text boxes, stamps, shapes, ink and redactions are laid over the page and able
 to pass for it; added later they are worth a look, as honest notes and
-signatures are added so too. A redaction marked but never applied leaves what it
-covers. A hidden annotation has flags that keep it from view.
+signatures are added so too. Each is given with the size of its box and its
+place on the page. A redaction marked but never applied leaves what it covers.
+A hidden annotation has flags that keep it from view.
 
 Strength: Worth a look for annotations that pass for the page added in a later
 save, hidden annotations and redactions not applied. For the record for

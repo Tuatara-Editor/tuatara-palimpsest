@@ -113,6 +113,11 @@ PDF, the accounts and the findings."
   "Check that TEXT holds PART."
   (true (search part text) "~s not in~%~a" part text))
 
+(defun pal-count (part text)
+  "How many times TEXT holds PART, counted from each place it begins."
+  (loop for at = (search part text) then (search part text :start2 (1+ at))
+        while at count t))
+
 (defun pal-zlib-stored (octets)
   "OCTETS as zlib data of stored deflate blocks, as /FlateDecode takes them."
   (let ((parts (list (pal-octets #x78 #x01))))
@@ -3307,6 +3312,84 @@ its label too."
     (declare (ignore pdf accounts))
     (false (pal-finding findings nil "of a table") "~s" (mapcar #'palimpsest::finding-words findings))))
 
+(define-test (palimpsest palimpsest-content-findings-name-their-place)
+  ;; a later save lays a note on the page, appends a stream that draws a white box and a new total, and adds a
+  ;; picture: each finding says where on the page the thing is, not the page alone
+  (let* ((page (format nil "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> ~
+                            /XObject << /Im1 16 0 R >> >> /Contents [4 0 R 14 0 R] /Annots [15 0 R] >>"))
+         (findings
+           (nth-value 2 (pal-read
+                         (pal-save (pal-original)
+                                   (list (cons 3 page)
+                                         (list 14 :stream ""
+                                               (format nil "1 1 1 rg 70 676 160 18 re f 0 0 0 rg BT /F1 12 Tf 72 680 ~
+                                                            Td (Total: 900) Tj ET q 120 0 0 40 72 520 cm /Im1 Do Q"))
+                                         (cons 15 (format nil "<< /Type /Annot /Subtype /FreeText /Rect [300 677 458 ~
+                                                               693] /Contents (Paid) /F 4 >>"))
+                                         (list 16 :stream (format nil "/Type /XObject /Subtype /Image /Width 2 /Height ~
+                                                                       2 /ColorSpace /DeviceGray /BitsPerComponent 8")
+                                               (pal-octets 0 255 255 0)))))))
+         (details (lambda (words)
+                    (let ((finding (pal-finding findings :look words)))
+                      (true finding "~a: ~s" words (mapcar #'palimpsest::finding-words findings))
+                      (and finding (palimpsest::finding-details finding))))))
+    (is equal '("its box 158 by 16 pt at x 300, y 677, at the top")
+        (funcall details "A FreeText annotation (object 15) lies on page 1"))
+    (is equal '("drawn: picture Im1 (object 16) 120 by 40 pt at x 72, y 520, at the left")
+        (funcall details "The picture Im1 (object 16) on page 1 was added in revision 2"))
+    (is equal '("object 14 draws a filled rectangle 160 by 18 pt at x 70, y 676, near the top left, white"
+                "object 14 draws text \"Total: 900\" at x 72, y 680, near the top left, 12.0 pt in Helvetica"
+                "object 14 draws picture Im1 (object 16) 120 by 40 pt at x 72, y 520, at the left")
+        (funcall details "Page 1 draws from 2 content streams, one of them appended in a later save")))
+  ;; an appended stream that draws through a form: what the form draws, named by the form that draws it
+  (let* ((page (format nil "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /Fm1 ~
+                            16 0 R >> >> /Contents [4 0 R 14 0 R] >>"))
+         (findings (nth-value 2 (pal-read
+                                 (pal-save (pal-original)
+                                           (list (cons 3 page)
+                                                 (list 14 :stream "" "q /Fm1 Do Q")
+                                                 (list 16 :stream (format nil "/Type /XObject /Subtype /Form /BBox [0 ~
+                                                                               0 612 792] /Resources << /Font << /F1 5 ~
+                                                                               0 R >> >>")
+                                                       (format nil "1 1 1 rg 70 676 160 18 re f 0 0 0 rg BT /F1 12 Tf ~
+                                                                    72 680 Td (Total: 900) Tj ET")))))))
+         (laid (pal-finding findings :look "Page 1 draws from 2 content streams")))
+    (is equal '("object 16 draws a filled rectangle 160 by 18 pt at x 70, y 676, near the top left, white"
+                "object 16 draws text \"Total: 900\" at x 72, y 680, near the top left, 12.0 pt in Helvetica")
+        (and laid (palimpsest::finding-details laid))))
+  ;; of more things than are listed, how many more
+  (let* ((palimpsest::*appended-marks-listed* 1)
+         (page (format nil "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> ~
+                            >> /Contents [4 0 R 14 0 R] >>"))
+         (findings (nth-value 2 (pal-read
+                                 (pal-save (pal-original)
+                                           (list (cons 3 page)
+                                                 (list 14 :stream ""
+                                                       (format nil "1 1 1 rg 70 676 160 18 re f 0 0 0 rg BT /F1 12 Tf ~
+                                                                    72 680 Td (Total: 900) Tj ET")))))))
+         (laid (pal-finding findings :look "Page 1 draws from 2 content streams")))
+    (is equal '("object 14 draws a filled rectangle 160 by 18 pt at x 70, y 676, near the top left, white"
+                "and 1 more")
+        (and laid (palimpsest::finding-details laid)))))
+
+(define-test (palimpsest palimpsest-appended-marks-alike-listed-once)
+  ;; an appended stream that draws the same box three times and a total once: the box listed once with how many
+  ;; times, and what is left over counted by the things drawn
+  (let* ((palimpsest::*appended-marks-listed* 1)
+         (page (format nil "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> ~
+                            >> /Contents [4 0 R 14 0 R] >>"))
+         (findings (nth-value 2 (pal-read
+                                 (pal-save (pal-original)
+                                           (list (cons 3 page)
+                                                 (list 14 :stream ""
+                                                       (format nil "1 1 1 rg 70 676 160 18 re f 70 676 160 18 re f ~
+                                                                    70 676 160 18 re f 0 0 0 rg BT /F1 12 Tf 72 680 ~
+                                                                    Td (Total: 900) Tj ET")))))))
+         (laid (pal-finding findings :look "Page 1 draws from 2 content streams")))
+    (is equal '("object 14 draws a filled rectangle 160 by 18 pt at x 70, y 676, near the top left, white, 3 times"
+                "and 1 more")
+        (and laid (palimpsest::finding-details laid)))))
+
 (define-test (palimpsest palimpsest-one-sign-worth-a-look)
   ;; a sign whose honest cause the check names is worth a look on its own, never strong: a note laid on the page
   ;; by a later save, a date in the future, invisible text drawn by a stream a later save appended
@@ -3372,12 +3455,13 @@ its label too."
     ("tumen" "harm" "cold" "lead" "dish"))
   "Lines of a made-up scan in *PAL-TYPE*, every letter in them more than once.")
 
-(defun pal-scan (&key pasted lowered (tilt 0))
+(defun pal-scan (&key pasted lowered (tilt 0) (ink (constantly 60)))
   "The grey octets of a scanned page, 600 by 500 pixels: 12 lines of 6 words, each word strokes 3 pixels
 wide whose core is grey 60 and whose edges fade through 140, on paper of grey 235 straying by up to 10.
 With PASTED, the third word of the fifth line is crisp, grey 0 with no fading, on clean paper of grey
 250. With LOWERED, that word is 4 pixels lower than its line. TILT is the page's slope, its rows falling
-that many pixels for each pixel across."
+that many pixels for each pixel across. INK, a function of a line and a word of it, both from 0, gives
+the grey of that word's core where it is not 60."
   (let ((grey (make-array (* 600 500) :element-type '(unsigned-byte 8))) (seed 12345))
     (dotimes (i (length grey))
       (setf seed (mod (+ (* seed 1103515245) 12345) 2147483648))
@@ -3397,19 +3481,21 @@ that many pixels for each pixel across."
                     do (loop for dx from -1 to 3
                              do (setf (aref grey (+ (* y 600) x0 dx))
                                       (cond (crisp (if (<= 0 dx 2) 0 250))
-                                            ((<= 0 dx 2) 60)
+                                            ((<= 0 dx 2) (funcall ink line word))
                                             (t 140))))))))))
     grey))
 
-(defun pal-scanned (grey &key (width 600) (height 500) (points (list width height)))
+(defun pal-scanned (grey &key (width 600) (height 500) (points (list width height)) matrix)
   "A one-page PDF of the scanned page GREY, WIDTH by HEIGHT pixels of raw grey laid over all of the page, the page
-POINTS (WIDE HIGH) large: a pixel to a point unless said otherwise."
+POINTS (WIDE HIGH) large: a pixel to a point unless said otherwise. MATRIX, the six numbers the picture is drawn
+with, as the page's content writes them, sets it there flipped or turned; upright without."
   (destructuring-bind (wide high) points
     (pal-save #() (list '(1 . "<< /Type /Catalog /Pages 2 0 R >>")
                         '(2 . "<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
                         (cons 3 (format nil "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ~d ~d] /Resources << ~
                                              /XObject << /Im1 7 0 R >> >> /Contents 4 0 R >>" wide high))
-                        (list 4 :stream "" (format nil "q ~d 0 0 ~d 0 0 cm /Im1 Do Q" wide high))
+                        (list 4 :stream ""
+                              (format nil "q ~a cm /Im1 Do Q" (or matrix (format nil "~d 0 0 ~d 0 0" wide high))))
                         '(6 . "<< /Producer (Kea Scan) >>")
                         (list 7
                               :stream (format nil
@@ -3632,6 +3718,43 @@ where it is drawn. With CLIP-PAGE everything is clipped to the page."
                           (and patch (list (list patched :stream
                                                  (funcall dict (first patch) (nth (first patch) heights))
                                                  (second patch))))))))
+
+(define-test (palimpsest palimpsest-turned-picture-place)
+  ;; a scan drawn flipped or turned on its page: a word of it is named where the page shows it, not where an
+  ;; upright picture would hold it; strips drawn flipped down the same
+  (flet ((place (octets)
+           (let ((pasted (pal-finding (nth-value 2 (pal-read octets)) :look "has 1 word unlike the rest of it")))
+             (and pasted (first (palimpsest::finding-details pasted))))))
+    (loop for (matrix wide high words) in '((nil 600 500 "at x 210, y 310 (pixels 210,172 to")
+                                            ("600 0 0 -500 0 500" 600 500 "at x 210, y 172 (pixels 210,172 to")
+                                            ("-600 0 0 500 600 0" 600 500 "at x 323, y 310 (pixels 210,172 to")
+                                            ("-600 0 0 -500 600 500" 600 500 "at x 323, y 172 (pixels 210,172 to")
+                                            ("0 600 -500 0 500 0" 500 600 "at x 172, y 210 (pixels 210,172 to")
+                                            ("0 -600 500 0 0 600" 500 600 "at x 310, y 323 (pixels 210,172 to"))
+          do (let ((detail (place (pal-scanned (pal-scan :pasted t) :points (list wide high) :matrix matrix))))
+               (true (and detail (search words detail)) "~a: ~s" matrix detail)))
+    (let ((detail (place (pal-strips (pal-scan :pasted t) '(64 64 64 64 64 64 64 52) :flipped t))))
+      (true (and detail (search "at x 210, y 172 (pixels 210,44 to" detail)) "~s" detail)))
+  ;; the box on the page of pixels 150,100 to 300,200 of a picture 600 by 500, its mark in the box 100,40 to
+  ;; 400,290 or, turned a quarter, 100,40 to 350,340; a picture turned a little has the box round its corners
+  (flet ((box (matrix x1 y1)
+           (mapcar #'round
+                   (palimpsest::picture-page-box (palimpsest::make-mark :kind :image :x0 100 :y0 40 :x1 x1 :y1 y1
+                                                                        :matrix matrix)
+                                                 '(150 100 300 200) 600 500))))
+    (is equal '(175 190 250 240) (box nil 400 290))
+    (is equal '(175 190 250 240) (box '(300 0 0 250) 400 290))
+    (is equal '(175 90 250 140) (box '(300 0 0 -250) 400 290))
+    (is equal '(250 190 325 240) (box '(-300 0 0 250) 400 290))
+    (is equal '(150 115 200 190) (box '(0 300 -250 0) 350 340))
+    (is equal '(250 190 300 265) (box '(0 -300 250 0) 350 340))
+    ;; one strip's matrix over the box of eight: the rows are those of the whole
+    (is equal '(175 190 250 240) (box '(300 0 0 125/4) 400 290))
+    (is equal '(175 90 250 140) (box '(300 0 0 -125/4) 400 290)))
+  (let ((box (palimpsest::picture-page-box
+              (palimpsest::make-mark :kind :image :x0 0 :y0 0 :x1 610 :y1 520 :matrix '(599.9 10 -10 499.9))
+              '(0 0 600 500) 600 500)))
+    (true (every (lambda (got want) (< (abs (- got want)) 0.5)) box '(0 0 610 520)) "~s" box)))
 
 (defun pal-strips-joined (octets)
   "How many strips each scanned picture of the PDF in OCTETS is joined from, 0 for a picture of one piece, those
@@ -4227,45 +4350,6 @@ with grain of SIGMA grey levels (Gaussian, seeded by SEED) over all of it."
                                       (* sigma (sqrt (* -2 (log (- 1 (random 1d0 random)))))
                                          (cos (* 2 pi (random 1d0 random))))))))))))
 
-(define-test (palimpsest palimpsest-resaved-copy-libjpeg)
-  ;; the same, saved by libjpeg rather than worked out here: a bold stroke copied 226 pixels across between
-  ;; two saves at quality 92 named, with both places; the page saved twice untouched, nothing
-  (let* ((findings (pal-picture-file-findings (pal-sample "resaved-copied.jpg")))
-         (copy (pal-finding findings :look "what a JPEG save with the page's own steps makes")))
-    (true copy "~s" (mapcar #'palimpsest::finding-words findings))
-    (when copy
-      (true (pal-near-place-p (first (palimpsest::finding-details copy)) 19 20))
-      (true (pal-near-place-p (first (palimpsest::finding-details copy)) 245 20))))
-  (let ((findings (pal-picture-file-findings (pal-sample "resaved-honest.jpg"))))
-    (false (pal-finding findings nil "what a JPEG save with the page's own steps makes")
-           "~s" (mapcar #'palimpsest::finding-words findings))))
-
-(define-test (palimpsest palimpsest-rendered-page-saved-straight)
-  ;; a form drawn by a program (FreeType, Liberation Serif at 21 pixels, lines 32 pixels apart) and saved straight
-  ;; as a grey JPEG of quality 40 by libjpeg: words drawn at the same place across on lines whole blocks apart come
-  ;; out the same pixel for pixel, some over more than two characters' width, as the JPEG keeps every block alike
-  ;; that was drawn alike. Its prints repeat so on the grid all over the page: no strong sign
-  (let ((findings (pal-picture-file-findings (pal-sample "rendered-straight.jpg"))))
-    (true (or (pal-finding findings :look "nearer one another than prints")
-              (pal-finding findings :record "come near one another as clean prints"))
-          "~s" (mapcar #'palimpsest::finding-words findings))
-    (false (pal-finding findings :strong "copies of one another") "~s" (mapcar #'palimpsest::finding-words findings))))
-
-(define-test (palimpsest palimpsest-wide-copy-on-a-jpeg-grid)
-  ;; three letters of a grained scan, joined by a stroke under them into one mark, laid pixel for pixel 19 blocks
-  ;; below on a page kept as a JPEG: the same over more than two characters' width at the one move of the
-  ;; paste, the page repeating nothing else on its grid, a strong sign
-  (let ((page (pal-typeset *pal-honest-lines*)))
-    (loop for y from 40 below 42
-          do (loop for x from 20 below 72 do (setf (aref page (+ (* y 600) x)) (+ 45 (mod (* 7 (+ x y)) 13)))))
-    (pal-laid page 18 18 18 170 58 28)
-    (let ((copies (palimpsest::scan-reading-copies (palimpsest::copied-glyphs (pal-page-glyphs page) :dct '(7)))))
-      (true (find-if (lambda (c) (and (eq (fifth c) :strong)
-                                      (some (lambda (g) (<= 168 (palimpsest::glyph-y0 g) 175)) (first c))))
-                     copies)
-            "~s" (mapcar (lambda (c) (list (fifth c) (sixth c) (third c) (mapcar #'palimpsest::glyph-y0 (first c))))
-                         copies)))))
-
 (define-test (palimpsest palimpsest-resaved-copy-honest-pages)
   ;; honest pages saved twice where the steps, not the grain, make prints differ: coarse quality, a scanner's
   ;; own coarse table, little grain, and one figure printed alike down columns at the same place; none named
@@ -4345,6 +4429,32 @@ DEGREES, each pixel blended from the four about where it came from, paper
                                               (* (- 1 fx) fy (aref grey (+ (* (1+ y0) 600) x0)))
                                               (* fx fy (aref grey (+ (* (1+ y0) 600) x0 1)))))))
                     235)))))))
+
+(defun pal-enlarged (grey width height times &key nearest)
+  "GREY, WIDTH by HEIGHT pixels, made TIMES as large as a picture editor does it, each new pixel blended from the
+four of GREY about its middle, or with NEAREST taken from the one its middle falls in, as a new vector of
+\(ROUND (* WIDTH TIMES)) by (ROUND (* HEIGHT TIMES)) pixels."
+  (let* ((wide (round (* width times))) (high (round (* height times)))
+         (out (make-array (* wide high) :element-type '(unsigned-byte 8))))
+    (flet ((places (count most)
+             ;; for each new pixel along one way, the pixel of GREY before its middle and how far past it
+             (let ((before (make-array count)) (past (make-array count)))
+               (dotimes (i count (values before past))
+                 (let ((from (max 0 (min (- most 1) (- (/ (+ i 1/2) times) 1/2)))))
+                   (setf (svref before i) (if nearest (round from) (min (- most 2) (floor from)))
+                         (svref past i) (if nearest 0d0 (float (- from (svref before i)) 1d0))))))))
+      (multiple-value-bind (x0s fxs) (places wide width)
+        (multiple-value-bind (y0s fys) (places high height)
+          (dotimes (y high out)
+            (dotimes (x wide)
+              (let ((x0 (svref x0s x)) (y0 (svref y0s y)) (fx (svref fxs x)) (fy (svref fys y)))
+                (setf (aref out (+ (* y wide) x))
+                      (if nearest
+                          (aref grey (+ (* y0 width) x0))
+                          (round (+ (* (- 1 fx) (- 1 fy) (aref grey (+ (* y0 width) x0)))
+                                    (* fx (- 1 fy) (aref grey (+ (* y0 width) x0 1)))
+                                    (* (- 1 fx) fy (aref grey (+ (* (1+ y0) width) x0)))
+                                    (* fx fy (aref grey (+ (* (1+ y0) width) x0 1)))))))))))))))
 
 (defun pal-pieces (grey &key jpeg)
   "The regions JPEG-PIECES names on the scanned page GREY (600 by 500),
@@ -5304,6 +5414,75 @@ on a scanned page. PAGE."
             (pal-has (format nil "~{~a~%~}" (palimpsest::finding-details strong))
                      (format nil "pixels ~d,412 to " (+ x 290)))))))))
 
+(define-test (palimpsest palimpsest-words-beside-stand-apart)
+  ;; labels printed darker than their values down the page: nothing. One line's values typed anew, lighter:
+  ;; its label is the word that differs from the rest of its line, as the labels over and under it do not;
+  ;; the finding says the values stand apart and where they are, and the drawing frames them. A label darker
+  ;; than the labels over and under it stands apart itself, and nothing is said of the words beside it
+  (flet ((read-page (ink)
+           (multiple-value-bind (pdf accounts findings) (pal-read (pal-scanned (pal-scan :ink ink)))
+             (declare (ignore accounts))
+             (let ((unlike (pal-finding findings nil "unlike the rest of it")))
+               (values (and unlike (palimpsest::finding-details unlike)) unlike pdf)))))
+    (false (read-page (lambda (line word) (declare (ignore line)) (if (zerop word) 40 52))))
+    (multiple-value-bind (details unlike pdf)
+        (read-page (lambda (line word) (cond ((zerop word) 40) ((= line 4) 80) (t 52))))
+      (is = 1 (length details))
+      (is eq :look (and unlike (palimpsest::finding-strength unlike)))
+      (pal-has (palimpsest::finding-words unlike) "has 1 word unlike the rest of it, darker ink")
+      (pal-has (first details) "(pixels 20,172 to 87,190 of picture 7): ink grey 40, the words beside it 80; ")
+      (pal-has (first details)
+               (format nil "the words over and under it are as it is, and the words beside it (pixels 115,172 to ~
+                            562,190 of picture 7) differ from those over and under them the other way: the line's ~
+                            difference lies with them. Values printed in another pass than their labels, or a ~
+                            column running into other text, give such a line"))
+      (let* ((revision (palimpsest::last-revision pdf))
+             (scans (palimpsest::scan-reading-scans (palimpsest::scans-read pdf revision)))
+             (drawn (palimpsest::overlay-operators pdf revision (palimpsest::scan-picture-page (first scans))
+                                                   :scans scans)))
+        (pal-has drawn "(darker ink) Tj")
+        (is = 5 (pal-count "(unlike its column) Tj" drawn))
+        ;; the words beside are framed only beside a word whose finding is worth a look, not one for the record
+        (let* ((scan (first scans)) (page (palimpsest::scan-picture-page scan)))
+          (flet ((framed (looks)
+                   (let ((out (make-string-output-stream)))
+                     (palimpsest::frame-scan-signs (palimpsest::page-framer page out) scan
+                                                   (palimpsest::scan-picture-mark scan) page :looks looks)
+                     (pal-count "(unlike its column) Tj" (get-output-stream-string out)))))
+            (is = 1 (length (palimpsest::scan-look-words pdf revision scan)))
+            (is = 0 (framed '()))
+            (is = 5 (framed (palimpsest::scan-look-words pdf revision scan)))))))
+    (let ((details (read-page (lambda (line word) (cond ((and (zerop word) (= line 4)) 5) ((zerop word) 40) (t 52))))))
+      (is = 1 (length details))
+      (pal-has (first details) "ink grey 5, the words beside it 40")
+      (false (search "the words over and under it are as it is" (first details))))
+    ;; values of the lines over and under printed now lighter, now darker: one line's values no further from them
+    ;; than they stray from each other are not said to stand apart
+    (let ((details (read-page (lambda (line word)
+                                (cond ((zerop word) 40) ((= line 4) 80) (t (+ 44 (* 8 (mod line 3)))))))))
+      (is = 1 (length details))
+      (pal-has (first details) "ink grey 40, the words beside it 80")
+      (false (search "the words over and under it are as it is" (first details))))))
+
+(define-test (palimpsest palimpsest-finding-names-all-its-pages)
+  ;; a character laid at the same place on both pages of a file is a finding of pages 1 and 2: the report and
+  ;; the revision's log name both, not the first alone
+  (is equal '(1 2)
+      (palimpsest::finding-pages (palimpsest::found :strong "a" :page 1 :tally (list 2 "mark" (list 2 1)))))
+  (is equal '(3) (palimpsest::finding-pages (palimpsest::found :look "a" :page 3 :tally (list 2 "patch"))))
+  (false (palimpsest::finding-pages (palimpsest::found :look "a")))
+  (let ((first (pal-joined :sigma 6 :uniform t)) (second (pal-joined :sigma 6 :uniform t :seed 5)))
+    (dotimes (y 22)
+      (dotimes (x 9) (setf (aref second (+ (* (+ 56 y) 600) 112 x)) (aref first (+ (* (+ 56 y) 600) 112 x)))))
+    (destructuring-bind (text log)
+        (pal-reported (pal-scanned-pages (list first second)) "pages.pdf"
+                      :then (lambda (analysis)
+                              (list (first (palimpsest::analysis-shown analysis))
+                                    (uiop:read-file-string (second (first (palimpsest::analysis-files analysis)))))))
+      (pal-has text "2 characters of the scanned pages are copies of one another")
+      (pal-has text "), pages 1-2")
+      (pal-has log (format nil "    Pages: 1-2~%")))))
+
 (define-test (palimpsest palimpsest-mark-at-one-place-on-every-page)
   ;; a character laid at the same place on both pages of a file: a strong sign, a mark laid by software named
   ;; among its causes; a character copied elsewhere on a page: no such cause
@@ -5671,45 +5850,6 @@ ImageMagick from a picture written for it to a file of the test's own."
         (when record
           (pal-has (palimpsest::finding-words record) "of lines run together")
           (pal-has (palimpsest::finding-words record) "left unread, the rest of the page read."))))))
-
-(define-test (palimpsest palimpsest-lines-beside-a-logo-read)
-  ;; a logo beside the first three lines, its ink joining their rows into one band: the three lines read apart
-  ;; from it, each word of the second line a word of its own line, its characters letters
-  (let ((page (pal-typeset (append (mapcar (lambda (line) (subseq line 0 2)) (subseq *pal-honest-lines* 0 3))
-                                   (subseq *pal-honest-lines* 3)))))
-    (loop for y from 18 below 119
-          do (loop for x from 400 below 501
-                   when (<= 34 (+ (abs (- x 450)) (abs (- y 68))) 50) do (setf (aref page (+ (* y 600) x)) 40)))
-    (let* ((reading (palimpsest::picture-words page 600 500))
-           (second (remove-if-not (lambda (w) (<= 55 (palimpsest::word-box-y0 w) 60))
-                                  (palimpsest::picture-reading-words reading))))
-      (is = 2 (length second) "~s" (mapcar (lambda (w) (list (palimpsest::word-box-x0 w) (palimpsest::word-box-y0 w)
-                                                             (palimpsest::word-box-y1 w)))
-                                           (palimpsest::picture-reading-words reading)))
-      (true (every (lambda (g) (< (- (palimpsest::glyph-y1 g) (palimpsest::glyph-y0 g)) 30))
-                   (remove-if-not (lambda (g) (member (palimpsest::glyph-word g) second))
-                                  (palimpsest::picture-reading-glyphs reading)))))))
-
-(define-test (palimpsest palimpsest-light-text-beside-a-dark-heading-read)
-  ;; a page printed in a light ink under one heading in a dark one: its light lines are its words, not marks too
-  ;; faint to be letters
-  (let ((page (pal-typeset *pal-honest-lines*)))
-    (loop for i from (* 50 600) below (length page)
-          do (setf (aref page i) (- 235 (round (* 3/5 (- 235 (aref page i)))))))
-    (let ((words (palimpsest::picture-reading-words (palimpsest::picture-words page 600 500))))
-      (true (>= (count-if (lambda (w) (> (palimpsest::word-box-y0 w) 50)) words) 30) "~d words" (length words)))))
-
-(define-test (palimpsest palimpsest-some-light-marks-beside-dark-ones-kept-as-before)
-  ;; a page of which two fifths of the lines are printed in a light ink, the rest dark: the light marks stay under
-  ;; the bar that parts marks too faint to be letters, as on any page of mostly dark ink
-  (let* ((page (pal-typeset *pal-honest-lines*))
-         (all (palimpsest::picture-reading-words (palimpsest::picture-words (pal-typeset *pal-honest-lines*) 600 500)))
-         (cut (nth (floor (* 3 (length all)) 5) (sort (mapcar #'palimpsest::word-box-y0 all) #'<))))
-    (loop for i from (* cut 600) below (length page)
-          do (setf (aref page i) (- 235 (round (* 3/5 (- 235 (aref page i)))))))
-    (let ((words (palimpsest::picture-reading-words (palimpsest::picture-words page 600 500))))
-      (true (< (count-if (lambda (w) (>= (palimpsest::word-box-y0 w) cut)) words) (floor (length all) 10))
-            "~d words of ~d" (length words) (length all)))))
 
 (define-test (palimpsest palimpsest-columns-of-different-leading)
   ;; two columns of lines that touch, set at different leading, so that the lines of one fall between those of
@@ -6160,7 +6300,8 @@ its line."
                                                                         :y1 (round (+ 220 (* i 10 fall)))))))
                   (scan (palimpsest::make-scan-picture :page page :mark (palimpsest::make-mark :object 7) :judged t
                                                        :paper 3.0 :glyphs glyphs
-                                                       :odd (list (list stamp '(:edges 0.2 0.6) '(:offset 5 1)))))
+                                                       :odd (list (list stamp '(:edges 0.2 0.6 "sharper" nil)
+                                                                         '(:offset 5 1 "lower" nil)))))
                   (piece (palimpsest::make-block-piece :page 0 :picture 7 :x0 100 :y0 190 :x1 200 :y1 260
                                                        :kind :own :strength :strong)))
              (palimpsest::backed-pieces (list piece) '() (list scan))
@@ -7861,13 +8002,13 @@ l 68 718 66 716 66 712 c 66 700 l 66 696 68 694 72 694 c h f")
     (#\t "..#.." "..#.." "#####" "..#.." "..#.." "..#.." "..###"))
   "Another typeface for made-up scans, some letters of *PAL-TYPE* drawn otherwise.")
 
-(defun pal-typeset (lines &key (seed 5) lowered)
+(defun pal-typeset (lines &key (seed 5) lowered (grain 6))
   "The grey octets of a scanned page, 600 by 500 pixels, of LINES, each a list of words (text, set in
 *PAL-TYPE*) or (TEXT :other), (TEXT :bold) or (TEXT :italic). Each dot of a letter is 3 pixels square
 \(bold, 5 wide; italic, leaning right by a pixel every six rows; :other in *PAL-OTHER-TYPE*). LOWERED holds
 characters set lower, each (LINE CHARACTER BY): the CHARACTERth of line LINE (both from 0, the characters of
 the line counted across its words) set BY pixels lower, a fraction of a pixel as its share of each row. The
-page is blurred by a 3 by 3 mean and given grain of up to 6 grey levels either way, seeded by SEED."
+page is blurred by a 3 by 3 mean and given grain of up to GRAIN grey levels either way, seeded by SEED."
   (let ((grey (make-array (* 600 500) :element-type 'double-float :initial-element 235d0)))
     (loop for line in lines for l from 0
           do (let ((x 20) (top (+ 20 (* l 38))) (k -1))
@@ -7904,7 +8045,61 @@ page is blurred by a 3 by 3 mean and given grain of up to 6 grey levels either w
                                        sum (loop for dx from -1 to 1 sum (aref copy (+ (* (+ y dy) 600) x dx)))) 9))))
       (dotimes (i (length out) out)
         (setf s (mod (+ (* s 1103515245) 12345) 2147483648))
-        (setf (aref out i) (max 0 (min 255 (round (+ (aref grey i) -6 (mod (ash s -16) 13))))))))))
+        (setf (aref out i) (max 0 (min 255 (round (+ (aref grey i) (- grain) (mod (ash s -16) (1+ (* 2 grain))))))))))))
+
+(define-test (palimpsest palimpsest-wide-copy-on-a-jpeg-grid)
+  ;; three letters of a grained scan, joined by a stroke under them into one mark, laid pixel for pixel 19 blocks
+  ;; below on a page kept as a JPEG: the same over more than two characters' width at the one move of the
+  ;; paste, the page repeating nothing else on its grid, a strong sign
+  (let ((page (pal-typeset *pal-honest-lines*)))
+    (loop for y from 40 below 42
+          do (loop for x from 20 below 72 do (setf (aref page (+ (* y 600) x)) (+ 45 (mod (* 7 (+ x y)) 13)))))
+    (pal-laid page 18 18 18 170 58 28)
+    (let ((copies (palimpsest::scan-reading-copies (palimpsest::copied-glyphs (pal-page-glyphs page) :dct '(7)))))
+      (true (find-if (lambda (c) (and (eq (fifth c) :strong)
+                                      (some (lambda (g) (<= 168 (palimpsest::glyph-y0 g) 175)) (first c))))
+                     copies)
+            "~s" (mapcar (lambda (c) (list (fifth c) (sixth c) (third c) (mapcar #'palimpsest::glyph-y0 (first c))))
+                         copies)))))
+
+(define-test (palimpsest palimpsest-lines-beside-a-logo-read)
+  ;; a logo beside the first three lines, its ink joining their rows into one band: the three lines read apart
+  ;; from it, each word of the second line a word of its own line, its characters letters
+  (let ((page (pal-typeset (append (mapcar (lambda (line) (subseq line 0 2)) (subseq *pal-honest-lines* 0 3))
+                                   (subseq *pal-honest-lines* 3)))))
+    (loop for y from 18 below 119
+          do (loop for x from 400 below 501
+                   when (<= 34 (+ (abs (- x 450)) (abs (- y 68))) 50) do (setf (aref page (+ (* y 600) x)) 40)))
+    (let* ((reading (palimpsest::picture-words page 600 500))
+           (second (remove-if-not (lambda (w) (<= 55 (palimpsest::word-box-y0 w) 60))
+                                  (palimpsest::picture-reading-words reading))))
+      (is = 2 (length second) "~s" (mapcar (lambda (w) (list (palimpsest::word-box-x0 w) (palimpsest::word-box-y0 w)
+                                                             (palimpsest::word-box-y1 w)))
+                                           (palimpsest::picture-reading-words reading)))
+      (true (every (lambda (g) (< (- (palimpsest::glyph-y1 g) (palimpsest::glyph-y0 g)) 30))
+                   (remove-if-not (lambda (g) (member (palimpsest::glyph-word g) second))
+                                  (palimpsest::picture-reading-glyphs reading)))))))
+
+(define-test (palimpsest palimpsest-light-text-beside-a-dark-heading-read)
+  ;; a page printed in a light ink under one heading in a dark one: its light lines are its words, not marks too
+  ;; faint to be letters
+  (let ((page (pal-typeset *pal-honest-lines*)))
+    (loop for i from (* 50 600) below (length page)
+          do (setf (aref page i) (- 235 (round (* 3/5 (- 235 (aref page i)))))))
+    (let ((words (palimpsest::picture-reading-words (palimpsest::picture-words page 600 500))))
+      (true (>= (count-if (lambda (w) (> (palimpsest::word-box-y0 w) 50)) words) 30) "~d words" (length words)))))
+
+(define-test (palimpsest palimpsest-some-light-marks-beside-dark-ones-kept-as-before)
+  ;; a page of which two fifths of the lines are printed in a light ink, the rest dark: the light marks stay under
+  ;; the bar that parts marks too faint to be letters, as on any page of mostly dark ink
+  (let* ((page (pal-typeset *pal-honest-lines*))
+         (all (palimpsest::picture-reading-words (palimpsest::picture-words (pal-typeset *pal-honest-lines*) 600 500)))
+         (cut (nth (floor (* 3 (length all)) 5) (sort (mapcar #'palimpsest::word-box-y0 all) #'<))))
+    (loop for i from (* cut 600) below (length page)
+          do (setf (aref page i) (- 235 (round (* 3/5 (- 235 (aref page i)))))))
+    (let ((words (palimpsest::picture-reading-words (palimpsest::picture-words page 600 500))))
+      (true (< (count-if (lambda (w) (>= (palimpsest::word-box-y0 w) cut)) words) (floor (length all) 10))
+            "~d words of ~d" (length words) (length all)))))
 
 (defun pal-page-scan (grey)
   "GREY, a scanned page 600 by 500 pixels, read as palimpsest reads a scanned picture (SCAN-PICTURE-READ)."
@@ -8324,21 +8519,18 @@ and laid over the one at TO-WORD of TO-LINE, pixel for pixel. PAGE."
                       (target (namestring (merge-pathnames "shapes.pdf" dir))))
                  (palimpsest::shapes-copy (palimpsest::make-analysis :pdf pdf :name "scan.pdf")
                                           (palimpsest::last-revision pdf) target)
-                 (subseq (map 'string #'code-char (alexandria:read-file-into-byte-vector target)) (length octets)))))
-           (occurrences (text in)
-             (loop for at = (search text in) then (search text in :start2 (1+ at))
-                   while at count t)))
+                 (subseq (map 'string #'code-char (alexandria:read-file-into-byte-vector target)) (length octets))))))
       (let ((clipped (added (pal-clipped-heading (pal-varied :width 6 :height 30 :strokes 6 :pitch 10 :ink 0)))))
-        (true (plusp (occurrences label clipped)))
+        (true (plusp (pal-count label clipped)))
         ;; once on a page of shapes, once on the scanned page, as many of each
-        (true (evenp (occurrences label clipped)) "~d" (occurrences label clipped))
-        (is = 2 (occurrences key clipped))
+        (true (evenp (pal-count label clipped)) "~d" (pal-count label clipped))
+        (is = 2 (pal-count key clipped))
         (true (search "[0.4 0.8] 0 d" clipped))
         (true (search "0.000 0.451 0.149 RG" clipped))
         (false (search "A strong sign." clipped)))
       (let ((honest (added (pal-varied :ink 0))))
-        (is = 0 (occurrences label honest))
-        (is = 0 (occurrences key honest))
+        (is = 0 (pal-count label honest))
+        (is = 0 (pal-count key honest))
         (false (search "[0.4 0.8] 0 d" honest))))))
 
 (define-test (palimpsest palimpsest-write-refusal-names-every-file-there)
@@ -8359,43 +8551,6 @@ and laid over the one at TO-WORD of TO-LINE, pixel for pixel. PAGE."
          (counts (palimpsest::text-counts runs)))
     (is = 3 (gethash "Main St" counts))
     (is = 1 (gethash "Bay Rd" counts))))
-
-(define-test (palimpsest palimpsest-copies-made-by-jobs)
-  ;; t and d in the background: done when written, none for a PDF with no scanned page; stopped half-way,
-  ;; nothing written; T and D refused beside the evidence and over a file there
-  (with-test-directory (dir)
-    (let* ((scan (palimpsest::read-pdf (pal-scanned (pal-typeset *pal-honest-lines*)) :name "scan.pdf"))
-           (plain (nth-value 0 (pal-read (pal-edited))))
-           (shapes (namestring (merge-pathnames "shapes.pdf" dir)))
-           (objects (namestring (merge-pathnames "objects.pdf" dir)))
-           (none (namestring (merge-pathnames "none.pdf" dir))))
-      (flet ((work (pdf target kind)
-               (let* ((analysis (pal-examined-in dir (palimpsest::pdf-octets pdf) "x.pdf"))
-                      (job (palimpsest::make-palimpsest-draw-job nil analysis
-                                                                 (1- (length (palimpsest::pdf-revisions pdf)))
-                                                                 target kind)))
-                 (palimpsest::copy-work job)
-                 (uiop:delete-directory-tree (merge-pathnames "evidence/" dir) :validate t)
-                 (uiop:delete-directory-tree (merge-pathnames "report/" dir) :validate t)
-                 (list (palimpsest::palimpsest-draw-job-done job) (palimpsest::palimpsest-draw-job-none job)))))
-        (is equal '(t nil) (work scan shapes t))
-        (true (probe-file shapes))
-        (is equal '(t nil) (work scan objects nil))
-        (is equal '(nil t) (work plain none t))
-        (false (probe-file none)))
-      ;; stopped half-way: nothing written
-      (let ((stopped (namestring (merge-pathnames "stopped.pdf" dir))))
-        (false (palimpsest::shapes-copy (palimpsest::make-analysis :pdf scan :name "scan.pdf")
-                                        (palimpsest::last-revision scan) stopped
-                                        :cancel (list t)))
-        (false (probe-file stopped)))
-      ;; where they may be written
-      (let* ((evidence (namestring (ensure-directories-exist (merge-pathnames "evidence/scan.pdf" dir))))
-             (analysis (palimpsest::make-analysis :pdf scan :name "scan.pdf" :path evidence)))
-        (pal-has (palimpsest::target-refusal analysis (namestring (merge-pathnames "evidence/scan-shapes.pdf" dir)))
-                 "the directory of the PDF examined")
-        (pal-has (palimpsest::target-refusal analysis shapes) "there already")
-        (false (palimpsest::target-refusal analysis (namestring (merge-pathnames "elsewhere.pdf" dir))))))))
 
 ;;; Likeness of shaped letters, and pages not judged
 
@@ -8475,6 +8630,446 @@ PAGE."
                                                    (palimpsest::picture-words (pal-grained (pal-scan)) 600 500)))))
       (false (palimpsest::shapeless-glyph-p (at 65)) "the e: ~a" (and (at 65) (palimpsest::glyph-crossings (at 65))))
       (true (> (palimpsest::glyph-crossings (at 65)) 1/2)))))
+
+(defun pal-saved-over (page &rest laters)
+  "A one-page PDF of the scanned page PAGE (PAL-SCANNED) with later saves that write its picture again, one
+for each of LATERS, 600 by 500 raw grey pixels each."
+  (let ((file (pal-scanned page)))
+    (dolist (later laters file)
+      (setf file (pal-save file (list (list 7 :stream (format nil "/Type /XObject /Subtype /Image /Width 600 ~
+                                                                   /Height 500 /ColorSpace /DeviceGray ~
+                                                                   /BitsPerComponent 8")
+                                            later)))))))
+
+(defun pal-save-rounded (grey)
+  "A copy of the scanned page GREY with every third pixel a grey level lighter, as a save's rounding moves them."
+  (let ((out (copy-seq grey)))
+    (dotimes (i (length out) out)
+      (when (zerop (mod i 3)) (setf (aref out i) (min 255 (1+ (aref out i))))))))
+
+(defun pal-rewritten (findings &optional (strength :look))
+  "The finding of FINDINGS, of STRENGTH, that a page's picture written again differs from one it replaced."
+  (pal-finding findings strength "differs from the picture"))
+
+(define-test (palimpsest palimpsest-picture-rewritten-changed-in-places)
+  ;; a later save writes the page's picture again with one letter laid over another: set beside the picture it
+  ;; replaced, that region is named, worth a look and no more, with its pixels, the honest causes and both
+  ;; pictures in the evidence; the picture saved again with nothing but a save's rounding, and the page saved
+  ;; once, nothing
+  (let* ((page (pal-grained (pal-typeset *pal-honest-lines*)))
+         (changed (pal-letter-laid (pal-save-rounded page) t)))
+    (multiple-value-bind (pdf accounts findings) (pal-read (pal-saved-over page changed))
+      (declare (ignore pdf accounts))
+      (false (find :strong findings :key #'palimpsest::finding-strength))
+      (let ((found (pal-finding findings :look "differs from the picture the page drew before in 1 region")))
+        (true found "~s" (mapcar #'palimpsest::finding-words findings))
+        (when found
+          (is eq :jpeg-traces (palimpsest::finding-check found))
+          (is eq :picture-editor (palimpsest::finding-method found))
+          (pal-has (palimpsest::finding-words found) "Honest files can show this too")
+          (pal-has (palimpsest::finding-words found) "a Bates number")
+          (pal-has (first (palimpsest::finding-details found)) "pixels 160,16 to 192,48")
+          (pal-has (first (palimpsest::finding-details found)) "beside the picture revision 1 (the original) drew")
+          (is = 2 (count-if (lambda (line) (search "Object 7 0 begins" line)) (palimpsest::finding-evidence found))))))
+    (multiple-value-bind (pdf accounts findings) (pal-read (pal-saved-over page (pal-save-rounded page)))
+      (declare (ignore pdf accounts))
+      (false (pal-rewritten findings nil)))
+    (multiple-value-bind (pdf accounts findings) (pal-read (pal-scanned changed))
+      (declare (ignore pdf accounts))
+      (false (pal-rewritten findings nil)))))
+
+(define-test (palimpsest palimpsest-picture-rewritten-ink-beside-ink)
+  ;; a page with a heavy rule under its text, saved again by a save that moves the rule's ink by thirty grey
+  ;; levels and the rest by nothing, as a JPEG of another quality moves heavy ink further than paper: ink is set
+  ;; beside ink of its kind, and nothing is named; a letter painted out in the same save still is
+  (let* ((page (let ((grey (pal-grained (pal-typeset *pal-honest-lines*))))
+                 (loop for y from 464 below 468
+                       do (loop for x from 48 below 560 do (setf (aref grey (+ (* y 600) x)) 60)))
+                 grey))
+         (saved (let ((out (copy-seq page)))
+                  (loop for y from 464 below 468
+                        do (loop for x from 48 below 560
+                                 do (setf (aref out (+ (* y 600) x)) (if (evenp (floor x 3)) 90 30))))
+                  out)))
+    (multiple-value-bind (pdf accounts findings) (pal-read (pal-saved-over page saved))
+      (declare (ignore pdf accounts))
+      (false (pal-rewritten findings nil) "~s" (mapcar #'palimpsest::finding-words findings)))
+    (loop for y from 23 below 43 do (loop for x from 163 below 183 do (setf (aref saved (+ (* y 600) x)) 235)))
+    (multiple-value-bind (pdf accounts findings) (pal-read (pal-saved-over page saved))
+      (declare (ignore pdf accounts))
+      (true (pal-finding findings :look "differs from the picture the page drew before in 1 region")
+            "~s" (mapcar #'palimpsest::finding-words findings)))))
+
+(defun pal-moved-down (grey rows)
+  "A copy of the scanned page GREY, 600 pixels across, moved ROWS rows down, paper where it came from."
+  (let ((moved (make-array (length grey) :element-type '(unsigned-byte 8) :initial-element 235)))
+    (replace moved grey :start1 (* 600 rows))))
+
+(defun pal-letter-painted-out (grey)
+  "GREY, a made-up scan (PAL-TYPESET), with the letter that ends its second word painted over with paper. GREY."
+  (loop for y from 23 below 43 do (loop for x from 163 below 183 do (setf (aref grey (+ (* y 600) x)) 235)))
+  grey)
+
+(define-test (palimpsest palimpsest-picture-rewritten-all-over-names-no-place)
+  ;; a later save writes another picture of the page over it, every word six rows lower, further than a save's
+  ;; move is followed: no region is named, and the report says for the record that the two were not set side
+  ;; by side
+  (let ((page (pal-grained (pal-typeset *pal-honest-lines*))))
+    (multiple-value-bind (pdf accounts findings) (pal-read (pal-saved-over page (pal-moved-down page 6)))
+      (declare (ignore pdf accounts))
+      (false (pal-rewritten findings nil))
+      (true (pal-finding findings :record (format nil "was not set beside the picture revision 1 (the original) ~
+                                                       drew (object 7): its ink does not lie where that one's does"))
+            "~s" (mapcar #'palimpsest::finding-words findings)))))
+
+(define-test (palimpsest palimpsest-picture-rewritten-laid-back)
+  ;; a later save moves the page a row down and no more: laid back over the earlier picture, nothing differs and
+  ;; nothing is said; with a letter painted out in the same save, the region is named, and how far the picture
+  ;; was laid back; so is a letter painted out under grain of a dozen grey levels added all over the page
+  (let ((page (pal-grained (pal-typeset *pal-honest-lines*))))
+    (multiple-value-bind (pdf accounts findings) (pal-read (pal-saved-over page (pal-moved-down page 1)))
+      (declare (ignore pdf accounts))
+      (false (pal-rewritten findings nil))
+      (false (pal-finding findings nil "was not set beside")))
+    (multiple-value-bind (pdf accounts findings)
+        (pal-read (pal-saved-over page (pal-moved-down (pal-letter-painted-out (copy-seq page)) 1)))
+      (declare (ignore pdf accounts))
+      (let ((found (pal-finding findings :look "differs from the picture the page drew before in 1 region")))
+        (true found "~s" (mapcar #'palimpsest::finding-words findings))
+        (when found (pal-has (first (palimpsest::finding-details found)) "laid back 0 across and 1 down"))))
+    (multiple-value-bind (pdf accounts findings)
+        (pal-read (pal-saved-over page (pal-grained (pal-letter-painted-out (copy-seq page)) 4242)))
+      (declare (ignore pdf accounts))
+      (true (pal-finding findings :look "differs from the picture the page drew before in 1 region")
+            "~s" (mapcar #'palimpsest::finding-words findings)))))
+
+(define-test (palimpsest palimpsest-picture-rewritten-scanned-again)
+  ;; the same sheet scanned again, a row off, the paper's grain its own, with a speck the first scan did not
+  ;; hold: laid back and set beside the first, the two are told two captures by their grain, and the speck is
+  ;; said for the record, not named as a change; the first scan's own pixels with grain added keep being named
+  (let* ((page (pal-typeset *pal-honest-lines*))
+         (again (pal-typeset *pal-honest-lines* :seed 77)))
+    (loop for y from 440 below 446 do (loop for x from 300 below 306 do (setf (aref again (+ (* y 600) x)) 70)))
+    (multiple-value-bind (pdf accounts findings) (pal-read (pal-saved-over page (pal-moved-down again 1)))
+      (declare (ignore pdf accounts))
+      (false (pal-rewritten findings :look) "~s" (mapcar #'palimpsest::finding-words findings))
+      (let ((noted (pal-finding findings :record "is another capture than the picture")))
+        (true noted "~s" (mapcar #'palimpsest::finding-words findings))
+        (when noted
+          (pal-has (palimpsest::finding-words noted) "the same sheet scanned again")
+          (pal-has (palimpsest::finding-words noted) "differ in 1 region")
+          (is = 1 (length (palimpsest::finding-details noted))))))
+    ;; grain is in an editor's hands: the page with grain of another kind and a letter painted out, its ink
+    ;; where it was, is no second capture, and the region is named
+    (multiple-value-bind (pdf accounts findings)
+        (pal-read (pal-saved-over page (pal-letter-painted-out (pal-typeset *pal-honest-lines* :seed 77))))
+      (declare (ignore pdf accounts))
+      (false (pal-finding findings :record "is another capture than the picture"))
+      (true (pal-finding findings :look "differs from the picture the page drew before in 1 region")
+            "~s" (mapcar #'palimpsest::finding-words findings)))))
+
+(define-test (palimpsest palimpsest-picture-rewritten-ruled-form)
+  ;; a ruled form on clean paper, moved a row by the later save with a letter painted out: a tile of a rule lies
+  ;; as near at every shift along it and tells none, so the tiles of its words tell the shift, the picture is
+  ;; laid back, and the region is named; moved four rows it is laid back and named too
+  (let ((page (let ((grey (pal-typeset *pal-honest-lines*)))
+                (dotimes (i (length grey)) (when (> (aref grey i) 200) (setf (aref grey i) 255)))
+                (loop for row from 0 below 12
+                      do (loop for y from (+ 52 (* 38 row)) below (+ 54 (* 38 row))
+                               do (loop for x from 16 below 584 do (setf (aref grey (+ (* y 600) x)) 40))))
+                grey)))
+    (dolist (rows '(1 4))
+      (multiple-value-bind (pdf accounts findings)
+          (pal-read (pal-saved-over page (let ((moved (pal-moved-down (pal-letter-painted-out (copy-seq page)) rows)))
+                                           (dotimes (i (length moved) moved)
+                                             (when (> (aref moved i) 200) (setf (aref moved i) 255))))))
+        (declare (ignore pdf accounts))
+        (let ((found (pal-finding findings :look "differs from the picture the page drew before in 1 region")))
+          (true found "~d rows: ~s" rows (mapcar #'palimpsest::finding-words findings))
+          (when found
+            (pal-has (first (palimpsest::finding-details found))
+                     (format nil "laid back 0 across and ~d down" rows))))))))
+
+(define-test (palimpsest palimpsest-picture-rewritten-scattered-weak-regions)
+  ;; five tiles scattered over a page, each four and a half times as far apart as its kind, are what a coarse
+  ;; save leaves and tell of no place; two such tiles are kept, and so is a tile far further apart among five
+  (flet ((regions (tiles &optional far)
+           (let* ((was (make-array (* 320 320) :element-type '(unsigned-byte 8) :initial-element 200))
+                  (grey (make-array (* 320 320) :element-type '(unsigned-byte 8))))
+             ;; the later save moves every pixel two grey levels one way or the other
+             (dotimes (i (* 320 320)) (setf (aref grey i) (+ 200 (if (evenp (+ i (floor i 320))) 2 -2))))
+             (loop for k below tiles
+                   for x0 = (+ 32 (* 48 k)) and y0 = (+ 32 (* 48 k))
+                   do (loop for y from y0 below (+ y0 16)
+                            do (loop for x from x0 below (+ x0 16)
+                                     do (setf (aref grey (+ (* y 320) x))
+                                              (+ 200 (* (if (and far (zerop k)) 14 9) (if (evenp (+ x y)) 1 -1)))))))
+             (palimpsest::picture-regions grey was 320 320))))
+    (is = 0 (length (regions 5)))
+    (is = 5 (length (nth-value 5 (regions 5))))
+    (is = 2 (length (regions 2)))
+    (is = 1 (length (regions 5 t))))
+  ;; three lone tiles and two wider regions, all just over the bar: the lone tiles are left out and do not take
+  ;; the wider ones with them
+  (let* ((was (make-array (* 320 320) :element-type '(unsigned-byte 8) :initial-element 200))
+         (grey (make-array (* 320 320) :element-type '(unsigned-byte 8))))
+    (dotimes (i (* 320 320)) (setf (aref grey i) (+ 200 (if (evenp (+ i (floor i 320))) 2 -2))))
+    (flet ((patch (x0 y0 wide)
+             (loop for y from y0 below (+ y0 16)
+                   do (loop for x from x0 below (+ x0 wide)
+                            do (setf (aref grey (+ (* y 320) x)) (+ 200 (* 9 (if (evenp (+ x y)) 1 -1))))))))
+      (patch 32 32 16) (patch 96 32 16) (patch 160 32 16)
+      (patch 32 160 48) (patch 160 224 48))
+    (multiple-value-bind (regions another shift unjudged capture left) (palimpsest::picture-regions grey was 320 320)
+      (declare (ignore another shift unjudged capture))
+      (is = 2 (length regions))
+      (is = 3 (length left))
+      (true (every (lambda (r) (= 3 (palimpsest::trace-region-tiles r))) regions)))))
+
+(define-test (palimpsest palimpsest-picture-rewritten-weak-regions-placed)
+  ;; three lone tiles on the blank paper below the words, each only just over what is typical of paper, are
+  ;; left out as a coarse save leaves them, and the record gives each one's place, so that they can be looked at
+  (let* ((page (pal-typeset *pal-honest-lines*))
+         (saved (pal-save-rounded page)))
+    (dolist (at '((64 352) (288 416) (512 464)))
+      (destructuring-bind (x0 y0) at
+        (loop for y from y0 below (+ y0 16)
+              do (loop for x from x0 below (+ x0 16)
+                       do (incf (aref saved (+ (* y 600) x)) (if (evenp (+ x y)) 5 -5))))))
+    (multiple-value-bind (pdf accounts findings) (pal-read (pal-saved-over page saved))
+      (declare (ignore pdf accounts))
+      (false (pal-rewritten findings nil) "~s" (mapcar #'palimpsest::finding-words findings))
+      (let ((record (pal-finding findings :record "3 regions only just over what is typical")))
+        (true record "~s" (mapcar #'palimpsest::finding-words findings))
+        (when record
+          (pal-has (palimpsest::finding-words record) "marks laid on by hand read the same")
+          (is = 3 (length (palimpsest::finding-details record)))
+          (true (every (lambda (line) (search "over 1 tile of 16 by 16 pixels" line))
+                       (palimpsest::finding-details record))
+                "~s" (palimpsest::finding-details record)))))))
+
+(define-test (palimpsest palimpsest-picture-rewritten-few-tiles-of-ink)
+  ;; a sheet of one short line on clean paper, saved again by a save that moves its ink and not its paper: its
+  ;; few tiles of ink are not set beside paper, nothing is named, and the report says its ink was not judged
+  (let* ((page (let ((grey (pal-typeset '(("the" "stone")))))
+                 (dotimes (i (length grey) grey) (when (> (aref grey i) 200) (setf (aref grey i) 255)))))
+         (saved (let ((out (copy-seq page)))
+                  (dotimes (i (length out) out)
+                    (when (< (aref out i) 200)
+                      (setf (aref out i) (max 0 (min 255 (+ (aref out i) (if (evenp (floor i 3)) 20 -20))))))))))
+    (multiple-value-bind (pdf accounts findings) (pal-read (pal-saved-over page saved))
+      (declare (ignore pdf accounts))
+      (false (pal-rewritten findings nil) "~s" (mapcar #'palimpsest::finding-words findings))
+      (true (pal-finding findings :record "of ink, too few to tell what a save moved there")
+            "~s" (mapcar #'palimpsest::finding-words findings)))))
+
+(define-test (palimpsest palimpsest-picture-rewritten-colours-in-greys)
+  ;; a page in colours, a red mark on it, written again in greys by its green channel alone: set beside the
+  ;; greys its own colours give by that rule, nothing differs; the same with a letter painted out is named
+  (let* ((grey (pal-grained (pal-typeset *pal-honest-lines*)))
+         (rgb (let ((out (make-array (* 3 600 560) :element-type '(unsigned-byte 8) :initial-element 235)))
+                (dotimes (i (* 600 500)) (dotimes (c 3) (setf (aref out (+ (* 3 i) c)) (aref grey i))))
+                ;; a red mark: red kept, green and blue taken down
+                (loop for y from 400 below 440
+                      do (loop for x from 80 below 240
+                               do (let ((at (* 3 (+ (* y 600) x))))
+                                    (setf (aref out (+ at 1)) 60 (aref out (+ at 2)) 70))))
+                out))
+         (green (let ((out (make-array (* 600 560) :element-type '(unsigned-byte 8))))
+                  (dotimes (i (* 600 560) out) (setf (aref out i) (aref rgb (+ (* 3 i) 1))))))
+         (image "/Type /XObject /Subtype /Image /Width 600 /Height 560 /ColorSpace /DeviceGray /BitsPerComponent 8"))
+    (multiple-value-bind (pdf accounts findings)
+        (pal-read (pal-save (pal-scanned-rgb rgb) (list (list 7 :stream image green))))
+      (declare (ignore pdf accounts))
+      (false (pal-rewritten findings nil) "~s" (mapcar #'palimpsest::finding-words findings)))
+    (multiple-value-bind (pdf accounts findings)
+        (pal-read (pal-save (pal-scanned-rgb rgb) (list (list 7 :stream image (pal-letter-painted-out green)))))
+      (declare (ignore pdf accounts))
+      (true (pal-finding findings :look "differs from the picture the page drew before in 1 region")
+            "~s" (mapcar #'palimpsest::finding-words findings)))))
+
+(define-test (palimpsest palimpsest-picture-rewritten-every-earlier-picture)
+  ;; five saves: the second moves the page far, the third paints a letter out, the last two are plain. The
+  ;; picture shown is set beside every earlier picture of the page, the second among them, beside which alone
+  ;; the edit shows
+  (let* ((page (pal-grained (pal-typeset *pal-honest-lines*)))
+         (moved (pal-moved-down page 6))
+         (changed (pal-moved-down (pal-letter-painted-out (copy-seq page)) 6)))
+    (multiple-value-bind (pdf accounts findings)
+        (pal-read (pal-saved-over page moved changed (pal-save-rounded changed) (pal-save-rounded changed)))
+      (declare (ignore pdf accounts))
+      (let ((found (pal-finding findings :look "differs from the picture the page drew before in 1 region")))
+        (true found "~s" (mapcar #'palimpsest::finding-words findings))
+        (when found (pal-has (first (palimpsest::finding-details found)) "beside the picture revision 2 drew"))))))
+
+(define-test (palimpsest palimpsest-picture-rewritten-page-taken-out)
+  ;; one save takes the page out and puts in a new page drawing its picture with a letter painted out: the
+  ;; earlier save holds a page at that place that the later one no longer has, the two are set side by side,
+  ;; and the finding says the page was taken by its place
+  (let* ((page (pal-grained (pal-typeset *pal-honest-lines*)))
+         (changed (pal-letter-painted-out (pal-save-rounded page))))
+    (multiple-value-bind (pdf accounts findings)
+        (pal-read (pal-save (pal-scanned page)
+                            (list '(2 . "<< /Type /Pages /Kids [8 0 R] /Count 1 >>")
+                                  (cons 8 (format nil "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 500] /Resources ~
+                                                       << /XObject << /Im1 10 0 R >> >> /Contents 9 0 R >>"))
+                                  (list 9 :stream "" "q 600 0 0 500 0 0 cm /Im1 Do Q")
+                                  (list 10 :stream (format nil "/Type /XObject /Subtype /Image /Width 600 /Height 500 ~
+                                                                /ColorSpace /DeviceGray /BitsPerComponent 8")
+                                        changed))))
+      (declare (ignore pdf accounts))
+      (let ((found (pal-finding findings :look "differs from the picture the page drew before in 1 region")))
+        (true found "~s" (mapcar #'palimpsest::finding-words findings))
+        (when found
+          (pal-has (first (palimpsest::finding-details found))
+                   "on the page then at its place, taken out by the later save"))))))
+
+(define-test (palimpsest palimpsest-backed-strokes-groups-of-their-own)
+  ;; two characters copies by their likeness, and a stroke told a copy of one of them only by a region a later
+  ;; save changed: the stroke's pair is a group of its own, for the reason :rewritten, and the first group keeps
+  ;; no reason, so that it backs a region lacking a save's traces as it did
+  (let* ((glyphs (loop for x in '(100 300 500)
+                       collect (palimpsest::make-glyph :page 0 :picture 7 :x0 x :y0 100 :x1 (+ x 10) :y1 120
+                                                       :alike 10.0)))
+         (joins (palimpsest::make-copy-joins glyphs))
+         (faint (make-hash-table :test 'equal)) (middle (make-hash-table :test 'equal)))
+    (setf (gethash (cons 7 0) middle) 20)
+    (palimpsest::join-copies joins (first glyphs) (second glyphs) 2.0 :strength :look)
+    (palimpsest::join-copies joins (second glyphs) (third glyphs) 1.0 :strength :backed)
+    (let ((look (palimpsest::copy-groups joins :look faint middle '()))
+          (backed (palimpsest::copy-groups joins :backed faint middle '())))
+      (is = 1 (length look))
+      (is = 1 (length backed))
+      (when (and look backed)
+        (is equal (list (first glyphs) (second glyphs)) (first (first look)))
+        (false (sixth (first look)))
+        (is equal (list (second glyphs) (third glyphs)) (first (first backed)))
+        (is eq :look (fifth (first backed)))
+        (is eq :rewritten (sixth (first backed)))))))
+
+(define-test (palimpsest palimpsest-picture-rewritten-chain-of-saves)
+  ;; an edit in one save, then a plain save that writes the edited picture again: set beside the picture just
+  ;; before it nothing differs, but the first picture is still in the file, and the region is named against it
+  (let* ((page (pal-grained (pal-typeset *pal-honest-lines*)))
+         (changed (pal-letter-laid (pal-save-rounded page) t)))
+    (multiple-value-bind (pdf accounts findings) (pal-read (pal-saved-over page changed (pal-save-rounded changed)))
+      (declare (ignore pdf accounts))
+      (let ((found (pal-finding findings :look "differs from the picture the page drew before in 1 region")))
+        (true found "~s" (mapcar #'palimpsest::finding-words findings))
+        (when found
+          (pal-has (palimpsest::finding-words found) "written again in revision 3")
+          (pal-has (first (palimpsest::finding-details found)) "beside the picture revision 1 (the original) drew"))))
+    ;; an edit in the last of three saves is told once, against the picture just before it
+    (multiple-value-bind (pdf accounts findings) (pal-read (pal-saved-over page (pal-save-rounded page) changed))
+      (declare (ignore pdf accounts))
+      (let ((found (pal-finding findings :look "differs from the picture the page drew before in 1 region")))
+        (true found "~s" (mapcar #'palimpsest::finding-words findings))
+        (when found
+          (is = 1 (length (palimpsest::finding-details found)))
+          (pal-has (first (palimpsest::finding-details found)) "beside the picture revision 2 drew"))))))
+
+(define-test (palimpsest palimpsest-picture-rewritten-follows-its-page)
+  ;; pages are followed by their own objects: a save that swaps two pages and writes one's picture again
+  ;; unchanged names nothing, though the page now stands where another stood; a page put in before another
+  ;; drew nothing before, and is set beside nothing
+  (let* ((page (pal-grained (pal-typeset *pal-honest-lines*)))
+         (other (pal-letter-laid (copy-seq page) t))
+         (image "/Type /XObject /Subtype /Image /Width 600 /Height 500 /ColorSpace /DeviceGray /BitsPerComponent 8"))
+    (multiple-value-bind (pdf accounts findings)
+        (pal-read (pal-save (pal-scanned-pages (list page other))
+                            (list '(2 . "<< /Type /Pages /Kids [13 0 R 10 0 R] /Count 2 >>")
+                                  (list 15 :stream image (pal-save-rounded other)))))
+      (declare (ignore pdf accounts))
+      (false (pal-rewritten findings nil) "~s" (mapcar #'palimpsest::finding-words findings))
+      (false (pal-finding findings nil "another picture of the page")))
+    (multiple-value-bind (pdf accounts findings)
+        (pal-read (pal-save (pal-scanned page)
+                            (list '(2 . "<< /Type /Pages /Kids [8 0 R 3 0 R] /Count 2 >>")
+                                  (cons 8 (format nil "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 500] /Resources ~
+                                                       << /XObject << /Im1 10 0 R >> >> /Contents 9 0 R >>"))
+                                  (list 9 :stream "" "q 600 0 0 500 0 0 cm /Im1 Do Q")
+                                  (list 10 :stream image other))))
+      (declare (ignore pdf accounts))
+      (false (pal-rewritten findings nil) "~s" (mapcar #'palimpsest::finding-words findings))
+      (false (pal-finding findings nil "was not set beside")))))
+
+(define-test (palimpsest palimpsest-picture-rewritten-not-set-beside)
+  ;; a picture written again that cannot be set beside the one it replaced is said so, for the record: one of
+  ;; another size, told from its dictionary; and a comparison that fails leaves the page's other findings
+  ;; standing, said not to have finished
+  (let* ((page (pal-grained (pal-typeset *pal-honest-lines*)))
+         (changed (pal-letter-laid (pal-save-rounded page) t)))
+    (multiple-value-bind (pdf accounts findings)
+        (pal-read (pal-save (pal-scanned (subseq page 0 (* 600 499)) :height 499 :points '(600 500))
+                            (list (list 7 :stream (format nil "/Type /XObject /Subtype /Image /Width 600 /Height 500 ~
+                                                               /ColorSpace /DeviceGray /BitsPerComponent 8")
+                                        changed))))
+      (declare (ignore pdf accounts))
+      (false (pal-rewritten findings nil))
+      (true (pal-finding findings :record (format nil "was not set beside the picture revision 1 (the original) ~
+                                                       drew (object 7): that one is 600 by 499 pixels, this one ~
+                                                       600 by 500"))
+            "~s" (mapcar #'palimpsest::finding-words findings)))
+    (sb-int:encapsulate 'palimpsest::picture-regions 'palimpsest-regions-fail
+                        (lambda (measure &rest arguments)
+                          (declare (ignore measure arguments))
+                          (error "comparing failed")))
+    (unwind-protect
+         (multiple-value-bind (pdf accounts findings) (pal-read (pal-saved-over page changed))
+           (declare (ignore pdf accounts))
+           (true (pal-finding findings :record (format nil "The check of the picture of page 1 beside those it ~
+                                                            replaced could not finish"))
+                 "~s" (mapcar #'palimpsest::finding-words findings))
+           (false (pal-rewritten findings nil)))
+      (sb-int:unencapsulate 'palimpsest::picture-regions 'palimpsest-regions-fail))))
+
+(define-test (palimpsest palimpsest-picture-rewritten-regions-counted)
+  ;; twelve places changed by a later save: all twelve are counted, and the ten furthest apart are listed
+  (let* ((page (pal-grained (pal-typeset *pal-honest-lines*)))
+         (changed (pal-save-rounded page)))
+    (dotimes (k 12)
+      (let ((x0 (+ 40 (* 80 (mod k 6)))) (y0 (+ 420 (* 40 (floor k 6)))))
+        (dotimes (y 8) (dotimes (x 8) (setf (aref changed (+ (* (+ y0 y) 600) x0 x)) (+ 20 (* 5 k)))))))
+    (multiple-value-bind (pdf accounts findings) (pal-read (pal-saved-over page changed))
+      (declare (ignore pdf accounts))
+      (let ((found (pal-finding findings :look "in 12 regions, the 10 furthest apart listed")))
+        (true found "~s" (mapcar #'palimpsest::finding-words findings))
+        (when found
+          (is = 10 (length (palimpsest::finding-details found)))
+          (is equal '(12 "region") (palimpsest::finding-tally found)))))))
+
+(define-test (palimpsest palimpsest-stroke-copied-where-rewritten)
+  ;; a stroke alone laid over another, its grey levels moved, tells no copy by its likeness; where a later save
+  ;; wrote the page's picture again and changed it just there, that second sign stands at the copy and not at
+  ;; its source, and the two are named, worth a look, never a strong sign, and said to be so told
+  (let* ((page (pal-grained (pal-scan)))
+         (changed (pal-save-rounded page)))
+    (pal-copy-box changed changed 19 96 344 286)
+    (dotimes (y 18)
+      (dotimes (x 5)
+        (when (zerop (mod (+ (* 5 y) x) 3))
+          (let ((at (+ (* (+ 286 y) 600) 344 x))) (setf (aref changed at) (min 255 (1+ (aref changed at))))))))
+    (multiple-value-bind (pdf accounts findings) (pal-read (pal-saved-over page changed))
+      (declare (ignore pdf accounts))
+      (true (pal-finding findings :look "differs from the picture the page drew before in 1 region")
+            "~s" (mapcar #'palimpsest::finding-words findings))
+      (false (find :strong findings :key #'palimpsest::finding-strength))
+      (let ((pair (pal-finding findings :look "2 characters of the scanned page are nearer one another than prints")))
+        (true pair "~s" (mapcar #'palimpsest::finding-words findings))
+        (when pair
+          (true (some (lambda (line) (search "where a later save changed the page's picture" line))
+                      (palimpsest::finding-details pair))))))
+    ;; the same page saved once: the stroke is not named
+    (multiple-value-bind (pdf accounts findings) (pal-read (pal-scanned changed))
+      (declare (ignore pdf accounts))
+      (false (pal-finding findings nil "characters of the scanned page") "~s"
+             (mapcar #'palimpsest::finding-words findings)))))
+
+(define-test (palimpsest palimpsest-honest-sentence-of-a-kind-none-held)
+  ;; a kind of sign with known honest causes that none of the honest files measured held is said so
+  (pal-has (palimpsest::honest-sentence :picture-rewritten) "though none of the")
+  (pal-has (palimpsest::honest-sentence :picture-rewritten) "a page number, a Bates number or a filing stamp")
+  (pal-has (palimpsest::honest-sentence :picture-added) "Honest files show this too: of"))
 
 (defun pal-uneven-prints (grey)
   "GREY, a made-up scan (PAL-TYPESET), its ink straying by up to 50 grey
@@ -9262,6 +9857,86 @@ right edge to DARKEST/255 at its left. GREY."
     (is equal '() (palimpsest::columns-unlike (palimpsest::scan-lines (reverse words))
                                               #'palimpsest::word-box-baseline (constantly t) 5 1.5 (constantly 0)))))
 
+(defun pal-words-alone (&key (edges 0) (paper 0) (tall 30) (rough 1))
+  "Words as a band of lines read in pieces across leaves them (WORD-BOXes): six rows of five words, each a
+line of its own, straying a little from one another as a scan's do, ROUGH times as much; the third word of
+the fourth row TALL pixels tall, with EDGES more of its edges and its paper straying PAPER further."
+  (let ((words '()) (seed 9))
+    (dotimes (row 6 (nreverse words))
+      (dotimes (k 5)
+        (setf seed (mod (+ (* seed 1103515245) 12345) 2147483648))
+        (let* ((x0 (+ 20 (* k 330))) (top (+ 20 (* row 60) k))
+               (stray (* rough (/ (- (mod (ash seed -16) 21) 10) 100d0)))
+               (odd (and (= row 3) (= k 2))))
+          (push (palimpsest::make-word-box
+                 :x0 x0 :x1 (+ x0 200) :y0 top :y1 (+ top (if odd tall 30)) :baseline (+ top 25) :slope 0d0
+                 :column x0 :ink (+ 60 (* 10 stray)) :edges (+ 0.1d0 (/ stray 10) (if odd edges 0))
+                 :paper (+ 235 (* 10 stray)) :noise (+ 5 stray (if odd paper 0)))
+                words))))))
+
+(define-test (palimpsest palimpsest-word-alone-set-beside-its-row)
+  ;; words each a line of their own, as a band of lines read in pieces across leaves them, are set beside the
+  ;; words of their row: one whose edges and paper both stand just short of their least apart from the words on
+  ;; both sides is named by both, its ways marked as told by its row; one apart by its edges alone, and the rows
+  ;; untouched, are not
+  (let ((found (palimpsest::unlike-words (pal-words-alone :edges 0.24d0 :paper 3.85d0))))
+    (is = 1 (length found))
+    (when found
+      (is = 680 (palimpsest::word-box-x0 (first (first found))))
+      (is equal '(:edges :noise) (mapcar #'first (rest (first found))))
+      (is equal '(:row :row) (mapcar #'fifth (rest (first found))))))
+  (false (palimpsest::unlike-words (pal-words-alone :edges 0.24d0)))
+  (false (palimpsest::unlike-words (pal-words-alone :edges 0.2d0 :paper 3.85d0)))
+  (false (palimpsest::unlike-words (pal-words-alone)))
+  ;; a mark more than twice as tall as the words of its row is no word of their line, and is set beside none
+  (false (palimpsest::unlike-words (pal-words-alone :edges 0.24d0 :paper 3.85d0 :tall 70)))
+  (true (palimpsest::unlike-words (pal-words-alone :edges 0.24d0 :paper 3.85d0 :tall 55)))
+  ;; words that differ from one to the next as handwriting does keep no even row: nothing is told there
+  (false (palimpsest::unlike-words (pal-words-alone :edges 0.6d0 :paper 9d0 :rough 12))))
+
+(define-test (palimpsest palimpsest-word-alone-among-few)
+  ;; a page of lines with one row of three words each alone on its line: the middle one, the only word with
+  ;; words on both sides of its row, is judged by the page's own spread, itself left out, and named
+  (let ((words '()))
+    (dotimes (line 4)
+      (dotimes (k 4)
+        (push (palimpsest::make-word-box :x0 (+ 20 (* k 330)) :x1 (+ 220 (* k 330)) :y0 (+ 20 (* line 60))
+                                         :y1 (+ 50 (* line 60)) :baseline (+ 45 (* line 60)) :slope 0d0
+                                         :ink 60 :edges 0.1d0 :paper 235 :noise 5)
+              words)))
+    (dotimes (k 3)
+      (push (palimpsest::make-word-box :x0 (+ 20 (* k 330)) :x1 (+ 220 (* k 330)) :y0 (+ 400 k) :y1 (+ 430 k)
+                                       :baseline (+ 425 k) :slope 0d0 :column (+ 20 (* k 330))
+                                       :ink 60 :edges (if (= k 1) 0.6d0 0.1d0) :paper 235 :noise (if (= k 1) 13 5))
+            words))
+    (let ((found (palimpsest::unlike-words (reverse words))))
+      (is = 1 (length found))
+      (when found (is = 350 (palimpsest::word-box-x0 (first (first found)))))))
+  ;; the middle of a sorted row with one or two places left out, found at once
+  (let ((sorted (make-array 5 :element-type 'double-float :initial-contents '(1d0 2d0 3d0 4d0 5d0))))
+    (is = 3d0 (palimpsest::middle-skipping sorted nil nil))
+    (is = 3d0 (palimpsest::middle-skipping sorted 1 3))
+    (is = 4d0 (palimpsest::middle-skipping sorted 0 1))
+    (is = 4d0 (palimpsest::middle-skipping sorted 2 nil))
+    (is = 3d0 (palimpsest::middle-skipping sorted nil 3))
+    (is = 2d0 (palimpsest::middle-skipping sorted 3 4))
+    (false (palimpsest::middle-skipping sorted 0 nil 1))))
+
+(define-test (palimpsest palimpsest-row-look-backs-nothing)
+  ;; a look told beside a word's row alone does not make a word unlike both in how it looks and where it sits,
+  ;; the gate that keeps a piece of JPEG blocks of its own strong; the same look told beside its line does
+  (true (palimpsest::looks-and-sits-unlike-p '((:edges 0.1 0.4 "sharper" nil) (:offset 3 0 "lower" nil))))
+  (false (palimpsest::looks-and-sits-unlike-p '((:edges 0.1 0.4 "sharper" :row) (:offset 3 0 "lower" nil))))
+  (false (palimpsest::looks-and-sits-unlike-p '((:edges 0.1 0.4 "sharper" :row) (:noise 1 5 "cleaner" :row)
+                                                (:turn 2 0 "clockwise" nil))
+                                              4)))
+
+(define-test (palimpsest palimpsest-look-with-words-beside-backs)
+  ;; a look that keeps the words of its line standing apart in its stead still counts with a way the word sits
+  (true (palimpsest::looks-and-sits-unlike-p '((:edges 0.1 0.4 "sharper" nil (:other-word)) (:offset 3 0 "lower" nil))))
+  (false (palimpsest::looks-and-sits-unlike-p '((:edges 0.1 0.4 "sharper" :row (:other-word))
+                                                (:offset 3 0 "lower" nil)))))
+
 (define-test (palimpsest palimpsest-slanted-rules-taken-out-in-place)
   ;; a page's words are found with the rules at a slant taken out of the page's own picture: reading a page
   ;; of 300,000 pixels makes no second picture of them, under nine octets for each pixel in all
@@ -9991,6 +10666,109 @@ as a picture editor's nearest-pixel scaling does."
       (when bilevel
         (pal-has (palimpsest::finding-words bilevel) "cannot be told: black and white")))))
 
+(defun pal-small-jpeg (quality)
+  "The grey octets of a typed page without grain, 600 by 500 pixels, saved as a JPEG of QUALITY: a page drawn by
+a program and kept small, where letters that fall alike on the JPEG's blocks are the same pixel for pixel."
+  (pal-jpeg-saved (pal-typeset *pal-honest-lines* :grain 0) 0 0 600 500 :quality quality))
+
+(define-test (palimpsest palimpsest-doubled-columns)
+  ;; a scan repeats no column or row whole; a picture made larger by the nearest pixel repeats one in every few,
+  ;; at any ratio, and one made larger with blending none
+  (flet ((doubled (grey &optional (times 1))
+           (nth-value 1 (palimpsest::repeated-pixels grey (round (* 600 times)) (round (* 500 times))))))
+    (is = 0 (doubled (pal-typeset *pal-honest-lines*)))
+    (is = 0 (doubled (pal-noisy-scan :sigma 2)))
+    (let ((small (pal-small-jpeg 50)))
+      (is = 0 (doubled (pal-enlarged small 600 500 3/2) 3/2))
+      (loop for times in '(11/10 6/5 4/3 3/2 2 3)
+            do (true (>= (doubled (pal-enlarged small 600 500 times :nearest t) times)
+                         palimpsest::*doubled-share-least*)
+                     "~a times" times)))))
+
+(define-test (palimpsest palimpsest-enlarged-jpeg-prints-alike)
+  ;; a typed page kept small as a JPEG, made larger and kept without loss: letters that fell alike on the JPEG's
+  ;; blocks come out the same pixel for pixel, the JPEG's ringing in their ink, with nothing copied. Worth a
+  ;; look, said as what such a page's making does, never a strong sign: with blending, by the nearest pixel at
+  ;; a ratio of whole numbers, and at ratios where the same strips lie no whole number of periods apart
+  (loop for (quality times nearest) in '((30 2 nil) (50 2 nil) (30 3/2 nil) (70 3 t) (50 4/3 t))
+        do (let* ((page (pal-enlarged (pal-small-jpeg quality) 600 500 times :nearest nearest))
+                  (findings (nth-value 2 (pal-read (pal-scanned page :width (round (* 600 times))
+                                                                     :height (round (* 500 times))))))
+                  (words (mapcar #'palimpsest::finding-words findings)))
+             (false (pal-finding findings :strong "copies of one another") "quality ~d, ~a times: ~s" quality times
+                    words)
+             (true (pal-finding findings :look "on a page whose making lays prints alike")
+                   "quality ~d, ~a times: ~s" quality times words))))
+
+(define-test (palimpsest palimpsest-copies-on-a-page-made-alike)
+  ;; a letter laid pixel for pixel on a scan with grain is a strong sign, and so are three; on a picture whose
+  ;; columns repeat, as one made larger by the nearest pixel, it is worth a look, and so on the next page of it
+  (flet ((copies (page &rest keys)
+           (palimpsest::scan-reading-copies (apply #'palimpsest::copied-glyphs (pal-page-glyphs page) keys)))
+         (laid (count)
+           (let ((page (pal-typeset *pal-honest-lines*)))
+             (dotimes (k count page)
+               (pal-laid page (+ 18 (* 19 k)) 18 (+ 18 (* 37 k)) (+ 323 (* 29 (mod k 4))) 20 26)))))
+    (dolist (count '(1 3))
+      (let ((found (copies (laid count))))
+        (is = count (count :strong found :key #'fifth) "~d laid" count)
+        (false (find :many found :key #'sixth) "~d laid" count)))
+    (let ((doubled (copies (laid 1) :doubled '(7))))
+      (false (find :strong doubled :key #'fifth))
+      (true (find :doubled doubled :key #'sixth)))
+    (let* ((page (pal-typeset *pal-honest-lines*))
+           (next (pal-box-laid page (pal-typeset *pal-honest-lines* :seed 9) 18 18 18 323 20 26))
+           (both (append (pal-page-glyphs page 0 7) (pal-page-glyphs next 1 8))))
+      (true (find :strong (palimpsest::scan-reading-copies (palimpsest::copied-glyphs both)) :key #'fifth))
+      (true (find :strong (palimpsest::scan-reading-copies (palimpsest::copied-glyphs both :doubled '(9)))
+                  :key #'fifth))
+      (false (find :strong (palimpsest::scan-reading-copies (palimpsest::copied-glyphs both :doubled '(8)))
+                   :key #'fifth))))
+  ;; a whole line laid again is one piece, its letters all one move from where they were taken: a strong sign,
+  ;; however many they are
+  (let ((line (palimpsest::scan-reading-copies
+               (palimpsest::copied-glyphs
+                (pal-page-glyphs (pal-laid (pal-typeset *pal-honest-lines*) 18 18 18 322 560 26))))))
+    (true (> (count :strong line :key #'fifth) 10) "~s" (mapcar #'fifth line))
+    (false (find :many line :key #'sixth)))
+  ;; a page that repeats its prints all over, its groups the same pixel for pixel at more than ten moves and
+  ;; one character in twenty among them, is one whose making lays prints alike
+  (let* ((judged (mapc (lambda (g) (setf (palimpsest::glyph-alike g) 8))
+                       (pal-page-glyphs (pal-typeset *pal-honest-lines*))))
+         (group (lambda (a b) (list (list (nth a judged) (nth b judged)) 0 '(10 20 60) 8 :strong nil nil)))
+         (many (loop for k below 11 collect (funcall group k (+ 30 (* 4 k)))))
+         (nearest (make-hash-table :test 'eq))
+         (alike 8))
+    (flet ((made (copies &optional grids)
+             (gethash '(7 . 0) (palimpsest::pictures-made-alike judged nearest copies grids '())))
+           (near (a b share) (setf (gethash (nth a judged) nearest) (list (nth b judged) (* share alike) nil 40))))
+      (is = 11 (length (remove-duplicates
+                        (mapcar (lambda (c) (palimpsest::grid-move (first (first c)) (second (first c)) 0 0)) many)
+                        :test #'equal)))
+      (is eq :many (made many))
+      (false (made (subseq many 0 10)))
+      ;; the same eleven groups among more than twenty times as many characters are a forger's few
+      (false (gethash '(7 . 0) (palimpsest::pictures-made-alike (loop repeat 4 append judged) nearest many
+                                                               '() '())))
+      ;; two prints not the same but nearer than a quarter of how alike the page's prints are: one such pair
+      ;; beside one group the same is a copy saved again beside a copy; with two groups, or three such pairs,
+      ;; the page's prints come alike
+      (near 0 5 0.3)
+      (false (made '()))
+      (near 0 5 0.2)
+      (false (made (subseq many 0 1)))
+      (is eq :near (made (subseq many 0 2)))
+      (near 2 9 0.2)
+      (near 6 16 0.1)
+      (near 16 6 0.1)
+      (is eq :near (made '()))
+      (remhash (nth 2 judged) nearest) (remhash (nth 6 judged) nearest) (remhash (nth 16 judged) nearest)
+      ;; a pair a whole number of blocks apart on a JPEG's grid is the grid's, and says nothing of the page
+      (let ((on-grid (position-if (lambda (g) (palimpsest::on-one-grid-p (first judged) g '((7 0 0)))) judged
+                                  :start 1)))
+        (near 0 on-grid 0.2)
+        (false (made (subseq many 0 2) '((7 0 0))))))))
+
 ;;; Picture files
 
 (defun pal-be (n count)
@@ -10027,6 +10805,43 @@ process: the file in evidence/ of the test directory DIR, the report's directory
     (with-open-file (out path :direction :output :element-type '(unsigned-byte 8)) (write-sequence octets out))
     (true (palimpsest::examinable-p path))
     (palimpsest::examine-file path directory)))
+
+(define-test (palimpsest palimpsest-copies-made-by-jobs)
+  ;; t and d in the background: done when written, none for a PDF with no scanned page; stopped half-way,
+  ;; nothing written; T and D refused beside the evidence and over a file there
+  (with-test-directory (dir)
+    (let* ((scan (palimpsest::read-pdf (pal-scanned (pal-typeset *pal-honest-lines*)) :name "scan.pdf"))
+           (plain (nth-value 0 (pal-read (pal-edited))))
+           (shapes (namestring (merge-pathnames "shapes.pdf" dir)))
+           (objects (namestring (merge-pathnames "objects.pdf" dir)))
+           (none (namestring (merge-pathnames "none.pdf" dir))))
+      (flet ((work (pdf target kind)
+               (let* ((analysis (pal-examined-in dir (palimpsest::pdf-octets pdf) "x.pdf"))
+                      (job (palimpsest::make-palimpsest-draw-job nil analysis
+                                                                 (1- (length (palimpsest::pdf-revisions pdf)))
+                                                                 target kind)))
+                 (palimpsest::copy-work job)
+                 (uiop:delete-directory-tree (merge-pathnames "evidence/" dir) :validate t)
+                 (uiop:delete-directory-tree (merge-pathnames "report/" dir) :validate t)
+                 (list (palimpsest::palimpsest-draw-job-done job) (palimpsest::palimpsest-draw-job-none job)))))
+        (is equal '(t nil) (work scan shapes t))
+        (true (probe-file shapes))
+        (is equal '(t nil) (work scan objects nil))
+        (is equal '(nil t) (work plain none t))
+        (false (probe-file none)))
+      ;; stopped half-way: nothing written
+      (let ((stopped (namestring (merge-pathnames "stopped.pdf" dir))))
+        (false (palimpsest::shapes-copy (palimpsest::make-analysis :pdf scan :name "scan.pdf")
+                                        (palimpsest::last-revision scan) stopped
+                                        :cancel (list t)))
+        (false (probe-file stopped)))
+      ;; where they may be written
+      (let* ((evidence (namestring (ensure-directories-exist (merge-pathnames "evidence/scan.pdf" dir))))
+             (analysis (palimpsest::make-analysis :pdf scan :name "scan.pdf" :path evidence)))
+        (pal-has (palimpsest::target-refusal analysis (namestring (merge-pathnames "evidence/scan-shapes.pdf" dir)))
+                 "the directory of the PDF examined")
+        (pal-has (palimpsest::target-refusal analysis shapes) "there already")
+        (false (palimpsest::target-refusal analysis (namestring (merge-pathnames "elsewhere.pdf" dir))))))))
 
 (defun pal-examined (octets name)
   "The analysis of the file NAME holding OCTETS (PAL-EXAMINED-IN), in a test directory since gone."
@@ -10794,7 +11609,6 @@ again over healed paper is laid in after a save. GREY, changed."
       (is equal '() (regions twice))
       (is equal '() (regions once)))))
 
-
 (defun pal-painted (grey x0 y0 x1 y1 level)
   "GREY (600 by 500) with the box from X0 Y0 to X1 Y1 (the last excluded)
 painted over in the one grey LEVEL, as a box laid over words in a picture
@@ -11026,6 +11840,30 @@ uses table 0; and the start of its scan."
                                                                     (palimpsest::picture-file-height file))
                                    :name "picture")
              '() :file file))))
+
+(define-test (palimpsest palimpsest-resaved-copy-libjpeg)
+  ;; the same, saved by libjpeg rather than worked out here: a bold stroke copied 226 pixels across between
+  ;; two saves at quality 92 named, with both places; the page saved twice untouched, nothing
+  (let* ((findings (pal-picture-file-findings (pal-sample "resaved-copied.jpg")))
+         (copy (pal-finding findings :look "what a JPEG save with the page's own steps makes")))
+    (true copy "~s" (mapcar #'palimpsest::finding-words findings))
+    (when copy
+      (true (pal-near-place-p (first (palimpsest::finding-details copy)) 19 20))
+      (true (pal-near-place-p (first (palimpsest::finding-details copy)) 245 20))))
+  (let ((findings (pal-picture-file-findings (pal-sample "resaved-honest.jpg"))))
+    (false (pal-finding findings nil "what a JPEG save with the page's own steps makes")
+           "~s" (mapcar #'palimpsest::finding-words findings))))
+
+(define-test (palimpsest palimpsest-rendered-page-saved-straight)
+  ;; a form drawn by a program (FreeType, Liberation Serif at 21 pixels, lines 32 pixels apart) and saved straight
+  ;; as a grey JPEG of quality 40 by libjpeg: words drawn at the same place across on lines whole blocks apart come
+  ;; out the same pixel for pixel, some over more than two characters' width, as the JPEG keeps every block alike
+  ;; that was drawn alike. Its prints repeat so on the grid all over the page: no strong sign
+  (let ((findings (pal-picture-file-findings (pal-sample "rendered-straight.jpg"))))
+    (true (or (pal-finding findings :look "nearer one another than prints")
+              (pal-finding findings :record "come near one another as clean prints"))
+          "~s" (mapcar #'palimpsest::finding-words findings))
+    (false (pal-finding findings :strong "copies of one another") "~s" (mapcar #'palimpsest::finding-words findings))))
 
 (define-test (palimpsest palimpsest-jpeg-thumbnail-file)
   ;; a camera's picture whose region was painted over after its EXIF thumbnail was made: worth a look, the
@@ -11272,6 +12110,8 @@ the seconds it took."
       (false (backing (list (group (glyph 420 306) (glyph 800 600 t)))))
       (false (backing (list (group (glyph 420 306) (glyph 800 600) :laid t))))
       (false (backing (list (group (glyph 420 306) (glyph 800 600) :why :stamp))))
+      ;; nor by strokes told a copy only because a later save changed the page at one of them
+      (false (backing (list (group (glyph 420 306) (glyph 800 600) :why :rewritten))))
       ;; neither character at the region
       (false (backing (list (group (glyph 700 500) (glyph 800 600)))))
       ;; a character off its line in a word at the region; the word's own baseline is not enough
@@ -11872,6 +12712,30 @@ elsewhere on its strokes."
            (reading (palimpsest::scans-read pdf (aref (palimpsest::pdf-revisions pdf) 0))))
       (false (some #'palimpsest::scan-picture-twin (palimpsest::scan-reading-scans reading))))))
 
+(define-test (palimpsest palimpsest-scan-shown-again-mark-moved)
+  ;; a scanned page shown twice, its signature written elsewhere on the second: the second is taken as the
+  ;; first shown again, its characters left to the first, and the signature, unlike any mark of the first at
+  ;; its place, is kept to be set beside the first's marks and named where the two differ; the same page a
+  ;; pixel in 97 a grey level off, its signature where it was, keeps no mark
+  (let* ((grey (pal-signed-page :signed t))
+         (nudged (copy-seq grey)))
+    (loop for i from 0 below (length nudged) by 97 do (setf (aref nudged i) (min 255 (1+ (aref nudged i)))))
+    (loop for (second-page kept strength words)
+            in (list (list (pal-signed-page :signed t :at '(340 360)) 1 :look
+                           "1 mark as large as a signature or a stamp")
+                     (list nudged 0 :record "The scanned page 2 shows page 1 again"))
+          do (let* ((octets (pal-two-scans grey second-page))
+                    (pdf (palimpsest::read-pdf octets :name "test.pdf"))
+                    (second (find-if #'palimpsest::scan-picture-twin
+                                     (palimpsest::scan-reading-scans
+                                      (palimpsest::scans-read pdf (palimpsest::last-revision pdf)))))
+                    (findings (nth-value 2 (pal-read octets))))
+               (true (and second (palimpsest::scan-picture-near second)))
+               (when second
+                 (is = kept (length (palimpsest::scan-picture-marks second))))
+               (false (pal-finding findings :strong "") "~s" (mapcar #'palimpsest::finding-words findings))
+               (true (pal-finding findings strength words) "~s" (mapcar #'palimpsest::finding-words findings))))))
+
 (defun pal-signature-laid (to from fx fy tx ty &key (w 210) (h 110) darken)
   "TO, a scanned page (600 by 500), with the W by H pixels of FROM at FX FY laid on it at TX TY: copied
 whole, paper and all, or with DARKEN only where they are darker, as a picture editor's darken mode lays a
@@ -11893,6 +12757,76 @@ reading reads it, LOSSY saying whether it is kept as a JPEG (SCAN-INK-MARKS)."
     (palimpsest::scan-ink-marks grey 600 500 (palimpsest::page-level grey 600 500)
                                 (palimpsest::picture-reading-words reading) (palimpsest::picture-reading-glyphs reading)
                                 lossy)))
+
+(define-test (palimpsest palimpsest-scan-shown-again-mark-recut)
+  ;; a faint dot beside a signature, at the grey the page's ink is darker than, and the page saved again as a
+  ;; JPEG of quality 98 (at 90 its characters are no longer nearly the same, and it is no twin): the save darkens
+  ;; the dot into ink, which joins the signature and moves its box 9 pixels; it is the first page shown again,
+  ;; the signature where it was, and nothing is worth a look
+  (let* ((grey (pal-signed-page :signed t))
+         (level (palimpsest::page-level grey 600 500)))
+    (loop for (dx dy) in '((0 0) (1 0) (-1 0) (0 1) (0 -1))
+          do (setf (aref grey (+ (* (+ 400 dy) 600) 486 dx)) level))
+    (let* ((saved (pal-jpeg-saved (copy-seq grey) 0 0 600 500 :quality 98))
+           (octets (pal-two-scans grey saved))
+           (pdf (palimpsest::read-pdf octets :name "test.pdf"))
+           (scans (palimpsest::scan-reading-scans (palimpsest::scans-read pdf (palimpsest::last-revision pdf))))
+           (second (find-if #'palimpsest::scan-picture-twin scans))
+           (findings (nth-value 2 (pal-read octets))))
+      ;; the save joined the dot to the signature: the two cuts differ in their box
+      (is = 478 (palimpsest::ink-mark-x1 (first (palimpsest::scan-picture-marks (first scans)))))
+      (is = 487 (palimpsest::ink-mark-x1 (first (pal-page-marks saved))))
+      (true (and second (palimpsest::scan-picture-near second)))
+      (when second
+        (is = 0 (length (palimpsest::scan-picture-marks second))))
+      (false (pal-finding findings :look "") "~s" (mapcar #'palimpsest::finding-words findings))
+      (false (pal-finding findings :strong "") "~s" (mapcar #'palimpsest::finding-words findings))
+      (true (pal-finding findings :record "The scanned page 2 shows page 1 again") "~s"
+            (mapcar #'palimpsest::finding-words findings))))
+  ;; the page shown again a pixel in 97 a grey level off, a stroke 15 pixels long added to the signature's end:
+  ;; the signature is kept and worth a look
+  (let* ((grey (pal-signed-page :signed t))
+         (stroked (copy-seq grey)))
+    (loop for i from 0 below (length stroked) by 97 do (setf (aref stroked i) (min 255 (1+ (aref stroked i)))))
+    (loop for x from 474 below 493 do (loop for y from 408 below 411 do (setf (aref stroked (+ (* y 600) x)) 30)))
+    (let* ((octets (pal-two-scans grey stroked))
+           (pdf (palimpsest::read-pdf octets :name "test.pdf"))
+           (second (find-if #'palimpsest::scan-picture-twin
+                            (palimpsest::scan-reading-scans
+                             (palimpsest::scans-read pdf (palimpsest::last-revision pdf)))))
+           (findings (nth-value 2 (pal-read octets))))
+      (true (and second (palimpsest::scan-picture-near second)))
+      (when second
+        (is = 1 (length (palimpsest::scan-picture-marks second))))
+      (true (pal-finding findings :look "1 mark as large as a signature or a stamp") "~s"
+            (mapcar #'palimpsest::finding-words findings)))))
+
+(define-test (palimpsest palimpsest-twin-mark-joined-otherwise)
+  ;; a mark of a page shown again with a neighbour's ink joined to it, which the first page's mark made white
+  ;; as another mark's: nearly the same, the white ink not counted; the same white where the first page had no
+  ;; ink about it is ink laid on, and the two differ
+  (flet ((page (block)
+           ;; a 64 by 64 picture of paper, an L of ink from 20,20 to 40,40, and with BLOCK ink from 34,22 to 40,40
+           (let ((grey (make-array (* 64 64) :element-type '(unsigned-byte 8) :initial-element 200)))
+             (loop for k from 20 below 40
+                   do (setf (aref grey (+ (* 20 64) k)) 40 (aref grey (+ (* k 64) 20)) 40))
+             (when block
+               (loop for y from 22 below 40 do (loop for x from 34 below 40 do (setf (aref grey (+ (* y 64) x)) 40))))
+             grey))
+         (cut (grey white sheet)
+           ;; the mark of GREY cut from 16,16 (box 20,20 to 40,40), the block made white with WHITE
+           (let ((pixels (make-array (* 28 28) :element-type '(unsigned-byte 8))))
+             (dotimes (j 28)
+               (dotimes (i 28)
+                 (let ((x (+ 16 i)) (y (+ 16 j)))
+                   (setf (aref pixels (+ (* j 28) i))
+                         (if (and white (<= 34 x 39) (<= 22 y 39)) 255 (aref grey (+ (* y 64) x)))))))
+             (palimpsest::make-ink-mark :x0 20 :y0 20 :x1 40 :y1 40 :pixels pixels :across 28 :level 128
+                                        :ink (count-if (lambda (g) (< g 128)) pixels)
+                                        :sheet (palimpsest::page-ink-of sheet 64 64 128)))))
+    (let ((joined (cut (page t) nil (page t))))
+      (true (palimpsest::marks-nearly-same-p joined (cut (page t) t (page t))))
+      (false (palimpsest::marks-nearly-same-p joined (cut (page nil) t (page nil)))))))
 
 (define-test (palimpsest palimpsest-signature-copied-in-scans)
   ;; a signature cut from one scanned page and laid on another, whole or in darken mode, or twice on one page:
@@ -11949,6 +12883,304 @@ reading reads it, LOSSY saying whether it is kept as a JPEG (SCAN-INK-MARKS)."
       ;; kept without loss the rule is strict: the same print at the same place, the grain apart, is no copy
       (let ((one (first (pal-page-marks signed))) (two (first (pal-page-marks (pal-signed-page :seed 8 :signed t)))))
         (false (palimpsest::same-mark-p one two))))))
+
+(defun pal-signature-resized (to from fx fy tx ty times turn &key (w 210) (h 110) darken)
+  "TO, a scanned page (600 by 500), with the W by H pixels of FROM at FX FY laid on it TIMES as large and
+turned TURN radians, their middle at TX TY, each pixel weighed from the four of FROM it falls among: whole,
+paper and all, or with DARKEN only where they are darker. TO, changed."
+  (let* ((c (cos turn)) (s (sin turn)) (reach (ceiling (* times (+ w h)) 2)))
+    (loop for y from (max 0 (- ty reach)) below (min 500 (+ ty reach))
+          do (loop for x from (max 0 (- tx reach)) below (min 600 (+ tx reach))
+                   do (let* ((u (/ (+ (* c (- x tx)) (* s (- y ty))) times))
+                             (v (/ (- (* c (- y ty)) (* s (- x tx))) times))
+                             (sx (+ fx (/ w 2) u)) (sy (+ fy (/ h 2) v)))
+                        (when (and (<= fx sx (+ fx w -1)) (<= fy sy (+ fy h -1)) (< sx 599) (< sy 499))
+                          (multiple-value-bind (i wx) (floor sx)
+                            (multiple-value-bind (j wy) (floor sy)
+                              (flet ((at (i j) (aref from (+ (* j 600) i))))
+                                (let ((g (round (+ (* (- 1 wy) (+ (* (- 1 wx) (at i j)) (* wx (at (1+ i) j))))
+                                                   (* wy (+ (* (- 1 wx) (at i (1+ j)))
+                                                            (* wx (at (1+ i) (1+ j)))))))))
+                                  (setf (aref to (+ (* y 600) x))
+                                        (if darken (min g (aref to (+ (* y 600) x))) g))))))))))
+    to))
+
+(define-test (palimpsest palimpsest-signature-copied-resized-or-turned)
+  ;; a signature lifted from one scanned page and laid on another smaller, larger or turned, paper and all or
+  ;; only where it is darker, or so on its own page: worth a look, both places and the size and turn named
+  (let ((signed (pal-signed-page :signed t)))
+    (flet ((turned (greys) (find :marks-turned (pal-repeats greys) :key #'palimpsest::finding-kind)))
+      (loop for (label greys words)
+              in (list (list "smaller" (list signed (pal-signature-resized (pal-signed-page :seed 8) signed 295 335
+                                                                              160 400 0.8 0))
+                             "1.25 times as large")
+                       (list "larger, darkened"
+                             (list signed (pal-signature-resized (pal-signed-page :seed 8) signed 295 335 200 380
+                                                                 1.25 0 :darken t))
+                             "1.25 times as large")
+                       (list "turned" (list signed (pal-signature-resized (pal-signed-page :seed 8) signed 295 335
+                                                                             380 385 1 0.09))
+                             "the size of the first, turned 5.")
+                       (list "on one page" (list (pal-signature-resized (copy-seq signed) signed 295 335 120 340
+                                                                        0.85 -0.05))
+                             "1.18 times as large, turned 2."))
+            do (let ((found (turned greys)))
+                 (true found label)
+                 (when found
+                   (is eq :look (palimpsest::finding-strength found))
+                   (is eq :picture-pasted (palimpsest::finding-method found))
+                   (pal-has (palimpsest::finding-words found) "1 pair of marks")
+                   (pal-has (first (palimpsest::finding-details found)) words)
+                   (pal-has (first (palimpsest::finding-details found)) "pixels 309,350 to 478,429"))))
+      ;; honest: the same stroke signed again turned, under the scanner's own grain; a program's print of it
+      ;; at another size, the grain laid after; the whole page kept again turned a degree, grain and all
+      (false (turned (list signed (pal-signed-page :seed 8 :signed t :turn 0.09))) "printed again turned")
+      (let ((drawn (pal-signature-resized (pal-signed-page :seed 8 :sigma 0)
+                                          (pal-signed-page :seed 8 :signed t :sigma 0) 295 335 160 400 0.8 0))
+            (random (sb-ext:seed-random-state 99)))
+        (dotimes (i (length drawn))
+          (setf (aref drawn i) (max 0 (min 255 (round (+ (aref drawn i) (pal-gaussian random 2)))))))
+        (false (turned (list signed drawn)) "drawn smaller, its own grain"))
+      (false (turned (list signed (pal-signature-resized (pal-signed-page :seed 8) signed 0 0 300 250 1 0.017
+                                                         :w 600 :h 500)))
+             "one page kept twice")
+      ;; the pairs fitted are bounded by their pixels: past the bound a pair is counted, not fitted
+      (let ((palimpsest::*turned-pixels-read-most* -1)
+            (marks (append (pal-page-marks signed)
+                           (pal-page-marks (pal-signature-resized (pal-signed-page :seed 8) signed 295 335 160 400
+                                                                  0.8 0)))))
+        (multiple-value-bind (pairs left) (palimpsest::turned-marks marks (constantly t))
+          (false pairs)
+          (is = 1 left)))
+      ;; the grain must follow more closely above chance the more pairs a search asks
+      (flet ((fit (pixels follows)
+               (palimpsest::make-mark-fit :a (palimpsest::make-ink-mark) :b (palimpsest::make-ink-mark)
+                                          :pixels pixels :follows follows :chance 0.03d0)))
+        (true (palimpsest::fit-shared-p (fit 5000 0.12d0) 1))
+        (false (palimpsest::fit-shared-p (fit 5000 0.12d0) 1000))
+        (false (palimpsest::fit-shared-p (fit 900 0.5d0) 1)))
+      ;; in two files: listed among what the files share
+      (with-test-directory (dir)
+        (flet ((put (name octets)
+                 (let ((path (namestring (merge-pathnames name dir))))
+                   (with-open-file (out path :direction :output :element-type '(unsigned-byte 8))
+                     (write-sequence octets out))
+                   path)))
+          (let ((paths (list (put "known.pdf" (pal-scanned-pages (list signed)))
+                             (put "questioned.pdf"
+                                  (pal-scanned-pages (list (pal-signature-resized (pal-signed-page :seed 8) signed
+                                                                                  295 335 160 400 0.8 0.05)))))))
+            (multiple-value-bind (files pictures pairs left turned) (palimpsest::compared-files paths)
+              (is = 0 (length pairs))
+              (is = 1 (length turned))
+              (when turned
+                (pal-has (palimpsest::turned-pair-words (first turned)) "known.pdf, page 1")
+                (pal-has (palimpsest::turned-pair-words (first turned)) "questioned.pdf, page 1")
+                (let ((text (palimpsest::pieces-text
+                             (palimpsest::compared-pieces (namestring dir) files pictures pairs left 0 turned))))
+                  (pal-has text "Marks of two files alike at another size or turn, their grain shared")
+                  (pal-has text "0 pairs of marks as large as a signature or a stamp the same in two, 1 alike at"))))
+            ;; past the bound the list says what was not fitted
+            (let ((palimpsest::*turned-pixels-read-most* -1))
+              (multiple-value-bind (files pictures pairs left turned untried) (palimpsest::compared-files paths)
+                (false turned)
+                (is = 1 untried)
+                (pal-has (palimpsest::pieces-text
+                          (palimpsest::compared-pieces (namestring dir) files pictures pairs left 0 turned untried))
+                         "1 mark or pair of marks as large as a signature or a stamp was not fitted at another"))))))
+      ;; honest causes are said of it, and it does not stand before the findings that say theirs
+      (let ((found (turned (list signed (pal-signature-resized (pal-signed-page :seed 8) signed 295 335 160 400
+                                                               0.8 0)))))
+        (pal-has (palimpsest::finding-words (palimpsest::weigh-finding found))
+                 "a picture with its ground printed by a program at two sizes")
+        (is = 2 (palimpsest::look-rank found))))))
+
+(define-test (palimpsest palimpsest-one-sheet-twice-or-a-copy)
+  (let ((signed (pal-signed-page :signed t)))
+    (flet ((turned (greys) (find :marks-turned (pal-repeats greys) :key #'palimpsest::finding-kind))
+           (paper () (make-array (* 600 500) :element-type '(unsigned-byte 8) :initial-element 235))
+           (put (dir name octets)
+             (let ((path (namestring (merge-pathnames name dir))))
+               (with-open-file (out path :direction :output :element-type '(unsigned-byte 8))
+                 (write-sequence octets out))
+               path)))
+      ;; one sheet in the file twice, the second made from the first, grain and all: fitted smaller to its
+      ;; margins, upside down, crooked, smaller and crooked, cropped larger. The rest of the page follows the
+      ;; marks: not named, in one file or in two
+      (loop for (label times turn tx ty) in '(("fitted smaller" 0.85 0 300 250) ("upside down" 1 3.14159 300 250)
+                                              ("crooked" 1 0.087 300 250) ("smaller and crooked" 0.8 0.063 300 250)
+                                              ("cropped" 1.1 0.02 280 200))
+            for again = (pal-signature-resized (paper) signed 0 0 tx ty times turn :w 600 :h 500)
+            do (false (turned (list signed again)) label)
+               (when (string= label "fitted smaller")
+                 (with-test-directory (dir)
+                   (is = 0 (length (nth-value 4 (palimpsest::compared-files
+                                                 (list (put dir "known.pdf" (pal-scanned-pages (list signed)))
+                                                       (put dir "again.pdf" (pal-scanned-pages (list again)))))))))))
+      ;; a copy laid at its source's place on another page, smaller, larger or turned a little: the rest of the
+      ;; page does not follow it, and it is named
+      (loop for (tx ty times turn) in '((400 390 0.8 0) (400 390 0.9 0.03) (420 400 0.85 0) (425 405 1.2 0.04)
+                                        (380 380 0.85 0))
+            do (true (turned (list signed (pal-signature-resized (pal-signed-page :seed 8) signed 295 335 tx ty
+                                                                 times turn)))
+                     (format nil "at ~d,~d ~a times, turned ~a" tx ty times turn)))
+      ;; one picture with a ground of its own, darker than the paper or grainier, laid at two sizes on two pages,
+      ;; as a program prints a logo cut from a scan and as a mark is pasted with a close patch of its paper or
+      ;; from a shaded field: worth a look, the words saying a program's print gives the same
+      (let ((darker (copy-seq signed)) (grainier (pal-signed-page :seed 9 :signed t :sigma 6)))
+        (loop for y from 335 below 445
+              do (loop for x from 295 below 505
+                       do (setf (aref darker (+ (* y 600) x)) (max 0 (- (aref darker (+ (* y 600) x)) 12)))))
+        (loop for (label from sigma) in (list (list "a darker ground" darker 2) (list "a grainier ground" grainier 1))
+              do (let ((found (turned (list (pal-signature-resized (pal-signed-page :seed 8 :sigma sigma) from
+                                                                   295 335 180 380 1 0)
+                                            (pal-signature-resized (pal-signed-page :seed 10 :sigma sigma) from
+                                                                   295 335 380 390 0.7 0)))))
+                   (true found label)
+                   (when found
+                     (is eq :look (palimpsest::finding-strength found))
+                     (pal-has (palimpsest::finding-words found) "a program prints twice at two sizes")))))
+      ;; a mark copied with the words beside it, here the three lines above it, to another page: the words that
+      ;; came with it do not make the two pages one sheet
+      (true (turned (list signed (pal-signature-resized (pal-signed-page :seed 8) signed 100 200 300 385 0.8 0
+                                                        :w 405 :h 245)))
+            "copied with the words beside it"))))
+
+(defun pal-ring-stamp-page (seed &key (at '(400 380)) onto)
+  "A scanned page as PAL-SIGNED-PAGE draws it, or the page ONTO, with a round stamp pressed on it, its middle
+AT: two rings and 14 marks round between them, unevenly apart, the ink of grey 60 with grain."
+  (let ((grey (or onto (pal-signed-page :seed seed))) (random (sb-ext:seed-random-state (+ seed 77)))
+        (cx (first at)) (cy (second at)))
+    (flet ((ink (x y)
+             (when (and (< -1 x 600) (< -1 y 500))
+               (setf (aref grey (+ (* y 600) x)) (max 0 (min 255 (round (+ 60 (pal-gaussian random 3)))))))))
+      (loop for y from (- cy 80) below (+ cy 80)
+            do (loop for x from (- cx 80) below (+ cx 80)
+                     do (let ((r (sqrt (+ (expt (- x cx) 2) (expt (- y cy) 2)))))
+                          (when (or (<= 66 r 70) (<= 44 r 46)) (ink x y)))))
+      (loop for k below 14
+            for angle = (+ (* k 0.42) (* 0.05 (mod (* k k) 5)))
+            do (loop for dy from -4 to 4
+                     do (loop for dx from (- (+ 2 (mod k 3))) to (+ 2 (mod k 3))
+                              do (ink (round (+ cx (* 56 (cos angle)) dx)) (round (+ cy (* 56 (sin angle)) dy)))))))
+    grey))
+
+(define-test (palimpsest palimpsest-marks-turned-edge-cases)
+  (flet ((clipped (grey) (map '(simple-array (unsigned-byte 8) (*)) (lambda (g) (min 255 (+ g 19))) grey))
+         (kinds (greys) (mapcar #'palimpsest::finding-kind (pal-repeats greys))))
+    ;; paper clipped white in one pixel of five or six: a mark copied pixel for pixel and one copied smaller,
+    ;; on pages with no paper clear of white to ask. The smaller one cannot be told; the search ends, and the
+    ;; copy pixel for pixel is still named
+    (let* ((signed (pal-signed-page :signed t))
+           (other (pal-signature-resized (pal-signature-laid (pal-signed-page :seed 8) signed 295 335 40 300)
+                                         signed 295 335 430 400 0.8 0))
+           (found (kinds (list (clipped signed) (clipped other)))))
+      (true (member :marks-twice found))
+      (false (member :marks-turned found)))
+    ;; nothing asked of two marks that hold no paper between them
+    (let ((fit (palimpsest::fit-grain
+                (palimpsest::marks-fitted
+                 (palimpsest::mark-form-of (first (pal-page-marks (clipped (pal-signed-page :signed t)))))
+                 (palimpsest::mark-form-of
+                  (first (pal-page-marks (clipped (pal-signature-resized (pal-signed-page :seed 8)
+                                                                         (pal-signed-page :signed t)
+                                                                         295 335 160 400 0.8 0)))))))))
+      (is = 0 (palimpsest::mark-fit-pixels fit)))
+    (false (palimpsest::clipped-correlation '()))
+    ;; a round stamp copied at its own size and turned 6 degrees: fitted at its turn and named
+    (let* ((stamped (pal-ring-stamp-page 7))
+           (found (find :marks-turned (pal-repeats (list stamped
+                                                         (pal-signature-resized (pal-signed-page :seed 8) stamped
+                                                                                320 300 180 370 1 0.105 :w 160
+                                                                                :h 160)))
+                        :key #'palimpsest::finding-kind)))
+      (true found)
+      (when found (pal-has (first (palimpsest::finding-details found)) "the size of the first, turned 6.")))))
+
+(define-test (palimpsest palimpsest-one-sheet-by-its-marks)
+  (flet ((turned (greys) (find :marks-turned (pal-repeats greys) :key #'palimpsest::finding-kind))
+         (paper () (make-array (* 600 500) :element-type '(unsigned-byte 8) :initial-element 235)))
+    (let* ((page (pal-ring-stamp-page 3 :at '(130 390) :onto (pal-signed-page :signed t)))
+           (sparse (copy-seq page)) (random (sb-ext:seed-random-state 31)))
+      ;; a page of a few words, a signature and a stamp
+      (dotimes (y 254)
+        (dotimes (x 600)
+          (when (or (>= x 200) (>= y 70))
+            (setf (aref sparse (+ (* y 600) x)) (max 0 (min 255 (round (+ 235 (pal-gaussian random 2)))))))))
+      ;; kept twice, the second copy smaller and crooked: too few words to tell the sheet by, but its two
+      ;; marks move together. Not named
+      (false (turned (list sparse (pal-signature-resized (paper) sparse 0 0 300 250 0.85 0.05 :w 600 :h 500)))
+             "a sparse page twice")
+      ;; kept twice, part of the second copy's words lost at the scan: the few words do not follow. Worth a
+      ;; look, and the finding says a sheet kept twice with words covered or lost reads the same
+      (let ((copy (pal-signature-resized (paper) sparse 0 0 300 250 0.85 0.05 :w 600 :h 500))
+            (random (sb-ext:seed-random-state 41)))
+        (dotimes (y 100)
+          (dotimes (x 150)
+            (setf (aref copy (+ (* y 600) x)) (max 0 (min 255 (round (+ 235 (pal-gaussian random 2))))))))
+        (let ((found (turned (list sparse copy))))
+          (true found "a sparse page twice, words lost")
+          (when found
+            (is eq :look (palimpsest::finding-strength found))
+            (pal-has (palimpsest::finding-words found) "part of its words covered or lost at the scan"))))
+      ;; the signature and the stamp of the sparse page pasted as one block, smaller or larger, on another copy
+      ;; of its few words, near their own place: the two marks move together, the words stay where they were
+      ;; printed, or fall on their neighbouring rows. Named
+      (let ((onto (copy-seq sparse)) (random (sb-ext:seed-random-state 32)))
+        (loop for i from (* 254 600) below (* 500 600)
+              do (setf (aref onto i) (max 0 (min 255 (round (+ 235 (pal-gaussian random 2)))))))
+        (loop for (x y times) in '((300 380 0.9) (280 390 0.9) (280 390 1.1))
+              do (true (turned (list sparse (pal-signature-resized (copy-seq onto) sparse 50 310 x y times 0
+                                                                   :w 460 :h 160)))
+                       (format nil "a block of two marks on a sparse page, ~a times at ~a ~a" times x y))))
+      ;; the whole page kept twice, the second copy written over: a line struck through each row of its
+      ;; words and thick bars drawn across them. The second page holds the ink of the first and more. Not named
+      (let ((again (pal-signature-resized (paper) page 0 0 300 250 0.85 0.03 :w 600 :h 500)))
+        (loop for y from 40 below 250 by 14
+              do (loop for x from 60 below 540
+                       do (setf (aref again (+ (* y 600) x)) 70 (aref again (+ (* (1+ y) 600) x)) 70)))
+        (loop for x0 from 80 below 520 by 60
+              do (loop for y from 40 below 250
+                       do (loop for x from (+ x0 (floor y 3)) below (+ x0 (floor y 3) 12)
+                                do (setf (aref again (+ (* y 600) x)) 70))))
+        (false (turned (list page again)) "written over"))
+      ;; the signature and the stamp copied together to another page, smaller: its words do not follow
+      (true (turned (list page (pal-signature-resized (pal-signed-page :seed 8) page 50 310 300 390 0.85 0
+                                                      :w 460 :h 160)))
+            "two marks copied together"))))
+
+(define-test (palimpsest palimpsest-grain-weakened-by-a-jpeg)
+  ;; grain a JPEG has weakened is shared when it follows a little but far over chance; the rings a JPEG lays
+  ;; about two marks of one shape follow closely and by chance nearly as closely, and are not
+  (flet ((shared-p (lossy follows chance &optional (asked 1))
+           (palimpsest::fit-shared-p
+            (palimpsest::make-mark-fit :a (palimpsest::make-ink-mark :lossy lossy) :b (palimpsest::make-ink-mark)
+                                       :pixels 15000 :follows follows :chance chance)
+            asked)))
+    (true (shared-p t 0.07 0.008) "a copied stamp kept as a JPEG")
+    (false (shared-p nil 0.07 0.008) "kept without loss the bar stands")
+    (false (shared-p t 0.249 0.119) "rings following closely")
+    (false (shared-p t 0.068 0.0227) "rings following a little")
+    (false (shared-p t 0.04 0.004) "under the least")
+    (true (shared-p t 0.057 0.009) "one pair asked")
+    (false (shared-p t 0.057 0.009 100) "among a hundred pairs asked")
+    (true (shared-p nil 0.12 0.01) "the bar without loss")))
+
+(define-test (palimpsest palimpsest-grain-garbage-bound)
+  ;; the middle distance is that of MEDIAN-OF, found without a list; setting the grain of two places beside
+  ;; each other makes little garbage for each number
+  (let ((random (sb-ext:seed-random-state 5)))
+    (dolist (n '(1 2 7 64 1001))
+      (let ((numbers (make-array n :element-type 'double-float)))
+        (dotimes (i n) (setf (aref numbers i) (float (- (random 9 random) 4) 1d0)))
+        (is = (palimpsest::median-of (map 'list #'abs numbers)) (palimpsest::middle-distance numbers))))
+    (let* ((n 100000) (own (make-array n :element-type 'double-float))
+           (theirs (make-array n :element-type 'double-float)))
+      (dotimes (i n) (setf (aref own i) (pal-gaussian random 2d0) (aref theirs i) (pal-gaussian random 2d0)))
+      (palimpsest::clipped-grain-correlations own theirs '(0 1 2 3))
+      (let ((before (sb-ext:get-bytes-consed)))
+        (palimpsest::clipped-grain-correlations own theirs '(0 1 2 3))
+        (true (< (- (sb-ext:get-bytes-consed) before) (* 64 n)) "under 64 octets a number")))))
 
 (define-test (palimpsest palimpsest-marks-bounded)
   ;; the words and the rules of a page are no marks; the marks' pixels kept are bounded, and so are the pairs
@@ -12067,7 +13299,7 @@ points. An object named again draws the picture it was given first."
                            (first (palimpsest::palimpsest-compare-job-shown job))
                            (length (third (palimpsest::palimpsest-compare-job-shown job)))))))
             (let ((shut (listed t)))
-              (is equal '(5 1 1) (first shut))
+              (is equal '(5 1 1 0) (first shut))
               (pal-has (second shut) "c.pdf, page 1")
               (is equal (listed nil) shut))))))))
 

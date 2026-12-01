@@ -8,7 +8,9 @@
 ;;;; Pictures a page draws are set beside one another by their octets, and the
 ;;;; marks of scanned pages larger than their type by their pixels, the pairs
 ;;;; alike in coarse parts first and only those laid over each other pixel for
-;;;; pixel. The same is done for the pictures and marks of several files.
+;;;; pixel. A mark copied at another size or turned is sought by its shape
+;;;; and the grain of its paper (turned.lisp). The same is done for the
+;;;; pictures and marks of several files.
 
 (in-package #:palimpsest)
 
@@ -359,63 +361,164 @@ both places, their size and how alike they are."
 (defparameter *mark-pairs-listed* 20
   "The most pairs of marks the same a finding lists.")
 
-(defun same-marks-finding (pdf revision pairs left)
+(defun same-marks-rule ()
+  "How marks the same pixel for pixel are sought (ALIKE-MARKS), in words, for
+the finding's rule."
+  (format nil "No hand signs twice alike and no stamp presses its ink twice alike, and a scanner lays ~
+               its own grain over each print. The marks of the scanned pages twice as tall and as ~
+               wide as their type or more, once the words and the rules are taken out, are set ~
+               beside one another: those of about one size and alike in coarse parts are laid over ~
+               each other pixel by pixel, at the best shift within 3 pixels of laying their ~
+               corners or the middles of their ink together. Two are named the same when ~d% of ~
+               the pixels inked in either are inked in both and their grey levels there, their ~
+               mean difference taken out, stray by ~,1f grey levels or less, on pictures kept without ~
+               loss; on a picture kept as a JPEG, ~d% and ~,1f grey levels. Two places of one scan ~
+               kept twice, whose paper round them is as alike, are not named. A stamp an office's ~
+               software lays on its scans, or a facsimile signature a program prints, is the same ~
+               every time too; whether the marks should differ is for the examiner to judge."
+          (round (* 100 (car *same-mark-ink-least*))) (car *same-mark-spread-most*)
+          (round (* 100 (cdr *same-mark-ink-least*))) (cdr *same-mark-spread-most*)))
+
+(defun turned-pair-words (fit)
+  "A pair of marks of which one is the other at another size or turned
+\(TURNED-MARKS), a MARK-FIT, in words: both places, the size and turn between
+them, and how their shapes and their grain agree."
+  (let ((a (mark-fit-a fit)) (b (mark-fit-b fit)) (degrees (* (abs (mark-fit-turn fit)) (/ 180 pi))))
+    (format nil "~a and ~a: the second ~:[the size of the first~*~;~,2f times as large~]~
+                 ~:[~*~;, turned ~,1f degrees~]; ~d% of their ink shared when one is laid over the other so; the ~
+                 grain of the paper within them follows ~,2f over ~:d pixels, ~,2f by chance~
+                 ~:[~;, kept as a JPEG~]"
+            (mark-place-words a) (mark-place-words b)
+            (> (abs (- (mark-fit-times fit) 1)) 0.005) (mark-fit-times fit) (>= degrees 0.05) degrees
+            (floor (* 100 (mark-fit-share fit))) (mark-fit-follows fit) (mark-fit-pixels fit) (mark-fit-chance fit)
+            (or (ink-mark-lossy a) (ink-mark-lossy b)))))
+
+(defun marks-alike-words (pairs pages how)
+  "What a finding or a list says of PAIRS of marks alike, on PAGES pages or in
+as many files: HOW is :SAME for marks the same pixel for pixel
+\(ALIKE-MARKS), :TURNED for marks alike at another size or turn that share
+their grain (TURNED-MARKS), and then whether the pages of any pair hold a
+few words that do not lie over each other as the marks do."
+  (format nil "~:d pair~:p of marks on the scanned page~p, as large as a signature or a stamp, ~:[is~;are~] one ~
+               picture ~a~:[~; The pages hold few words about the marks, and those do not lie over each other ~
+               as the marks do; one sheet kept twice with part of its words covered or lost at the scan reads ~
+               the same.~]"
+          (length pairs) pages (rest pairs)
+          (ecase how
+            (:same (concatenate 'string "in two places, the same pixel for pixel or but for a JPEG's rounding: "
+                                "copied from one place to the other, as no hand signs and no stamp presses "
+                                "twice alike."))
+            (:turned (concatenate 'string "at two sizes or turns: their shapes fit once one is laid over the "
+                                  "other larger, smaller or turned, and the grain of the paper within them is "
+                                  "the same grain. A mark copied from one place to the other and resized or "
+                                  "turned gives this; so does one picture with its ground that a program "
+                                  "prints twice at two sizes. A second signing or a second press of a stamp "
+                                  "shares the shape at most.")))
+          (and (eq how :turned) (some #'mark-fit-few pairs))))
+
+(defun turned-marks-rule ()
+  "How marks alike at another size or turn are sought (TURNED-MARKS), in
+words, for the finding's rule."
+  (destructuring-bind (follows above more pixels) *turned-grain-least*
+    (format nil "A mark copied and then resized or turned is no longer the same pixel for pixel, but it keeps ~
+                 the grain of the paper it was lifted with, or the dips of that grain when only its ink was laid ~
+                 on. The marks of the scanned pages twice as tall and as wide as their type or more are summed ~
+                 up by how their ink lies about its middle, which a turn and a change of size leave alone; each ~
+                 is fitted to the ~d nearest so, one up to ~d times the size of the other, at the size, turn ~
+                 and place that lay the most of their ink over each other. Where ~d% of the ink is shared, the ~
+                 grain of the paper ~d pixels or more clear of any ink (~d on a picture kept as a JPEG, as ~
+                 far as its blocks ring) is set beside the other's: what each ~
+                 pixel lies from the middle grey of its 9. The pair is named when the two follow each other ~
+                 ~,2f or closer (1 is the same grain, 0 none of it) over ~:d pixels or more, and ~,1f times as ~
+                 closely as the same pixels follow set beside other pixels, ~,1f times more for each tenfold ~
+                 of the pairs asked; on a picture kept as a JPEG, which weakens the grain, ~,2f is enough at ~
+                 ~,1f times. Not named: marks of one size and turn, left to the search for marks the same ~
+                 pixel for pixel; one sheet in the file twice, kept or scanned again at any size, turn or ~
+                 crop, the rest of whose pages lie over each other as the marks do, or whose other marks ~
+                 move with this one where it holds few words. One picture with its ground that a program ~
+                 prints at two sizes, as a letterhead's logo cut from a scan, shares its grain honestly and ~
+                 is named too, and so are a detail of a page shown again enlarged and a page kept or ~
+                 scanned twice that holds little but one mark; whether the marks should differ is for the ~
+                 examiner to judge."
+            *turned-tries-each* (round *turned-size-most*) (round (* 100 *turned-share-least*))
+            (car *grain-clear*) (cdr *grain-clear*) follows pixels above more
+            (first *turned-lossy-least*) (second *turned-lossy-least*))))
+
+(defun marks-untried-words (left what)
+  "The words saying LEFT marks or pairs of marks were not searched for WHAT,
+past the most tried."
+  (format nil "~:d mark~:p or pair~:p of marks as large as a signature or a stamp ~:*~[were~;was~:;were~] not ~
+               ~a, past the most tried" left what))
+
+(defun marks-finding (pdf revision pairs left words rule pair-words kind what)
   "The finding, worth a look, that PAIRS of marks of the scanned pages of
-REVISION of PDF are the same (ALIKE-MARKS), LEFT pairs not tried."
-  (let* ((scans (remove-duplicates (loop for (a b) in pairs collect (ink-mark-scan a) collect (ink-mark-scan b))))
-         (objects (remove-duplicates (loop for s in scans append (ends-objects (scan-picture-mark s)))))
-         (pages (sort (remove-duplicates (mapcar (lambda (s) (1+ (page-index (scan-picture-page s)))) scans)) #'<)))
-    (found :look
-           (same-mark-finding-words pairs (length pages))
-           :rule (format nil "No hand signs twice alike and no stamp presses its ink twice alike, and a scanner lays ~
-                              its own grain over each print. The marks of the scanned pages twice as tall and as ~
-                              wide as their type or more, once the words and the rules are taken out, are set ~
-                              beside one another: those of about one size and alike in coarse parts are laid over ~
-                              each other pixel by pixel, at the best shift within 3 pixels of laying their ~
-                              corners or the middles of their ink together. Two are named the same when ~d% of ~
-                              the pixels inked in either are inked in both and their grey levels there, their ~
-                              mean difference taken out, stray by ~,1f grey levels or less, on pictures kept without ~
-                              loss; on a picture kept as a JPEG, ~d% and ~,1f grey levels. Two places of one scan ~
-                              kept twice, whose paper round them is as alike, are not named. A stamp an office's ~
-                              software lays on its scans, or a facsimile signature a program prints, is the same ~
-                              every time too; whether the marks should differ is for the examiner to judge."
-                         (round (* 100 (car *same-mark-ink-least*))) (car *same-mark-spread-most*)
-                         (round (* 100 (cdr *same-mark-ink-least*))) (cdr *same-mark-spread-most*))
-           :revision (revision-index revision) :page (first pages) :objects objects
-           :tally (list (length pairs) "pair" pages)
-           :details (append (loop for p in pairs repeat *mark-pairs-listed* collect (mark-pair-words p))
-                            (and (> (length pairs) *mark-pairs-listed*)
-                                 (list (format nil "and ~:d pairs more" (- (length pairs) *mark-pairs-listed*))))
-                            (and (plusp left)
-                                 (list (format nil "~:d pairs of marks of about one size were not laid over each ~
-                                                    other, past the most tried" left))))
-           :evidence (pictures-evidence pdf revision (subseq objects 0 (min 6 (length objects))))
-           :method :picture-pasted :kind :marks-twice)))
+REVISION of PDF are alike, each beginning with its two marks or a MARK-FIT:
+WORDS and RULE say how, PAIR-WORDS is called with each pair for its words,
+KIND is the finding's kind, and LEFT marks or pairs were not searched for
+WHAT."
+  (flet ((marks (pair) (if (listp pair) (list (first pair) (second pair)) (list (mark-fit-a pair) (mark-fit-b pair)))))
+    (let* ((scans (remove-duplicates (loop for pair in pairs append (mapcar #'ink-mark-scan (marks pair)))))
+           (objects (remove-duplicates (loop for s in scans append (ends-objects (scan-picture-mark s)))))
+           (pages (sort (remove-duplicates (mapcar (lambda (s) (1+ (page-index (scan-picture-page s)))) scans))
+                        #'<)))
+      (found :look words
+             :rule rule
+             :revision (revision-index revision) :page (first pages) :objects objects
+             :tally (list (length pairs) "pair" pages)
+             :details (append (loop for p in pairs repeat *mark-pairs-listed* collect (funcall pair-words p))
+                              (and (> (length pairs) *mark-pairs-listed*)
+                                   (list (format nil "and ~:d pairs more" (- (length pairs) *mark-pairs-listed*))))
+                              (and (plusp left) (list (marks-untried-words left what))))
+             :evidence (pictures-evidence pdf revision (subseq objects 0 (min 6 (length objects))))
+             :method :picture-pasted :kind kind))))
+
+(defun marks-findings (pdf revision marks apart)
+  "The findings on MARKS, the INK-MARKs of REVISION of PDF: the pairs the same
+pixel for pixel (ALIKE-MARKS) and those alike at another size or turn that
+share their grain (TURNED-MARKS), APART called with two marks true for those
+that may be named; each worth a look, or for the record that the search was
+bounded when it named nothing and left some untried."
+  (let ((out '()))
+    (flet ((say (pairs left words rule pair-words kind what)
+             (cond (pairs (push (marks-finding pdf revision pairs left words rule pair-words kind what) out))
+                   ((plusp left)
+                    (push (found :record (format nil "~a: the file was not wholly searched for one copied."
+                                                 (marks-untried-words left what))
+                                 :rule "The marks and the pairs of marks set beside one another are bounded."
+                                 :revision (revision-index revision))
+                          out)))))
+      (multiple-value-bind (pairs left) (alike-marks marks apart)
+        (flet ((pages (marks) (length (remove-duplicates (mapcar #'ink-mark-scan marks)))))
+          (say pairs left
+               (marks-alike-words pairs (pages (loop for (a b) in pairs collect a collect b)) :same)
+               (same-marks-rule) #'mark-pair-words :marks-twice "laid over each other")
+          (multiple-value-bind (turned untried) (turned-marks marks apart pairs)
+            (say turned untried
+                 (marks-alike-words turned (pages (loop for fit in turned
+                                                        collect (mark-fit-a fit) collect (mark-fit-b fit)))
+                                    :turned)
+                 (turned-marks-rule) #'turned-pair-words :marks-turned "fitted at another size or turn")))))
+    (nreverse out)))
 
 (defun file-marks (pdf revision scans)
   "The marks of SCANS, the SCAN-PICTUREs of REVISION of PDF, to set beside one
 another: those of the pictures kept once, read as scans (not drawn by a
 program) and not kept as JBIG2, whose encoder may draw alike shapes from one
-symbol."
+symbol. Of a page showing another again, a little changed, only the marks
+unlike that one's (MARKS-NOT-SHOWN-BEFORE)."
   (loop for scan in scans
-        unless (or (scan-picture-twin scan) (scan-picture-drawn scan) (scan-picture-rendered scan)
+        unless (or (and (scan-picture-twin scan) (null (scan-picture-near scan)))
+                   (scan-picture-drawn scan) (scan-picture-rendered scan)
                    (not (listp (scan-picture-marks scan)))
                    (some (lambda (n) (member "/JBIG2Decode" (picture-filters pdf revision n) :test #'equal))
                          (mark-objects (scan-picture-mark scan))))
           append (scan-picture-marks scan)))
 
-(defun same-mark-finding-words (pairs pages)
-  "What the finding of PAIRS of marks the same says, the marks on PAGES pages."
-  (format nil "~:d pair~:p of marks on the scanned page~p, as large as a signature or a stamp, ~:[is~;are~] one ~
-               picture in two places, the same pixel for pixel or but for a JPEG's rounding: copied from one place ~
-               to the other, as no hand signs and no stamp presses twice alike."
-          (length pairs) pages (rest pairs)))
-
 (defun check-repeats (pdf revision)
   "The pictures of REVISION of PDF drawn in more than one place, for the record
 \(REPEATED-PICTURES), and the marks of its scanned pages as large as a
-signature or a stamp that are the same pixel for pixel in two places, worth a
-look (ALIKE-MARKS)."
+signature or a stamp that are alike in two places, each pair worth a look
+\(MARKS-FINDINGS)."
   (let ((out '()) (groups (repeated-pictures pdf revision)))
     (when groups (push (repeated-pictures-finding pdf revision groups) out))
     (let ((scans (scan-reading-scans (scans-read pdf revision))))
@@ -436,17 +539,9 @@ look (ALIKE-MARKS)."
                                           "bound a page's marks are let go.")
                        :revision (revision-index revision) :page (first let-go))
                 out)))
-      (multiple-value-bind (pairs left)
-          (alike-marks (file-marks pdf revision scans) (lambda (a b) (not (marks-laid-out-p a b))))
-        (cond (pairs (push (same-marks-finding pdf revision pairs left) out))
-              ((plusp left)
-               (push (found :record (format nil "~:d pair~:p of marks as large as a signature or a stamp ~
-                                                 ~:*~[were~;was~:;were~] not laid over each other, past the most ~
-                                                 tried: the file was not wholly searched for one copied."
-                                            left)
-                            :rule "The pairs of marks laid over each other, and the pixels they read, are bounded."
-                            :revision (revision-index revision))
-                     out)))))
+      (dolist (finding (marks-findings pdf revision (file-marks pdf revision scans)
+                                       (lambda (a b) (not (marks-laid-out-p a b)))))
+        (push finding out)))
     (nreverse out)))
 
 ;;; Pictures and marks across files
@@ -508,23 +603,26 @@ those let go when their pixels pass ROOM. Its workings are let go after."
 (defun files-compared (files)
   "FILES, COMPARED-FILEs, set beside one another, as three values: the
 pictures in more than one of them, each a list of (FILE WORDS) for each file
-that holds it; the pairs of marks of two files the same (ALIKE-MARKS); and how
-many pairs were left untried."
+that holds it; the pairs of marks of two files the same (ALIKE-MARKS); how
+many pairs were left untried; the pairs of marks of two files alike at
+another size or turn that share their grain (TURNED-MARKS); and how many
+marks and pairs that search left untried."
   (let ((sums (make-hash-table :test 'equal)))
     (dolist (file files)
       (loop for (sum words) in (compared-file-pictures file)
             do (push (list file words) (gethash sum sums))))
-    (multiple-value-bind (pairs left)
-        (alike-marks (loop for file in files append (compared-file-marks file))
-                     (lambda (a b) (not (equal (ink-mark-source a) (ink-mark-source b)))))
-      (values (sort (loop for held being the hash-values of sums
-                          when (rest (remove-duplicates held :key #'first))
-                            collect (reverse held))
-                    #'> :key #'length)
-              pairs left))))
+    (let ((marks (loop for file in files append (compared-file-marks file)))
+          (apart (lambda (a b) (not (equal (ink-mark-source a) (ink-mark-source b))))))
+      (multiple-value-bind (pairs left) (alike-marks marks apart)
+        (multiple-value-bind (turned untried) (turned-marks marks apart pairs)
+          (values (sort (loop for held being the hash-values of sums
+                              when (rest (remove-duplicates held :key #'first))
+                                collect (reverse held))
+                        #'> :key #'length)
+                  pairs left turned untried))))))
 
 (defun compared-files (paths)
-  "The PDFs at PATHS read in this process and set beside one another, as four
+  "The PDFs at PATHS read in this process and set beside one another, as six
 values: the COMPARED-FILEs, then what FILES-COMPARED gives."
   (let ((files '()) (room *compared-marks-pixels-most*))
     (dolist (path paths)
@@ -534,24 +632,29 @@ values: the COMPARED-FILEs, then what FILES-COMPARED gives."
     (setf files (nreverse files))
     (multiple-value-call #'values files (files-compared files))))
 
-(defun mark-data (mark)
+(defun mark-data (mark &optional sheet)
   "MARK, an INK-MARK of a file read for setting beside others, as data, its
 pixels left out: its box, ACROSS, LEVEL, INK, its middle as two fractions
 \(numerator and denominator each), COARSE, RING, LOSSY, where it is in words,
-whether its scan was judged, and how many pixels it has."
+whether its scan was judged, how many pixels it has, the width and height of
+its picture, and SHEET, the number its picture's ink is kept under, or NIL."
   (destructuring-bind (x . y) (ink-mark-middle mark)
     (list (ink-mark-x0 mark) (ink-mark-y0 mark) (ink-mark-x1 mark) (ink-mark-y1 mark) (ink-mark-across mark)
           (ink-mark-level mark) (ink-mark-ink mark)
           (numerator (rational x)) (denominator (rational x)) (numerator (rational y)) (denominator (rational y))
           (coerce (ink-mark-coarse mark) 'list) (coerce (ink-mark-ring mark) 'list) (and (ink-mark-lossy mark) t)
           (mark-place-words mark) (and (scan-picture-judged (ink-mark-scan mark)) t)
-          (length (ink-mark-pixels mark)))))
+          (length (ink-mark-pixels mark))
+          (scan-picture-width (ink-mark-scan mark)) (scan-picture-height (ink-mark-scan mark)) sheet)))
 
-(defun data-mark (data pixels source)
+(defun data-mark (data pixels source &optional (sheet (constantly nil)))
   "The INK-MARK DATA stands for (MARK-DATA), PIXELS its pixels, SOURCE the name
 of its file; NIL when DATA does not fit them, its pixels not rows of ACROSS or
-its ring not of the samples *MARK-RING* takes."
+its ring not of the samples *MARK-RING* takes. SHEET is called with the
+number its picture's ink is kept under and the picture's width and height,
+and gives its PAGE-INK or NIL."
   (destructuring-bind (&optional x0 y0 x1 y1 across level ink xn xd yn yd coarse ring lossy place judged count
+                         width height sheet-number
                        &rest more)
       data
     (declare (ignore more))
@@ -560,32 +663,59 @@ its ring not of the samples *MARK-RING* takes."
                (listp coarse) (= 64 (length coarse)) (every (lambda (c) (typep c '(unsigned-byte 8))) coarse)
                (listp ring) (= (length ring) (cdr *mark-ring*)) (every (lambda (r) (typep r '(signed-byte 16))) ring)
                (stringp place))
-      (make-ink-mark :scan (make-scan-picture :judged judged) :x0 x0 :y0 y0 :x1 x1 :y1 y1 :pixels pixels
+      (make-ink-mark :scan (make-scan-picture :judged judged
+                                              :width (and (typep width '(integer 1)) width)
+                                              :height (and (typep height '(integer 1)) height))
+                     :x0 x0 :y0 y0 :x1 x1 :y1 y1 :pixels pixels
                      :across across :level level :ink ink
                      :middle (cons (float (/ xn xd) 1.0) (float (/ yn yd) 1.0))
                      :coarse (coerce coarse '(simple-array (unsigned-byte 8) (*)))
                      :ring (coerce ring '(simple-array (signed-byte 16) (*)))
-                     :lossy lossy :source source :place place))))
+                     :lossy lossy :source source :place place
+                     :sheet (and (typep sheet-number '(integer 0 100000)) (typep width '(integer 1))
+                                 (typep height '(integer 1))
+                                 (funcall sheet sheet-number width height))))))
 
 (defun compared-shut-in (paths directory &key settings room)
   "Read the PDF, the first of PATHS, for setting beside others, as the work
 shut in does (COMPARED-FILE, its marks kept within ROOM pixels), and say what
 was read as data: its pictures, each (IDENTITY WORDS), IDENTITY printed; its
-marks (MARK-DATA), the pixels of the Kth written to mark-K in DIRECTORY; why
-it could not be read or its marks were not kept, or NIL; and the pixels of its
-marks in all. SETTINGS as SHUT-IN carries them."
+marks (MARK-DATA), the pixels of the Kth written to mark-K in DIRECTORY and the
+ink of the Jth of their pictures (PAGE-INK) to sheet-J; why it could not be read
+or its marks were not kept, or NIL; and the pixels of its marks in all. SETTINGS
+as SHUT-IN carries them."
   (call-with-settings
    settings
    (lambda ()
-     (let ((file (compared-file (first paths) room)))
+     (let* ((file (compared-file (first paths) room))
+            (sheets (remove-duplicates (remove nil (mapcar #'ink-mark-sheet (compared-file-marks file))))))
        (loop for m in (compared-file-marks file) for k from 0
              do (write-new-file (path-join directory (format nil "mark-~d" k)) (ink-mark-pixels m)))
+       (loop for sheet in sheets for j from 0
+             do (write-new-file (path-join directory (format nil "sheet-~d" j)) (page-ink-cells sheet)))
        (list (loop for (identity words) in (compared-file-pictures file)
                    ;; the same picture is the same words in every file
                    collect (list (with-standard-io-syntax (prin1-to-string identity)) words))
-             (mapcar (lambda (m) (setf (ink-mark-source m) nil) (mark-data m)) (compared-file-marks file))
+             (mapcar (lambda (m)
+                       (setf (ink-mark-source m) nil)
+                       (mark-data m (position (ink-mark-sheet m) sheets)))
+                     (compared-file-marks file))
              (compared-file-why file)
              (loop for m in (compared-file-marks file) sum (length (ink-mark-pixels m))))))))
+
+(defun shut-in-sheet (directory number width height kept)
+  "The PAGE-INK of a picture WIDTH by HEIGHT that work shut in wrote to
+sheet-NUMBER in DIRECTORY (COMPARED-SHUT-IN), read once and kept in the table
+KEPT; NIL when its file does not hold the cells such a picture has."
+  (multiple-value-bind (sheet seen) (gethash number kept)
+    (if seen
+        sheet
+        (setf (gethash number kept)
+              (let* ((cell (page-cell-size width height)) (across (ceiling width cell)) (down (ceiling height cell))
+                     (cells (shut-in-octets directory (format nil "sheet-~d" number) (* across down))))
+                (and cells (= (length cells) (* across down))
+                     (make-page-ink :cells (coerce cells 'grey-pixels) :across across :down down :cell cell
+                                    :width width :height height)))))))
 
 (defun compare-shut-in (paths directory &key settings entries words (past 0))
   "Set beside one another the PDFs ENTRIES says were read, each (NAME DATA),
@@ -594,8 +724,8 @@ of PATHS, in a directory for each numbered from 0, as the work shut in does
 \(FILES-COMPARED), the pixels read within *COMPARED-MARKS-PIXELS-MOST*.
 Returns the pieces of the list (COMPARED-PIECES, WORDS naming the directory
 compared, PAST the PDFs found and not compared; PIECES-DATA), and how many
-files, pictures in more than one, and pairs of marks the same. SETTINGS as
-SHUT-IN carries them."
+files, pictures in more than one, pairs of marks the same and pairs alike at
+another size or turn. SETTINGS as SHUT-IN carries them."
   (call-with-settings
    settings
    (lambda ()
@@ -603,7 +733,8 @@ SHUT-IN carries them."
             (files (loop for (name data) in entries for k from 0
                          collect (destructuring-bind (&optional pictures marks why &rest more) data
                                    (declare (ignore more))
-                                   (let ((place (path-join (first paths) (format nil "~d/" k))))
+                                   (let ((place (path-join (first paths) (format nil "~d/" k)))
+                                         (sheets (make-hash-table)))
                                      (make-compared-file
                                       :name name :path k
                                       :pictures (remove-if-not (lambda (p) (and (listp p) (stringp (first p))
@@ -612,30 +743,36 @@ SHUT-IN carries them."
                                       :marks (loop for data in marks for j from 0
                                                    for pixels = (shut-in-octets place (format nil "mark-~d" j)
                                                                                 (max 1 room))
-                                                   for mark = (and pixels (data-mark data pixels name))
+                                                   for mark = (and pixels
+                                                                   (data-mark data pixels name
+                                                                              (lambda (j width height)
+                                                                                (shut-in-sheet place j width height
+                                                                                               sheets))))
                                                    when mark collect mark and do (decf room (length pixels)))
                                       :why (and (stringp why) why)))))))
-       (multiple-value-bind (pictures pairs left) (files-compared files)
-         (list (pieces-data (compared-pieces words files pictures pairs left past) directory)
-               (list (length files) (length pictures) (length pairs))))))))
+       (multiple-value-bind (pictures pairs left turned untried) (files-compared files)
+         (list (pieces-data (compared-pieces words files pictures pairs left past turned untried) directory)
+               (list (length files) (length pictures) (length pairs) (length turned))))))))
 
-(defun compared-pieces (directory files pictures pairs left &optional (past 0))
+(defun compared-pieces (directory files pictures pairs left &optional (past 0) turned (untried 0))
   "The pieces of the list of what the PDFs of DIRECTORY, a directory's name as
 it is shown, share (FILES-COMPARED): FILES, the PICTURES in more than one of
-them, the PAIRS of marks the same, LEFT pairs untried. PAST, how many more
-PDFs were found and not compared (*COMPARED-FILES-MOST*), is said. Each file's
-name is a button, its action (:VISIT N), N its PATH, the place it has among
-those compared."
+them, the PAIRS of marks the same, LEFT pairs untried, the pairs TURNED, alike
+at another size or turn, and how many that search left UNTRIED. PAST, how many
+more PDFs were found and not compared (*COMPARED-FILES-MOST*), is said. Each
+file's name is a button, its action (:VISIT N), N its PATH, the place it has
+among those compared."
   (collecting-pieces (put)
     (flet ((file-link (file)
              (put (escape-controls (compared-file-name file)) :link (list :visit (compared-file-path file)))))
       (put (format nil "Palimpsest: pictures and marks compared under ~a~%" (escape-controls directory))
            :heading)
       (put (format nil "~:d PDF~:p: ~:d picture~:p in more than one, ~:d pair~:p of marks as large as a signature or a ~
-                        stamp the same in two. No hand signs twice alike and no stamp presses twice alike; a picture ~
-                        is the same every time it is drawn, as an office's logo or a signature it keeps as a picture ~
-                        honestly is. Whether these should differ is for you to judge.~%"
-                   (length files) (length pictures) (length pairs)))
+                        stamp the same in two~@[, ~:d alike at another size or turn~]. No hand signs twice alike ~
+                        and no stamp presses twice alike; a picture is the same every time it is drawn, as an ~
+                        office's logo or a signature it keeps as a picture honestly is. Whether these should ~
+                        differ is for you to judge.~%"
+                   (length files) (length pictures) (length pairs) (and turned (length turned))))
       (when (plusp past)
         (put (format nil "Only the first ~:d PDFs were compared (*compared-files-most*); ~:d more found were not.~%"
                      (length files) past)
@@ -649,14 +786,19 @@ those compared."
                        do (put "    ")
                           (file-link file)
                           (put (format nil ": ~a~%" (escape-controls words)) :list-note))))
-      (when pairs
-        (put (format nil "~%* Marks the same pixel for pixel in two files~%") :heading)
-        (dolist (pair pairs)
-          (put (format nil "  ~a~%" (mark-pair-words pair)) :list-note))
-        (when (plusp left)
-          (put (format nil "  ~:d pairs of marks of about one size were not laid over each other, past the most ~
-                            tried~%" left)
-               :list-note)))
+      (flet ((put-pairs (heading pairs words pair-words left what)
+               (when (or pairs (plusp left))
+                 (put (format nil "~%* ~a~%" heading) :heading)
+                 (when (and pairs words) (put (format nil "  ~a~%" words)))
+                 (dolist (pair pairs)
+                   (put (format nil "  ~a~%" (funcall pair-words pair)) :list-note))
+                 (when (plusp left)
+                   (put (format nil "  ~a~%" (marks-untried-words left what)) :list-note)))))
+        (put-pairs "Marks the same pixel for pixel in two files" pairs nil #'mark-pair-words left
+                   "laid over each other")
+        (put-pairs "Marks of two files alike at another size or turn, their grain shared" turned
+                   (and turned (marks-alike-words turned 2 :turned)) #'turned-pair-words untried
+                   "fitted at another size or turn"))
       (let ((apart (remove-if-not #'compared-file-why files)))
         (when apart
           (put (format nil "~%* Not wholly compared~%") :heading)
@@ -675,8 +817,9 @@ on a file's name opens it; \\[quit-window] leaves."
 (defstruct (palimpsest-compare-job (:include job) (:constructor make-palimpsest-compare-job (buffer directory))
                                    (:copier nil))
   "Setting beside one another the PDFs of DIRECTORY, for BUFFER, a job;
-PATHS, the PDFs found there (DIRECTORY-PDFS); FOUND, how many pictures and
-pairs of marks they share; SHOWN, the list's text, faces and buttons, made
+PATHS, the PDFs found there (DIRECTORY-PDFS); FOUND, how many files, pictures
+in more than one, pairs of marks the same and pairs alike at another size or
+turn; SHOWN, the list's text, faces and buttons, made
 in the background (PIECES-TEXT); PROGRESS, the share of the files read."
   directory paths found shown (progress 0))
 
@@ -701,9 +844,10 @@ in the background (PIECES-TEXT); PROGRESS, the share of the files read."
                  (abbreviated-path (palimpsest-compare-job-directory job)) paths)
         (progn
           (show-made-list "*Palimpsest: compared*" 'palimpsest-compared-mode (palimpsest-compare-job-shown job))
-          (destructuring-bind (files pictures pairs) (palimpsest-compare-job-found job)
-            (message "~:d PDF~:p: ~:d picture~:p in more than one, ~:d pair~:p of marks the same in two"
-                     files pictures pairs))))))
+          (destructuring-bind (files pictures pairs turned) (palimpsest-compare-job-found job)
+            (message "~:d PDF~:p: ~:d picture~:p in more than one, ~:d pair~:p of marks the same in two~
+                      ~[~:;, ~:*~:d alike at another size or turn~]"
+                     files pictures pairs turned))))))
 
 (defun directory-pdfs (directory)
   "The PDFs of DIRECTORY, not those of the directories under it: its regular
@@ -751,7 +895,7 @@ read in the editor."
                                             :past (- (length (palimpsest-compare-job-paths job)) (length paths))))
                 (declare (ignore more))
                 (setf (palimpsest-compare-job-found job)
-                      (if (and (listp found) (= 3 (length found)) (every #'integerp found)) found (list 0 0 0))
+                      (if (and (listp found) (= 4 (length found)) (every #'integerp found)) found (list 0 0 0 0))
                       (palimpsest-compare-job-shown job)
                       (multiple-value-list
                        (pieces-text (data-pieces (and (listp pieces) pieces) list
@@ -766,14 +910,14 @@ read in the editor."
   "Set beside one another the PDFs of a directory asked for, to find a
 signature, a stamp or a seal the same in two of them. Their pictures that are
 no scans are set beside one another by their octets, and the marks of their
-scanned pages as large as a signature or a stamp pixel by pixel, as
-\\[palimpsest] does within one file. Listed are the pictures in more than one
-file and the pairs of marks of two files the same. No hand signs twice alike
-and no stamp presses twice alike, but an office's logo, or a signature it
-keeps as a picture, is honestly the same in every letter: whether they should
-differ is for you to judge. The files are only read, as many as
-*compared-files-most* of them; read in the background, as long as examining
-each of them takes."
+scanned pages as large as a signature or a stamp pixel by pixel and at another
+size and turn, as \\[palimpsest] does within one file. Listed are the pictures
+in more than one file, the pairs of marks of two files the same and the pairs
+alike at another size or turn that share their grain. No hand signs twice alike
+and no stamp presses twice alike, but an office's logo, or a signature it keeps
+as a picture, is honestly the same in every letter: whether they should differ
+is for you to judge. The files are only read, as many as *compared-files-most*
+of them; read in the background, as long as examining each of them takes."
   (let ((buffer (current-buffer)))
     (start-directory-job "Compare the pictures and marks of the PDFs in directory: "
                          (lambda (directory) (make-palimpsest-compare-job buffer directory))

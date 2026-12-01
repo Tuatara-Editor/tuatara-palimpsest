@@ -56,7 +56,12 @@ It examines two kinds of file:
 
 A place on a PDF's page is given in points from the page's bottom left. A place
 on a picture is given in the same points, one point to a pixel, and in pixels
-from its top left.
+from its top left. A scan set on its page flipped or turned has its places on
+the page where the page shows them, and its pixels counted in the picture as the
+file keeps it. The points are the page's own, as its content is written: on a
+page a reader shows turned (=/Rotate=) they are those of the page before it is
+turned, and on one whose box does not begin at 0, 0 they count from where its
+content does. The drawing (~C-c d~) shows each place on the page as it is seen.
 
 ** What it never does
 

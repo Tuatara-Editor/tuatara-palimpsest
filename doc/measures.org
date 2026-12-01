@@ -120,6 +120,45 @@ page are its heading and letterhead, set apart honestly; no count under 12 names
 fewer, and none of the forged files' words named lies in a page of fewer than
 40 words. The 12 words keep the usual from being taken from a handful.
 
+** others-apart: the words beside a word named
+
+A word named beside the rest of its line may be the one that is as it should
+be. On the forged tenancy agreement the labels are printed darker than their
+values on every line (ink 40 against 47 to 54) and the rent was typed anew in
+ink 77. The label of that line was named, 37 from the rest of its line; the
+typed words were not, alike beside each other and 27 from the values over and
+under them, under the least of 30. The label stands 0 from the labels over and
+under it.
+
+OTHERS-APART keeps, with the way a word is named beside the rest of its line by
+a look, the words of the line that stand the other way from the words over and
+under them, when the word itself stands within a quarter of the line's
+difference of its own. Each must stand half of that difference or more from
+those words, more than the measure's times the distance they typically stand
+from their middle (the column's own spread, three words at least), and more
+than how far the page's words typically stand from the rest of their lines. The
+finding says so in the word's detail, gives their place and names the honest
+causes of such a line: values printed in another pass than their labels, or a
+column running into other text. The drawing frames them only beside a word
+whose finding is worth a look. No word is added to those a scan is judged by:
+the words named, their count, each finding's strength and what backs a JPEG
+piece are as before.
+
+The half alone kept words whose difference was a share of one that barely
+passed the least, with columns as uneven as the difference itself. On the
+honest subset (328 files) the detail was given 24 times on 10 files, among them
+a real catalogue (3.8 and 4.2 of paper grain against columns that stray by 4.7
+and 3.4) and a form of the honest set (5.9 against a column of three that strays
+by 2.3). With the column's spread it is given 13 times on 7 files: whole lines
+printed lighter or darker than the lines about them on four printed documents,
+a line of an old letter by its paper, and two transcripts by their edges. On
+the forged tenancy agreement the typed words stand 24 from columns that stray by
+2.8 and 1.9, and are kept. On the two-ink pages 1 detail of 5 is kept; the
+other made-up forgery and the catalogue lose it. On a generated form whose long
+value stands over the running text below it, the value is kept: its column is
+the running text, even in itself, and the detail names that cause. Every
+finding, strength and count is the same as with the half alone.
+
 ** Line structure
 
 *scan-column-mates* (6), *scan-widest-word* (5), *scan-column-rows* (5),
@@ -134,6 +173,75 @@ labels on every line of a bowed page (8 words, named in pairs as one moved or
 a form filled in); at 4 nothing changes. No value of these parts the honest
 words named from the forged ones; each is set by what it is for, and moving it
 moves the honest count by 6 % at most.
+
+** Words alone on their line: WORD-ROWS and *scan-row-share*
+
+A band of lines too crooked to part, as a page photographed leaves them, is
+read in pieces across (BAND-LINES), and each piece is a line of its own. Its
+words then have no neighbours: on 328 honest files (540 pages, 104,687 words)
+25,457 words stood alone on their line, a quarter of all, half of the words
+or more on 76 pages, and none of them was set beside anything. A figure typed
+into a phone's photograph (the real-based forgery R17-2) lay among them.
+
+Such a word is set beside the words of its row: the words of other lines
+whose rows meet its own over more than half of the less tall of the two,
+three on each side, as a word is set beside its line's. Of the 25,457, 16,775
+have words on both sides. Read by one look as words with neighbours are, they
+named 133 honest words on 21 of the 328 files, 10 of them files with no word
+named before, and no forged word: too many. Two looks at once, each at nine
+tenths of its least, named 11 honest words on 8 files, every one a mark 2 to
+4.6 times as tall as the words beside it (a logo, a stamp, a heading). The
+words of a line share its height, so a row holds only words neither of which
+is more than twice as tall as the other (*scan-row-taller-most*). Then no
+word of the 328 honest files is named so, and no finding of theirs changes;
+of the 41 real-based forgeries R17-2's figure is, and no other word. It
+stands at 0.95 of the least by its edges and 0.96 by its paper.
+
+Handwriting is the honest case that rule alone lets in. On a memo pad written
+by hand and photographed (223 pages, 4,988 words with row words on both
+sides) it named 4 words on 3 pages: handwritten words and the pad's printed
+words beside them. Two things keep them out. The spread of a look is the
+middle of how far the other words alone stand from the words on each of
+their sides, the word's own sides left out; taken from the lesser of the two
+sides, as first built, half of the distances were nothing and the middle
+came out too small. With that, 1 of the 4 was left. And a look is read by
+rows only on a page that keeps even by it: six times that spread, and six
+times the spread of the page's words in lines, is within the look's least.
+On the memo pad's 135 pages with 8 such words or more that holds on none by
+the edges and on 6 by the paper; on 49 such pages of the 109 real honest
+files on 22 and 9; on R17-2's page six times the spread is 0.31 of the least
+by the edges and 0.86 by the paper. With both, none of the 4 is named, no
+word of the honest files, and R17-2's figure still is. A word highlighted
+among plain ones on a made-up list, named before, is not either. A single
+such word on a page is judged by the spread of the page's lines. Of two on
+one row neither is named: each is the nearest word on the other's side, so
+the other's side stands as far as the word does and the page does not keep
+even.
+
+What the rule is worth now: on the forged sets (178 files) it names one
+word, R17-2's, and on every honest set none. Two looks can be read by rows
+on 6 of the 16 real-based forged pages that hold such words, on 4 of 9
+made-up ones, and on 7 of 15 honest made scans.
+
+With the share at two thirds and the multiple at 4, on words with neighbours,
+72 more honest words were named on 34 files and no forged word; at nine
+tenths one more honest word and no forged one. So the two looks at once are
+kept for the words alone only. A look told by a row is marked so in the
+report and does not count where a word unlike both in how it looks and where
+it sits keeps another sign strong (LOOKS-AND-SITS-UNLIKE-P).
+
+Measured and left out, on the same files. A word with neighbours whose two
+looks each stand near their least gains nothing past the least itself as long
+as the multiple is kept: the spread is never taken under a sixth of the
+least, and six times that is the least. One look at nine tenths with a
+second at a third names the spliced word of R11-2 (ink 0.92 of the least,
+edges 0.34, paper 0.38) and 110 honest words on 44 files, 11 of them new.
+The word of R15-1 is as light as its line on the unchanged page (ink 31.0
+there, 31.6 forged): it stood apart only from the page's middle word, and a
+character recoloured within it does not move it. Set beside the page's
+middle or beside the nearest words of their size instead of their neighbours,
+two looks at two thirds name 188 and 150 honest words more, and no forged
+word they did not name beside their neighbours.
 
 ** Small figures beside a taller label
 
@@ -195,6 +303,26 @@ page's darkest ink and its level, so its rows are not left out of the level
 (PAGE-LEVEL). It pulls the level from 195, read with it lifted, to 181, and the
 page's darkest fiftieth from 114 to 71, against which every word's baseline is
 measured. Words far from the band were set off their lines by 1.6 to 1.8 pixels.
+
+** picture-page-box: scans set flipped or turned on their pages
+
+A sign's place on the page is its pixels taken through the matrix its picture is
+drawn with. Of the 1,007 scanned pictures of the 776 PDFs of the measured sets
+(the honest run and the forged sets), 27 on 9 honest files are not set upright:
+13 turned half round (both sides flipped), 4 flipped down, 2 turned a quarter
+and 8 turned by 0.2 to 0.5 degrees, as a scanner's straightening writes them.
+Taken as upright, a word of a page flipped down was placed as far from the foot
+of the page as it stands from its top, and one of a page turned a quarter in a
+box of the wrong shape elsewhere; the frames of the drawing followed. The words
+of a text layer or of the page's own text read at that place, by which a word in
+running text is told from one on a field, were then other words.
+
+On the 9 files the same findings are named with the fix, 41 worth a look and no
+strong sign before and after. On 6 nothing but the places differs. On 3, which
+carry text over their pictures, words pass between the finding worth a look and
+the one for the record on the same page, both ways, as the text at their true
+place says. The made-up sets hold upright pictures only, and name the same
+places as before.
 
 ** rule-piece-p
 
@@ -855,6 +983,29 @@ half 187. On the forged files' 149 such pairs (copies saved again among them):
 97 at a third, 102 at a quarter, 75 at half. A third keeps the forgeries a half
 would lose and names 14 fewer honest pairs than a quarter.
 
+** *backed-stroke-times*
+
+On 328 honest files (492,330 characters judged, 161,671 of them strokes
+alone) 8,739 pairs were each the other's nearest with a stroke among them.
+Nine lay within a quarter of their likeness with the next print of either
+four times as far; all nine are named already by the paper about them, and
+none lay on the 109 real scans. The copied stroke of R05-1 lies at 0.23 of
+the likeness, the next prints 5.1 times as far, its paper 0.53 of the
+likeness apart where half is asked. Its likeness alone is still not taken:
+a stroke laid over another on the made-up pages comes as near. It is named
+where a later save changed the page at the copy and not at its source
+(PICTURE-CHANGES), for the reason :REWRITTEN, which the finding says and
+which backs no region lacking a save's traces (TRACE-BACKING). Such pairs
+are groups of their own (COPY-GROUPS), whatever other groups their
+characters stand in: joined into a group of true copies they would have
+lent it their reason, and that group would have stopped backing a region. A
+stamp or a cleaning burnt in by the later save can stand in so too: still
+worth a look and no more. The pairs of R01-1 (0.58 of the likeness, the
+next print 1.4 times as far, paper 1.9) and R08-2 stay out, and no save's
+traces mark them: R01-1 and R08-2 are new files of one save, and the JPEG
+of R05-1 was made from a picture kept without loss, so that no first save's
+steps or grid are left to differ.
+
 ** JPEG blocks: *block-grid-least*, *block-grid-above*, *block-smooth-least*
 
 A whole made-up page saved as a JPEG and kept without loss since, at quality
@@ -1326,6 +1477,155 @@ drawn on them (posterised, 1-bit then JPEG, a JPEG at 92, grain 1.5 and 2.5).
 Red and blue inks lie 110 to 170 apart in their strongest and weakest colour,
 the light red of characters recoloured about 120.
 
+** A picture written again in a later save: PICTURE-CHANGES
+
+A later save that writes a page's picture again leaves the pictures it
+replaced in the file. The picture is set beside each of them that is of its
+size, the latest first, as many as *rewritten-pixels-most* (100 million
+pixels) lets it read, the first among them always. The page is followed by
+its own object's number; where an earlier save holds no such page but one at
+its place that the later save no longer has, that one is taken and said so
+(a page taken out and put in again by one save). The two are compared in
+tiles of 16 pixels (TILES-APART).
+
+Laid back first. Up to 256 tiles of ink are laid over the later picture at
+every shift of five pixels or fewer each way (PICTURE-SHIFT), and the shift
+at which they lie nearest together is taken. A save that moves the page a
+few pixels then names nothing, and an edit under such a move is named, the
+shift said. Where the shift lies at the end of that reach, or fewer than
+two thirds of the sampled tiles lie nearest at it
+(*rewritten-agree-least*), the ink does not lie where the earlier picture's
+does, and the two are not set side by side; the report says so for the
+record. A tile lies nearest at the page's shift when it lies there within a
+quarter of its own least distance: a tile of a rule lies as near at every
+shift along the rule, give or take a save's rounding, and asked for its one
+nearest shift it took a ruled form on clean paper for another picture
+(shares of 0.59 to 0.81 on the same pixels, 6 honest saves of a form not
+set beside). Counted to the one nearest shift, the share had come to 0.00
+to 0.13 on pages turned 0.2 and 0.3 degrees or scanned again out of
+register, 0.13 to 0.53 with the contrast stretched or a median of 5, and
+0.84 or more on every save of the same pixels (0.86 at JPEG quality 5) and
+under grain, blur and sharpening; within the quarter, pages smoothed or
+stretched in contrast are mostly set beside, and name nothing. A bound on
+how far apart the ink lies, tried first, turned an edit saved with grain of
+12 levels, a light blur or quality 5 into a record line; this one keeps
+them named.
+
+Another capture of the sheet. A sheet scanned again and laid back differs
+from the first scan by what the second holds and the first lacks: a speck,
+the shadow of a fold or of the sheet's edge. Those are no edits, and were
+named (6 of 8 made-up rescans a pixel off holding such marks, 4 regions
+each). Two captures are told by the paper: over the
+tiles of bare paper (straying a grey level or more, and no further than
+half again the middle of the page's tiles under 8; half of those tiles or
+more, so that the page's paper is grainy as a whole), neither grain keeps
+an eighth of the other, pixel for pixel (*rewritten-grain-kept*), and the
+later is no fainter than half the earlier. The same pixels saved again keep
+their grain or lose it, and what a coarse save leaves of it follows the
+earlier grain: asked of the earlier grain alone, with the tiles next to ink
+counted in, JPEG saves of quality 50 were taken for a second scan, and on
+clean paper a smoothed page and a swapped photograph too. Grain added over
+the same pixels keeps all of the earlier grain. On clean or clipped paper
+nothing tells two captures apart. Grain alone is in an editor's hands: a
+page whose paper was set flat or smoothed and given grain anew, a word
+typed or painted out on it, passed for a second scan by its grain (3 forged
+files a record). A second scan never lies where the first did, so two
+pictures are two captures only where the save moved the ink as well (a
+shift other than none); with the ink at the same pixels the regions stay
+named. Of the three, the page set flat and the one painted, denoised and
+grained anew are named again; on the one under a median of 5 and new grain
+the comparison finds no region, and nothing is said. The way out that is
+left: the same page moved a pixel or two as well is taken for a second
+scan, and its regions are said for the record only; the record says that
+an edit moved and given new grain reads the same. What two captures differ
+by is said for the record, with its regions, and backs no stroke. Of the 8
+rescans with marks the 4 on grainy paper are now said so for the record;
+the 4 on clipped paper are still named, and the finding's honest causes
+name the same sheet scanned again.
+
+Regions only just over the bar. A JPEG of quality 10 of a real phone page
+left 19 regions of one or a few tiles, 4.5 to 5.1 times as far apart as
+their kind, scattered over the page; a rescan at another exposure left 3
+or 4 at 4.2 to 4.4 at a letterhead's solid mark. No forged page of the sets
+held more than two regions under six times with none over it. So regions
+under *rewritten-weak-times* (6) count only where there are no more than
+*rewritten-weak-most* (2) of them, the regions of one tile and the wider
+ones counted apart: three smudges of a tile each, laid on blank paper,
+took a weak edit of 13 tiles out with them when all were counted together.
+Regions left out are said for the record, with their count and each one's
+place, as marks laid on by hand read the same and can be looked at. The two
+forged pages with such smudges are named again. Three smudges of two tiles
+each would still take a weak edit out, and the record would say so.
+
+What is typical is taken kind by kind. Measured against the whole page (the
+tile nine tenths of all tiles lie nearer than), honest saves were named: on
+clean or clipped paper that tile is paper, which a JPEG save moves by
+nothing, and ink moved 4 to 10 grey levels stood four times as far (19 of
+123 honest saves, 6 of 24 real scans written again at quality 75). So the
+tiles are parted by how far their pixels stray, at 2, 4, 8, 16, 32, 48 and
+64 grey levels (*rewritten-spreads*), each by whichever picture strays
+further in it, so that ink bled into a tile by sharpening or blur is set
+beside ink. What is typical of a kind is the distance nine tenths of its
+steady tiles lie nearer than, those within a step of the kind in both
+pictures, one grey level at least: tiles a save turned from paper to ink do
+not say what is typical of ink. A kind of fewer than 32 such tiles is taken
+with the kinds next to it, ink with ink and paper with paper. Pooled across
+the two, a sheet of one or two short lines was named after an honest save
+(10 of 12 such sheets). Where the ink holds fewer than 32 tiles in all it
+is not judged, and the report says so. A tile *rewritten-times* (4) as far
+apart as its kind is changed.
+
+A page in colours written again in greys is taken through the mix of its
+red, green and blue that lies nearest the later greys (FITTED-GREYS), by
+least squares: set beside the greys of the program's own rule, a red stamp
+and a blue signature stood far apart where the save took one channel, the
+mean or the lightness (8 of 14 such saves named). With the mix, none.
+
+Honest later saves, 455 files, of the same pixels or the same sheet: JPEG
+qualities 5 to 95 and without loss, by three programs' tables, on clipped,
+clean and grainy paper; real scans and phone pages written again; sheets of
+one to three lines; ruled forms; a page half photograph; colours written in
+greys by seven rules; recompressed, resampled, denoised, smoothed,
+sharpened, brightened, moved by half a pixel to three, turned, drawn again
+by two programs, and scanned again in and out of place, at another
+exposure, with a corner lifted or stretched; chains of 5 and of 400 saves.
+Four name a region: the rescans a pixel off on clipped paper that hold a
+speck and a shadow the first scan lacks. 36 are said to be another capture
+of the sheet, 39 not to be set beside the earlier picture, 18 to hold too
+little ink to judge. None of the 24 real scans is named, nor a phone page
+at JPEG quality 10 (19 regions before), nor a sheet scanned again in
+register on clipped paper (3 regions before).
+
+Honest changes burnt into the page are named, as they change it, 74 of 75:
+stamps, page numbers, Bates numbers, blankings, a number stamped on a ruled
+form or an entry blanked on it (32 of 32, also moved a pixel or smoothed on
+clean paper), punch holes and a scanner's border whitened, specks off the
+margins and off a page of one bit a pixel.
+The finding names these as honest causes, and another sheet of the same
+form drawn by the page (*honest-kinds*, a kind none of the 1,445 honest
+files held). Specks taken off a grainy page within its words were not named
+(the furthest tile 2.5 times).
+
+Forged, 102 files: 95 named at the place. Named among them: copied
+strokes, a photograph swapped, edits saved at quality 25, 10 and 5, moved
+one to four pixels, smoothed, under grain of 6 and 12 levels, in the second
+of five saves, after a save that moved the page, and on a page taken out and
+put in again. What stays out: a character copied on a JPEG of quality 50
+(3.7 times as far); a word typed anew under grain of 25 or 40 levels, where
+the grain stands as far as the word (nothing is said); and the same word on
+a page turned 0.1 or 0.3 degrees or made half a hundredth larger, or moved
+five pixels or more, which is said not to be set beside the earlier picture
+and no more. All
+regions are counted and the ten furthest apart listed. The strips right and
+under the last whole tile (15 pixels at most) are not compared. A picture of
+another size is said so from its dictionary before it is read; read first,
+a replaced picture of 7,000 by 8,500 pixels cost 1,241 ms against 325 ms.
+A file written anew as one save (qpdf or mutool collecting garbage) keeps no
+earlier picture, and nothing is compared. Comparing costs a reading of each
+earlier picture, one pass over both and a second where the picture was
+moved: 0.8 seconds on a page of 2,560 by 3,312 pixels in colours, 0.6 of
+them the reading, nothing where no picture was written again.
+
 ** *copied-paper-blocks-least*
 
 Of 199 honest pages searched for copied paper, the shifts of the JPEG grid
@@ -1403,6 +1703,125 @@ tell a wrong page size by.
 Working it out adds about 0.06 s a million pixels to reading a scanned page:
 0.18 s for an A4 page at 150 dots an inch, 0.53 s at 300, 1.8 s at 600.
 
+** PICTURES-MADE-ALIKE: pages whose making lays prints alike
+
+A review in November 2026 found a strong sign on honest pages: a typed page
+with little grain (Gaussian noise of 0 to 1 grey levels), made half as large,
+kept as a JPEG of quality 60, made twice as large again and kept without
+loss, gave 68, 10 and 4 characters "copies of one another, the grain of
+their ink too". Nothing on them was copied. The small JPEG holds two letters
+the same where they fall alike on its blocks; the enlargement lays every
+such pair alike; the JPEG's ringing strays in the ink as a grain does, and
+letters at other places differ by 8 grey levels, as prints do. The page is
+kept without loss, so neither JPEG-HISTORY nor STEPPED-PICTURE-P tells it,
+and its edges are as sharp as a scan's.
+
+A first fix read the enlargement's period from where the changes of grey
+fall, and made pairs a whole number of periods apart worth a look. Two
+reviews measured it on 743 honest pages made larger or written at another
+size: of 370 named strong before, 104 stayed strong. A page made larger by
+the nearest pixel holds strips the same at moves that are no whole number of
+periods; a black and white page written in greys at another size has a
+period of hundreds of pixels; a small page at 1.25 times shows no period.
+And it cost true copies on real scans: a lossless scan never made larger
+read a period of 3, a JPEG 2000 page one of 2, a scan's line pitch read as
+a period, and every copy a whole number of them away, and every copy from
+one page to the next, fell to worth a look. The period is not made: what
+tells these pages is read from their characters.
+
+Three signs, each on a picture apart (PICTURES-MADE-ALIKE). A character
+the same pixel for pixel as another on a picture with any of them is worth
+a look, with words of its own.
+
+- Near: two prints that are not the same lie nearer than *alike-near-most*
+  (a quarter) of how alike the picture's prints of one shape typically are.
+  A scanner's grain keeps the nearest prints apart by what the grain is
+  worth; a page with no grain between its prints has them at every
+  distance down to none. The nearest two prints that are not the same, over
+  how alike the prints are: 0.03 to 0.05 on black and white pages in greys
+  (0.2 against 4.5 to 6.5), 0.04 to 0.11 on notes and slips made 1.25 times
+  as large, 0.06 to 0.14 on the pages of the first fix at noise 1 to 2,
+  0.02 on a page turned by the nearest pixel. On forged pages with a
+  scanner's grain: 0.44, 0.44, 0.46 and 0.50 (the forged payslip and
+  identity card, two real scans); most real and made-up scans have no two
+  prints within three quarters at all. Pairs a whole number of blocks apart
+  on the grid of a picture kept or once saved as a JPEG do not count: the
+  grid explains them. One such pair is not enough: a forger's copy saved
+  again lies as near its source (1.4 against 8.9 on the pinned page of a
+  stroke laid twice, once with its greys moved), and beside one group the
+  same it is a copy saved again beside a copy. So the pairs and the groups
+  the same pixel for pixel must number *alike-signs-least* (3) or more
+  together. The honest notes hold 3 to 5 groups the same and one such pair
+  or more. Here the groups count each for itself, not by their moves: on
+  one honest note three letters of a word that came out the same twice
+  share one move, and counted as one piece the note was strong again.
+- Doubled: *doubled-share-least* (1 in 12) or more of the picture's columns,
+  or of its rows, are the same as the one before them from end to end, of
+  those that change 16 times or more along them (REPEATED-PIXELS). A picture
+  made larger by the nearest pixel repeats them so at any ratio: 0.17 at
+  6/5, 0.25 to 0.26 at 4/3 and at 100 dots an inch drawn at 133, 0.55 at
+  220, 1 in 11 at 11/10. Real scans kept without loss: 0 and 0.0045, and
+  0.044 on a page kept as JPEG 2000. Pictures kept as JPEGs are not asked:
+  52 of 346 real ones read 0.12 to 0.87, and a JPEG's pairs are judged on
+  its grid of blocks. Prints on a page made larger by the nearest pixel
+  lack the continuum of the first sign: they are the same or a pixel's
+  shift apart (6 to 21 groups the same and 0 to 3 near on the forms tried).
+- Many: the picture's groups the same pixel for pixel by a strong sign lie
+  at more than *alike-groups-least* (10) moves, and hold
+  *alike-groups-share* (1 in 20) of its judged characters or more. A page
+  made twice and then one and a half times as large with bilinear blending
+  had neither of the other signs and 78 groups, 170 of 1,000 characters. A
+  move is how far apart the two characters of a pair lie (GRID-MOVE). The
+  letters of a word or a line laid again share one move and are one piece:
+  counted by groups, three words copied on a scan made the sign that
+  excused them (56 characters, 90 for a line, 184 for two). The forged sets
+  hold 1 or 2 groups a page, the reviewers' pages 6 to 9 at as many moves (8
+  copies laid, 12 to 18 characters of 2,000 to 3,300); 25 and 40 copies
+  laid apart on a real scan of 2,087 characters are 1 in 42 and 1 in 26,
+  under the share. One character laid over 70 others is one group.
+
+Counts alone do not part the two kinds, which is why the first two signs
+are asked before the third: an honest form made larger by the nearest pixel
+holds as few as 4 groups the same and none near, a black and white page in
+greys 4 groups of 3,400 characters, and a real scan with 8 true copies 8
+groups.
+
+What it costs: a page with one of the signs cannot carry a strong sign for
+copies at all. Every copy laid there is worth a look, whatever its place:
+of 21 forged pages made one and a half and three times as large, none
+keeps a strong sign. On a page with none of the signs a copy is a strong
+sign as before, from one page to the next as well.
+
+Not told, and so still a strong sign on honest pages: a small page made
+larger with blending that holds one or two groups the same and no near
+pair (a small JPEG of 600 by 780 made exactly 800 by 1,040: one group, 9
+by 9 pixels; cards of three lines and notes of four; 64 of 480 small pages
+of a second review); a picture made larger by the nearest pixel by less
+than 11/10 (14/13 to 51/50 repeat 0.02 to 0.07 of their columns); a page
+whose nearest prints lie between a quarter and 0.44 of how alike they are.
+The signs rest on the page's own pairs, and a page with too few pairs has
+nothing to show. What would tell these is a sign read from the page with
+no pair in hand; it is not made.
+
+Measured on the reviews' 743 honest pages, made again from their seeds: the
+370 that were named with copies as a strong sign before were run, and none
+is; each is worth a look as a page whose making lays prints alike, most by
+near prints, 141 by doubled columns or rows, 1 by its many groups alone.
+The 32 honest pages the first fix was made on likewise. True copies: the
+21 strong signs of the forged sets are named as before, word for word; of
+22 pages of the reviews with 8 copies laid on real scans (a lossless scan
+that reads a period of 3, a JPEG 2000 page) and on made-up scans whose
+lines lie a whole number of pixels apart, the 20 that were strong before
+are, the same 306 characters; copies from one page of a real scan to the
+next are strong as before, 16 and 12 characters; a whole line laid again
+on a made-up scan is strong, its 23 letters one piece. A letter copied on
+an honest page made twice as large is worth a look wherever it is laid.
+
+The sign of doubled columns is counted in the pass REPEATED-PIXELS already
+made, which takes 0.014 s a million pixels where it took 0.006 and makes 36
+kilobytes of garbage a picture; the other two read what the search for
+copies had worked out.
+
 * The content checks
 
 ** *light-least*
@@ -1427,6 +1846,22 @@ honest file drew a filled shape less than wholly opaque; two text runs of a real
 scan were drawn three quarters opaque. Of the rule that a shape covering text is
 more than 2 points across and down, nothing is left: text is covered where the
 shapes hide each of its characters.
+
+** *appended-marks-listed* and the places of content findings
+
+Three findings named a page and an object where the place on the page is known:
+a picture added in a later save, an annotation that can pass for the page, and
+a content stream appended in a later save. Each now gives the place: the
+picture's box as it is drawn, the annotation's box, and what the appended stream
+draws. In the measured sets they are 7, 6 and 3 findings worth a look (the
+forged set, the practice samples and 3 honest files); the three appended streams
+there draw 2 things each. Six are listed, with how many more there are: enough
+for a box, a figure and a signature laid over a page, short enough to read. The
+value parts nothing honest from forged; it bounds a list. What an appended
+stream draws through a form (q /Fm1 Do Q, the usual way to lay a stamp or a
+total over a page) is listed too, each thing named by the form that draws it.
+Things one object draws alike are listed once with how many times, so a form
+that draws itself fills one line, not six.
 
 ** *maker-trailer-marks*
 
@@ -1824,6 +2259,385 @@ Two scans of one print whose pixels fall a fifth of a pixel apart on its
 strokes, or turned a quarter of a degree, share 92% to 94% of their ink and
 stray by 24 to 25 grey levels; half a pixel or half a degree apart they share
 80% to 85%.
+
+** Marks alike at another size or turn: TURNED-MARKS, MARKS-FITTED, FIT-GRAIN
+
+A signature or a stamp lifted from a scan and made larger or smaller, or
+turned, before it is laid down is not the same pixel for pixel as its
+source, and ALIKE-MARKS misses it: its marks must be of about one size and
+are laid over each other by whole pixels. What such a copy keeps is the
+grain of the paper it was lifted with, resampled with it, or the dips of
+that grain where only its ink was laid on by multiplying. Two honest prints
+of one shape (a stamp pressed twice, a logo drawn at two sizes, a facsimile
+signature) share the shape and not the grain. So a pair is named only on
+both: the shapes fit at some size and turn, and the grain of the paper
+within them is then shared. Two honest things share both. One sheet that
+is in the file twice is told apart by its page. One picture with a ground
+of its own that a program printed twice is not told apart, and is named: the
+finding's words say that it gives the same.
+
+The search, cheapest first.
+
+- Each mark's ink is counted in 6 rings of 64 sectors about its middle, as
+  far as 2.4 times the typical distance of its ink from the middle, and each
+  ring summed up by the sizes of its first 8 waves round (MARK-FORM-OF): 48
+  numbers that a turn and a change of size leave alone. Every mark is set
+  beside every other by them (FORM-DISTANCE: 0 for one shape, about 2
+  between shapes whose ink lies in other rings, 16 at most).
+- Each mark is fitted to the 2 nearest it may be named with, within 0.8 and
+  within twice its size (MARKS-FITTED): the larger laid over the smaller,
+  first on layers 32 pixels across (5 sizes 4% apart about the one their
+  radii give, 5 turns 1.5 degrees apart about each of the 2 turns their
+  rings give, 9 shifts: 450 placements), then followed to the full pixels,
+  size, turn and shift each moved a step either way while that betters the
+  fit, down to a quarter of a pixel at the mark's edge. What is bettered is
+  how far both lie under their level of ink at each pixel over the further
+  of the two, summed. A pair under 0.35 at half fineness is left there.
+- Where 0.6 of the ink is shared, the grain of the two is set beside each
+  other as it is for copied characters (FIT-GRAIN, by CUT-GRAIN-PAIRS and
+  CLIPPED-CORRELATIONS of pieces.lisp): what a pixel lies from the middle
+  grey of its 9, on the paper of the smaller mark 4 pixels clear of its ink
+  (8 where either mark is or was kept as a JPEG) that falls on paper of the
+  larger, read between its pixels. What chance
+  gives is measured on the same pixels: each pixel of the one beside a pixel
+  of the other 5 to 61 asked pixels further on, or a share of all of them
+  further (32 ways), the root of the mean square of those correlations, and
+  no less than 1 over the root of the pixels that are free.
+
+The bar (*TURNED-GRAIN-LEAST*): the grain follows 0.1 or closer over 1,000
+pixels or more, and 3.5 times as closely as by chance, 0.6 times more for
+each tenfold of the pairs whose grain the search asks: 4.1 times for 10
+pairs, 4.7 for 100, 5.3 for 1,000. That keeps the odds of one pair passing
+by chance in a search about level however many pairs it asks (a pair in a
+thousand at 3.1 spreads, one in a million at 4.75).
+
+A JPEG weakens the grain: a copied stamp that follows its source 0.2 and
+more kept without loss follows 0.06 to 0.09 as a JPEG of quality 75. Where
+either mark is of a picture kept as a JPEG (*TURNED-LOSSY-LEAST*), 0.05 is
+enough when the grain follows 6 times as closely as by chance, with the same
+rise for the pairs asked. The rings a JPEG lays about ink follow each other
+between two marks of one shape, but they repeat every 8 pixels, so a pixel
+set beside another follows nearly as closely: chance is measured on the
+page's own rings, and they stay under 3.1 times it.
+
+*** One sheet twice: FIT-ONE-SHEET-P
+
+A page kept twice or scanned twice carries its marks, its paper and its
+grain twice, at whatever size, turn or crop the second copy has; no bar on
+the grain tells it from a copied mark. The page does: the words and rules
+of the one lie over those of the other as the marks do, and a mark copied
+to another page does not bring its page with it. Each picture's ink is
+summed up in cells of 8 pixels (PAGE-INK-OF, at most 512 cells a side; all
+marks of a picture share it). For a pair of two pictures, the cells within
+8 times the mark's size of the mark and further from it than its own size,
+that lie in no mark of either page and hold ink in either, are set beside
+where they fall on the other page
+(FIT-SHEETS-FOLLOW), at the marks' fit and at 24 turns and sizes within 0.4
+degrees and 0.6% of it, as a fit good to a quarter of a pixel at the mark is
+some pixels off at the page's edge. The pair is one sheet when the cells
+follow 0.55 or closer over 200 or more.
+
+A second copy that was written on after, stamped across or its lines struck
+through, still holds every word of the first, and more. Its cells follow
+less (0.48 to 0.50) than those of two typed pages of one line pitch can
+(0.41 to 0.50), so the correlation does not tell them. What does is how much
+of the ink of the page with less of it the other page holds, cell by cell:
+the lesser of the two cells summed, over the sum of the one page (the third
+value of FIT-SHEETS-FOLLOW). The pair is one sheet too when that is 0.8 or
+more and the cells follow 0.3 or closer (*ONE-SHEET-HELD*).
+
+| pairs whose shapes fit, 200 cells or more     | follows       | ink held     |
+|-----------------------------------------------+---------------+--------------|
+| one sheet twice (16 pairs looked at)          | 0.61 to 0.89  | 0.74 to 0.96 |
+| one sheet, the second copy written over (4)   | 0.48 to 0.50  | 0.90         |
+| a block copied to a typed page of its pitch   | 0.44 to 0.50  | 0.68 to 0.71 |
+| a mark copied to another page or form (26)    | -0.50 to 0.25 | 0.10 to 0.56 |
+
+A second copy stretched one way, 82.4% across and 80% down as the two
+resolutions of a fax give, follows -0.21 at the one size the marks fit, and
+is named. Laying the second page wider or taller than the marks fit told it
+(0.70 and 0.88), and with it a signature copied to its own place on another
+copy of one form at 1.03 and 1.05 times its size: the form's own words lie
+over each other at any laying that undoes the size of the copy, one way or
+both. 7 such copies of 68 were lost for 2 stretched files, and the laying
+was taken out again. The finding's honest causes name a page kept twice.
+
+A page of little but its marks, a line, a signature and a stamp, has fewer than
+200 such cells, and its words cannot vouch for it. One sheet moves all its marks
+together and a copy moves one. With under 200 cells the pair is one sheet when
+another pair of marks of the same two pictures lies where this pair's fit
+carries it, within 6 pixels and 1% of how far the two pairs lie apart, at the
+same size within 1%, and a quarter of the smaller mark's size or more away, so
+that a piece of the mark does not vouch for it (FITS-TOGETHER-P,
+*ONE-SHEET-MARKS*). The other pair is one the search fitted, or another mark of
+the page fitted to the mark this fit carries it onto (FIT-CARRIED-MARKS). Where
+the pages hold words enough the marks are not asked: a signature and a stamp
+copied as one block move together too, and it is the words that tell them from a
+sheet. Where they hold a few, a line or two, those few must follow as a page's
+words do, 0.55 or closer, as the marks fit. On a second capture the line moves
+with the marks; under a block of signature and stamp pasted at another size it
+stays where it was printed, or near the block's own place falls on its
+neighbouring rows. How much of the line the other page holds does not tell them:
+a block pasted at 0.9 or 1.1 times near its place holds 0.78 to 0.84 of it, as
+much as a sheet kept twice. How closely the cells follow does: sheets kept twice
+with a line or two follow 0.62 to 0.97 (half the line wiped from the copy gives
+the 0.62; 49 pairs), blocks pasted on such pages 0.46 at most (35 pairs, at 0.9
+to 1.15 times, at their place and elsewhere). The cost: a copy whose line lost
+part of its words at the scan, under a label or tape or by toner dropping out,
+still holds the rest (0.93 to 0.97) but follows 0.30 to 0.51 when the line is
+wiped from 130 to 185 pixels of its 200, and is named; the finding says that one
+sheet kept twice with part of its words covered or lost reads the same. Still
+let off: the source's line and marks laid together, darkened only, on a copy
+that keeps its own line, which then shows the line twice and follows 0.59 to
+0.72 at 0.9 and 1.1 times. A page with no words at all keeps the marks moving
+together as its only test. A page with one mark and too few words cannot be told
+and is named; the finding names a page kept or scanned twice among its honest
+causes. Another cost: a logo copied with its name to the foot of another letter
+at 1.1 times its size, the two moving together and the two pages lying over each
+other by 42 and 79 cells only, is taken for one sheet (1 file of 243). Counting
+how much of the pages lies over each other, not only the cells that hold ink,
+would tell it, and is not built.
+
+| pairs whose shapes fit                            | the pages' ink follows |
+|---------------------------------------------------+------------------------|
+| one sheet twice, the marks rightly fitted (114)   | 0.57 to 0.96           |
+| pasted mark and its source on another page (26)   | -0.59 to 0.13          |
+| a logo copied with its name, a copy on one form   | 0.51, 0.52             |
+| two letters of one office, their own logos (24)   | -0.58 to 0.81          |
+| two scanners' pages in one file (5)               | -0.29 to 0.01          |
+
+The first row is honest files made to try this: one page kept twice
+(fitted to its margins at 85%, cropped and kept at 80%, upside down, turned
+1, 2.5 and 5 degrees, at 50% and 75%; a signed page of two lines; a letter
+kept again with a court's heading and notes), one sheet scanned twice with
+grain of its own (fed 4 degrees crooked, upside down, at 75% cropped, at
+80% and 3.6 degrees, with the lid's dark wedges; captures cropped elsewhere,
+turned 1 to 4 degrees, at 0.6 to 0.9). None of the 74 files is named, where
+27 were by the first rule, nor are the 10 pairs of such files set beside
+one another. Before the cells of every mark were left out, the pieces of
+one pasted stamp vouched for one another (0.93); before the turns and sizes
+about the fit were tried, a fit a quarter of a degree off gave 0.37 on one
+sheet. The fourth row is the limit: two copies of one printed form or
+letterhead do follow each other where their words are the same, so a mark
+laid at its source's place on another copy of the form, at the same size
+and turned under a degree, can be taken for one sheet. A copy at its
+source's place at another size is named (the test has five; of 68 made on
+forms and on typed pages of one line pitch, 64).
+
+*** One picture printed twice on a ground of its own: named
+
+A letterhead whose logo is a picture cut from an old scan, set by the
+program at 1.0 on one page and 0.7 on another, shares the grain of that
+picture honestly, and so does any picture with a textured ground drawn
+twice. A rule let such pairs off for a while (MARK-PATCH-P: two marks each
+on a ground 4 grey levels from the paper round it, or straying twice as far
+from its middle grey). It took 32 of 32 such letterheads out and with them
+most copied stamps: on pages kept as JPEGs, smoothed, sharpened or of little
+grain the open paper round a stamp is even while the paper within it lies
+among ink, so both marks of a copied pair counted as patches. Of 42 stamps
+copied at 0.9 and 1.1 times and turned 5 to 14 degrees, on pages kept six
+ways, 9 were named with the rule against 37 before it and 34 after; a
+signature copied
+from a shaded field, and one pasted twice with a close patch of its paper,
+were let off at a grain of 0.33 to 0.49. Nothing in the grain tells a
+program's print of one picture from a paste with its ground. The rule is
+gone: such a pair is worth a look, its words say that one picture with its
+ground printed twice by a program gives the same, and the examiner sees
+which it is. It is never strong.
+
+*** Measured
+
+On 72 forgeries made for this (=samples/scaled-turned=, kept out of the
+repository): a pen signature or a rubber stamp lifted from a captured page,
+scaled 0.75 to 1.33 or turned 0.5 to 15 degrees or both, resampled bicubic,
+bilinear or Lanczos, laid with its paper or by multiplying, on its own page
+(24), on the next page of its file (24) or on another document (24), and
+saved as PNG, JPEG 95 to 75 and JPEG in a PDF at 90 to 75; and on their
+honest twins, which hold a genuine repeat at the same place: the signature
+signed again (its points straying 0.8% to 3% of its box) or the same die
+pressed again with other ink, pressure and turn.
+
+| pairs                                         | ink shared   | grain follows | by chance     |
+|-----------------------------------------------+--------------+---------------+---------------|
+| pasted mark and source, within a file (67)    | 0.60 to 0.94 | -0.02 to 0.67 | 0.03 at most  |
+| honest pairs of the set, shapes fitting (38)  | 0.60 to 0.97 | 0.01 at most  | 0.02 at most  |
+| one die pressed twice (13 fitted)             | 0.30 to 0.63 | 0.04 at most  |               |
+| a hand signing twice (18 fitted)              | 0.19 to 0.37 | not asked     |               |
+
+Read as files: of the 48 forgeries whose source is in their file 35 are
+named at the place (19 of 24 laid on the page they were lifted from, 16 of
+24 on the next page), where the version before this search named 1, by
+another sign. Of the 24 whose source is another document none is named read
+alone, and 15 when the questioned file is set beside the known one
+(palimpsest-compare-files). The set's 102 honest files (72 genuine repeats,
+18 drawn at two sizes, 12 whole pages resampled) give no such finding and
+the findings they gave before, no more and no fewer; the 24 honest pairs of
+files give none. Missed of the 48: a mark not cut as one mark where it was
+laid, or joined to other ink, or its pieces fitted to the wrong pieces;
+grain following 0.03 to 0.10 in a stamp's little paper after a JPEG.
+
+Copies made by others to try the search (243 files), as the version before
+this one named them:
+stamps copied at 0.9 and 1.1 times and turned 5 to 14 degrees on pages kept
+six ways, 34 of 42 named; round stamps at their own size turned 2 to 60
+degrees, 28 of 28, and a signature so, 7 of 7; a signature copied to its
+own place on another copy of a form or a typed page, 64 of 68; a signature
+copied from a shaded field or with a close patch of its paper, 14 of 14; a
+logo copied with its name to another letter, 5 of 16. None of their 22
+honest twins and pages is named.
+
+A third set made by others to try the one-sheet test and the JPEG, 101
+files, all honest: a sparse page captured twice, pages of marks alone kept
+twice, a sheet whose second copy is written over, stretched, straightened
+or seen askew, and a logo and a seal at two sizes on JPEG pages kept and
+enlarged six ways. One is named, the sheet stretched one way kept without
+loss, where the version before named the sparse pages, the pages of marks
+alone and the copy written over as well. Of the pairs asked over 1,000
+pixels the rings of the JPEG pages follow 0.25 at the most, at 2.1 times
+chance, and 3.0 times chance at the most, at 0.068, where 6 times is wanted.
+
+With this version the 243 copies of the second set give 186 named where
+the version before gave 178: 9 stamps kept as JPEGs of quality 75 and 85
+are new (6 of 7 at quality 75, none before), and the logo with its name at
+1.1 times is lost. The set made for this and the 67 real scans give what
+they gave.
+
+Honest files. On 181 (70 private real scans, 38 public documents, 28 stamped
+pages, the forged set's 45 honest files and controls) the findings are those
+of the version before, finding for finding (none strong, 347 worth a look),
+none of this kind: 12 pairs fit in shape at another size or turn, 3 are
+taken for one sheet, 9 are asked, 3 of them holding no paper to ask, and the
+highest over 1,000 pixels follows 0.012. On the 67 real public scans, whole,
+none is named, none is strong and no check is left unfinished; the findings
+of the 61 that were measured before are the same. 15 pairs fit, 1 is taken
+for one sheet, 14 are asked, 7 of them holding no paper to ask, and the
+highest over 1,000 pixels follows 0.012 over 1,781 at 0.5 times chance. On
+394 honest files made to try the search (marks drawn at two sizes, pressed
+twice, signed twice, on clipped, blurred, smoothed and halftone pages;
+sheets kept and scanned twice; two files of 24 pages with 96 presses of one
+die each; 40 letterheads whose logo is one textured picture printed at two
+sizes) 19 are named, all of them such letterheads, the grain of their
+picture following up to 0.91; none is strong. 2 of the 19 are kept as JPEGs
+and are named by the lower floor there, at 0.08 and 0.09 and 6.5 times
+chance. Of the other pairs asked the highest follows 0.041.
+
+The forged-scan set (178 files) gives the same 8 strong findings and 227
+worth a look as before, finding for finding: the grain of characters
+(SHARED-GRAIN) goes through the same functions as before, now shared with
+the marks.
+
+*** Tried and changed
+
+With a clearance of 2 pixels the grain of honest pairs followed up to 0.13
+(a logo on two pages of a JPEG in a PDF), and up to 0.29 between pieces of
+two round stamps laid over each other at a wrong turn: the tail of the blur
+and a JPEG's ringing follow the shape, and rings fit rings at any turn. At
+4 pixels and more that is gone (0.02) while the copies keep theirs. The ink
+itself was tried too, pixels 5 by 5 within the ink of both: honest presses
+of one die followed 0.52 there, and it is not used. Faint ink, lighter than
+the level of ink and darker than the paper, followed the shape as well
+(0.19 between two presses of one die at a wrong fit), so a pixel counts as
+paper only within 4 spreads of the paper's middle grey, 8 grey levels at
+least (PAPER-FAINT-LEVEL).
+
+On a picture kept as a JPEG the clearance is 8 pixels, as far as the blocks
+that hold an edge ring: a logo drawn at two sizes on a page with no grain
+at all, kept as a JPEG of quality 90, followed 0.17 at 5.6 times chance over
+10,768 pixels 4 clear, its ringing all the grain there was.
+
+Paper clipped white is not asked (the pixels of 255 and those within 4 of
+one): a seal drawn at two sizes on paper clipped at white followed 0.35,
+the tails of its blur left bare where the noise was clipped away.
+
+Chance was first measured at 16 shifts of the one mark over the other.
+Where the paper asked lies in small islands a shift leaves few pixels or
+none: chance came out ten times too high in one layout and as nothing in
+another, and of 2,400 honest pairs of one shape one passed at 3.03 times
+chance. Each pixel is now set beside another of the pixels asked, so that
+every pixel counts each time, and the bar rises with the pairs asked.
+
+One sheet twice was first told by where the mark lies on its page (within a
+twentieth of the page, turned 3 degrees or less). That named a page kept
+twice at 85%, cropped or upside down, and let a copy laid at its source's
+place on the next page go unasked. The pages' ink then counted every cell
+outside the marks: a logo copied with its name to the foot of another
+letter was one sheet 8 times of 8, the name being all the words about it.
+The cells nearer the mark than its own size are left out now, and the bar
+is 0.55: a logo copied with its name at its own size and turned 5 degrees
+follows 0.51 over 386 cells, a signature copied to its place on another
+copy of one form and turned 1 degree 0.52, where a sheet in the file twice
+follows 0.75 and more when its marks are rightly fitted. Of 16 such logos 6
+are named (5 by the first commit, none while the name counted); on a copy
+of one form at its own size the limit lies under a degree.
+
+A pair whose marks held no paper to ask (clipped white) ended the whole
+check with an error for one commit: the count of free pixels is 1 for no
+pixels, and the middle of nothing is no number. Under 64 pixels nothing is
+measured, as at first, and the correlation of no pairs is none.
+
+The coarsest layer of the fit was 64 pixels at most, then 32 to save time.
+At 32 a round stamp copied at its own size and turned 5 to 8 degrees was no
+longer fitted (the ring fits at any turn, and its letters do not show at 19
+pixels across). It is 64 again, and the next layer tries 9 turns 1.5
+degrees apart before the fit is followed down: of 28 such stamps turned 2
+to 60 degrees all are named (21 at 32 pixels).
+
+Marks moving together were first taken for one sheet wherever the pages
+followed 0.3 or closer. A signature and a stamp copied as one block to
+their place on another typed page move together as well, and those pages
+follow 0.43 to 0.50: all 11 looked at were lost. The marks count now only
+where the words cannot tell, under 200 cells. The stretch of a second copy
+was first worked out from how far two pairs of marks lie apart on each
+page; that wants two pairs far apart both ways, and told the stretched
+sheet in 1 file of 2, and then by layings wider and taller, taken out as
+said above. Two marks moving together were first asked to lie a
+quarter of the larger one's size apart, which a stamp 160 pixels beside a
+signature 640 wide did not.
+
+*** Cost
+
+Summing up a mark takes one pass over its pixels; the forms of n marks are
+set beside one another n squared times, 48 numbers each, bounded at 1,500
+marks (0.3 s). A mark's coarser layers are made once and kept with its form
+while the search runs, a third of its pixels in octets; its finest layer is
+its own pixels. A fit reads the smaller mark's pixels some 30 to 70 times
+over (450 placements on the coarsest layer, 64 pixels across at most, then
+up to 64 on each finer one), and each pair whose shapes fit is asked for
+its grain, which costs about 50 such reads a pixel of the mark's box. The
+search stops fitting once it has read 1,000 million pixels
+(*TURNED-PIXELS-READ-MOST*) and says how many pairs it left. Measured on
+this machine while it ran other work (load 16 to 18 of 32), honest prints
+of one shape at sizes 0.5 to 0.8, none named: 100 marks of 22,000 pixels
+15 s and 196 MB of garbage, 400 of them 38 s and 636 MB with 50 pairs left
+at the bound, 1,500 of them 54 s and 605 MB with 1,837 left. One pair of
+437,000 and 561,000 pixels fitted and asked takes 1.0 s and 30 MB. The
+garbage is the grain's own vectors: 40 octets a pixel of the smaller mark's
+box for each pair asked, 32 a pixel asked while the two are set beside each
+other, and the layers of each mark once. Where no pair is asked (marks of
+one size, left to the other search) 100 marks make 16 MB.
+
+The garbage was first stated as those 16 MB, which holds only where nothing
+is asked; with pairs asked the same 100 marks made 927 MB, and one large
+pair 148 to 162 MB. Three things made it: reading between pixels went
+through the general floor for one commit (1,839 MB for 100 marks); the
+middle of the grain's distances was found by sorting a list of boxed
+numbers, 17 MB a pair of 30,000 pixels (MIDDLE-DISTANCE now parts a vector
+in place); and each grey read between pixels was set beside the white level
+as a whole number, which boxed it, 144 octets a pixel. A test bounds the
+garbage of setting two grains beside each other at 64 octets a number. On
+the 67 real scans the search took 32 s in all, 10.9 s at most (200 marks).
+
+*** Traces of resampling, not built
+
+Traces of resampling within a mark were measured and not built. The
+spectrum of how far each paper pixel lies from its 4 neighbours, over tiles
+of 128 pixels, shows a whole page resampled plainly (peaks of 60 to 570
+times the middle against 10 to 20 on pages not resampled, at the place the
+scale or the turn gives), but a pasted mark did not stand above its own
+page: of 27 marks laid with their paper in JPEGs of quality 75 and 95 the
+highest reached 1.06 times the page's highest box, where honest stamps
+reached 2.9 times, with paper 2 or 6 pixels clear of ink alike. Ink laid
+alone leaves no resampled paper at all.
 
 * The picture checks
 

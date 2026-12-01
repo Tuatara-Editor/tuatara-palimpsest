@@ -22,14 +22,16 @@ PDFs in it, not those in the directories under it, to find a signature, a stamp
 or a seal that is the same in two of them. Pictures that are not scans are set
 beside one another by their octets. The marks of the scanned pages that are as
 large as a signature or a stamp are laid over one another pixel by pixel, as
-=palimpsest= does within one file.
+=palimpsest= does within one file, and fitted to one another at another size
+and turn, where the grain of their paper says whether the two are one picture.
 
-It lists the pictures that are in more than one file and the pairs of marks of
-two files that are the same. The message says how many PDFs, how many pictures
-in more than one and how many pairs of marks. It needs two PDFs or more, and
-reads at most 200 of them; the list says how many more it found. The files are
-only read. The work runs in the background and takes as long as examining each
-of them takes.
+It lists the pictures that are in more than one file, the pairs of marks of
+two files that are the same, and the pairs alike at another size or turn that
+share their grain; one sheet scanned or kept in both files is not among them.
+The message says how many PDFs, how many pictures in more than one and how many
+pairs of marks of each kind. It needs two PDFs or more, and reads at most 200
+of them; the list says how many more it found. The files are only read. The
+work runs in the background and takes as long as examining each of them takes.
 
 #+table: commands palimpsest-compare-files
 
