@@ -95,17 +95,24 @@ NIL. An entry named only within another named entry's name is that one's:
 \"Acrobat Distiller\" names Distiller, not Adobe Acrobat; \"Acrobat
 Distiller, then Adobe Acrobat Pro\" names both. Image generators only with
 GENERATORS, for a field that names a program: their names are words of
-everyday text too (draw things, firefly)."
+everyday text too (draw things, firefly). A name that begins a word is read
+only where no letter follows it, so that canvas does not name Canva; within a
+word run together (BeginExifToolUpdate) it is read."
   (when text
-    (let* ((text (string-downcase text))
-           (named (remove-duplicates (remove-if-not (lambda (tool)
-                                                      (and (or generators (not (eq (third tool) :generator)))
-                                                           (search (first tool) text)))
-                                                    *pdf-tools*)
-                                     :key #'second :test #'string= :from-end t)))
-      (flet ((places (words)
-               (loop for at = (search words text) then (search words text :start2 (1+ at))
-                     while at collect at)))
+    (let ((text (string-downcase text)))
+      (labels ((places (words)
+                 (loop for at = (search words text) then (search words text :start2 (1+ at))
+                       while at
+                       unless (let ((after (+ at (length words))))
+                                (and (or (zerop at) (not (alpha-char-p (char text (1- at)))))
+                                     (< after (length text)) (alpha-char-p (char text after))))
+                         collect at))
+               (named-p (words) (and (places words) t)))
+        (let ((named (remove-duplicates (remove-if-not (lambda (tool)
+                                                         (and (or generators (not (eq (third tool) :generator)))
+                                                              (named-p (first tool))))
+                                                       *pdf-tools*)
+                                        :key #'second :test #'string= :from-end t)))
         (remove-if (lambda (tool)
                      (let ((own (first tool)))
                        (every (lambda (at)
@@ -117,7 +124,7 @@ everyday text too (draw things, firefly)."
                                                      (places name)))))
                                       named))
                               (places own))))
-                   named)))))
+                   named))))))
 
 (defun program-names (pdf)
   "The programs each save of PDF names, from the first save, each (PLACE
@@ -143,9 +150,8 @@ information's producer or creator, or its XMP's producer or creator tool."
   "True when REVISION's trailer gives no /ID, or gives its two parts alike,
 as a program writes them when it makes a file; a program writing the file
 again changes the second."
-  (let ((id (pdf-array-items (pdf-get (revision-trailer revision) "/ID"))))
-    (or (/= (length id) 2) (not (stringp (first id))) (not (stringp (second id)))
-        (string= (first id) (second id)))))
+  (let ((id (revision-id pdf revision)))
+    (or (null id) (equalp (first id) (second id)))))
 
 (defparameter *pdf-rewriters*
   '("mupdf" "mutool" "qpdf" "pikepdf" "pypdf" "itext" "pdfbox" "hexapdf" "pdf-lib" "pdfsharp" "pdftk" "ghostscript"
@@ -176,10 +182,45 @@ producer and whose trailer lacks KEY, or whose KEY does not hold
 after. LibreOffice and OpenOffice write /DocChecksum, the MD5 digest of the
 file's octets up to its trailer.")
 
+(defun signed-as-written (pdf octets end)
+  "OCTETS up to END, the first save of PDF before its trailer, as they stood
+before a signature made while the file was written filled in what it
+signs: each signature dictionary of that save with a /ByteRange [0 A B C]
+has the hex digits of its /Contents (from A to B) as zeros and the last
+number of its /ByteRange and the bracket after it as spaces, as LibreOffice
+writes them when it signs on export and takes its checksum. NIL when the
+save holds no such signature."
+  (let ((first (aref (pdf-revisions pdf) 0)) (copy nil))
+    (dolist (signature (signatures pdf first) copy)
+      (let* ((object (revision-object pdf first (first signature)))
+             (range (pdf-array-items (pdf-get (second signature) "/ByteRange")))
+             (at (and object (not (pdf-indirect-get object :packed-in)) (pdf-indirect-get object :at)))
+             (key (and at (octets-search (load-time-value (string-octets "/ByteRange")) octets
+                                         :start at :end (min end (pdf-indirect-get object :end))))))
+        (when (and key (= (length range) 4) (every #'integerp range) (zerop (first range))
+                   (< (1+ (second range)) (third range) end) (= (aref octets (second range)) 60))
+          (let* ((open (position 91 octets :start key :end end))
+                 (close (and open (position 93 octets :start open :end end)))
+                 ;; where the fourth number begins: past three runs of digits after the bracket
+                 (last (and close (let ((i (1+ open)))
+                                    (loop repeat 3
+                                          do (setf i (position-if #'digit-p octets :start i :end close))
+                                             (unless i (return nil))
+                                             (setf i (position-if-not #'digit-p octets :start i :end close)))
+                                    (and i (position-if #'digit-p octets :start i :end close))))))
+            (when last
+              (unless copy (setf copy (subseq octets 0 end)))
+              (fill copy 48 :start (1+ (second range)) :end (1- (third range)))
+              (fill copy 32 :start last :end (1+ close)))))))))
+
 (defun maker-mark-holds-p (pdf key)
   "True when the mark KEY in the trailer of PDF's first save holds: for
-/DocChecksum, the MD5 digest (OCTETS-MD5) of the file's octets from its start
-up to the keyword trailer after the first save's cross-reference table."
+/DocChecksum, the MD5 digest (OCTETS-MD5) of the file's octets from its
+%PDF- header up to the keyword trailer after the first save's
+cross-reference table, so that octets put before the header (CHECK-ENDS
+says so) leave it holding; for a save signed as it was written, of those
+octets as they stood before the signature was filled in
+\(SIGNED-AS-WRITTEN)."
   (let* ((first (aref (pdf-revisions pdf) 0))
          (value (pdf-get (revision-trailer first) key)))
     (cond ((null value) nil)
@@ -189,10 +230,12 @@ up to the keyword trailer after the first save's cross-reference table."
                   (at (and (integerp from) (<= 0 from (length octets))
                            (octets-search (load-time-value (string-octets "trailer")) octets :start from))))
              (and at (stringp value) (= (length value) 33)
-                  (string-equal (subseq value 1)
-                                (let ((cache (pdf-cache pdf)))
-                                  (or (getf cache :doc-checksum)
-                                      (setf (getf (pdf-cache pdf) :doc-checksum) (octets-md5 octets :end at))))))))
+                  (kept-for-pdf (pdf :doc-checksum)
+                    (let ((start (min (pdf-header pdf) at)))
+                      (or (string-equal (subseq value 1) (octets-md5 octets :start start :end at))
+                          (let ((unsigned (signed-as-written pdf octets at)))
+                            (and unsigned (string-equal (subseq value 1)
+                                                        (octets-md5 unsigned :start start :end at))))))))))
           (t t))))
 
 (defun maker-marks-missing-p (pdf)
@@ -220,7 +263,7 @@ the ID. NIL when the mark holds, is not there, or another program is named."
                               (not (maker-mark-holds-p pdf key)))
                       return key)))
     (when key
-      (let ((in-place (and (ids-alike-p pdf first) (pdf-get (revision-trailer first) "/ID"))))
+      (let ((in-place (and (ids-alike-p pdf first) (revision-id pdf first))))
         (found (if in-place :strong :record)
                (format nil "The file's first save carries ~a, the checksum ~a writes of every octet before its ~
                             trailer, and the octets no longer give it~:[: a program wrote the file again and kept ~
@@ -229,7 +272,7 @@ the ID. NIL when the mark holds, is not there, or another program is named."
                             after it was written, by no program that says so.~]"
                        key (info-text pdf first "/Producer") in-place)
                :rule (concatenate 'string "LibreOffice and OpenOffice write the MD5 digest of the file's octets, "
-                                          "from its start to its trailer, into the trailer as /DocChecksum. A "
+                                          "from its %PDF- header to its trailer, into the trailer as /DocChecksum. A "
                                           "program that writes the file again changes the second part of /ID; a "
                                           "checksum that fails beside two like parts is a file changed in place.")
                :revision 0

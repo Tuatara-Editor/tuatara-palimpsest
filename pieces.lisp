@@ -224,14 +224,13 @@ when there are none."
 
 (defun laid-pieces (pieces heights)
   "PIECES (BLOCK-PIECEs of all the scanned pictures of a file), each told
-whether it is LAID: at the same place as a piece on another page (their
-boxes overlapping over half of the smaller), or taller by half than the
-taller type of its page, HEIGHTS giving that height of each (PICTURE .
-PAGE) (UPPER-HEIGHT), the 2 pixels of paper about it left out. A stamp, a
-logo or a signature kept as a picture and laid on each page by an
-office's software carries the JPEG blocks of the picture it was kept as,
-as a piece saved apart and laid back does: the strength stays, the
-honest cause is named. PIECES."
+whether it is LAID: at the same place as a piece on another page (their boxes
+overlapping over half of the smaller), or taller by half than the taller type of
+its page, HEIGHTS giving that height of each (PICTURE . PAGE) (UPPER-HEIGHT),
+the 2 pixels of paper about it left out. A stamp, a logo or a signature kept as
+a picture and laid on each page by an office's software carries the JPEG blocks
+of the picture it was kept as, as a piece saved apart and laid back does: it is
+worth a look, the honest cause named (BACKED-PIECES). Returns PIECES."
   (flet ((same-place-p (a b)
            (let ((w (- (min (block-piece-x1 a) (block-piece-x1 b)) (max (block-piece-x0 a) (block-piece-x0 b))))
                  (h (- (min (block-piece-y1 a) (block-piece-y1 b)) (max (block-piece-y0 a) (block-piece-y0 b)))))
@@ -301,7 +300,7 @@ one region of PIECES that carries JPEG blocks of its own, or carrying a JPEG's
 block at one placement (SUPPORTED-WAYS), two of them at least and every one
 whose blocks could be measured. A JPEG keeps the same character drawn twice on
 its grid the same pixel for pixel, as the repeated figures of a date stamp kept
-as a JPEG and laid into a page kept without loss are. COPIES."
+as a JPEG and laid into a page kept without loss are. Returns COPIES."
   (let ((rows (make-array 0 :element-type 'double-float)))
     (flet ((ways (glyph)
              ;; the placements it carries a JPEG's block at, and whether its blocks could be measured at all
@@ -348,62 +347,70 @@ characters reads a stamp's turn up to a third of a degree off.")
   "The most stamp-like characters a picture may hold for them to be gathered
 into stamps (STAMP-COPIES); a picture of more is no page with a stamp on it.")
 
+(defun stamp-like-glyphs (glyphs)
+  "The characters of GLYPHS, those of one scanned picture, that are
+stamp-like: in an ink unlike its characters' typical ink (*STAMP-INK-APART*),
+or turned *STAMP-TURN-LEAST* degrees or more against its lines
+\(WORDS-TURNED), and not in a mark too faint to be letters. As a second
+value, how far each word is turned (WORDS-TURNED). Both NIL for a picture of
+fewer than 20 characters whose ink is known, too few to tell its typical
+ink."
+  (let ((colours (remove nil (mapcar #'glyph-ink-colour glyphs))))
+    (when (>= (length colours) 20)
+      (let* ((middle (loop for k below 3 collect (median-of (mapcar (lambda (c) (nth k c)) colours))))
+             (apart (max *stamp-ink-apart* (* 4 (median-of (mapcar (lambda (c) (colour-distance c middle)) colours)))))
+             (turns (words-turned glyphs)))
+        (values (remove-if-not (lambda (g)
+                                 (let ((turn (gethash (glyph-word g) turns)) (colour (glyph-ink-colour g)))
+                                   (and (not (word-box-faint (glyph-word g)))
+                                        (or (and turn (>= (abs turn) *stamp-turn-least*))
+                                            (and colour (>= (colour-distance colour middle) apart))))))
+                               glyphs)
+                turns)))))
+
 (defun stamp-copies (copies scans)
-  "COPIES (groups of COPIED-GLYPHS), each strong group whose characters are
-all stamp-like and lie in one stamp that a program drew (DRAWN-STAMP-P),
-made worth a look, a stamp drawn by
-software (WHY :STAMP). A character is stamp-like in an ink unlike its
-page's characters' (*STAMP-INK-APART*), or turned *STAMP-TURN-LEAST*
-degrees or more against its page's lines (WORDS-TURNED), and read at its
-page's level of ink, not in a mark too faint to be letters (those are judged
-by LIGHT-COPIES); a stamp is stamp-like characters
-of one picture each within three of its characters' heights of another. A
-program draws a stamp's figures the same every time, as an office's
-software lays a date or a received stamp. Characters typed in the page's
-own ink and at its angle stay strong, as does a group any one of whose
-characters lies outside the stamp: a stamp's figure the same as one in the
-text. So does a group carrying the grain of its page's characters
-\(DRAWN-GRAIN-P), however clean the stamp about it: characters of the page
-copied into a stamp drawn by software. The page's characters it is set
-beside are those read at its level of ink, not those of marks too faint to
-be letters. A stamp all of whose characters are
-drawn in one ink smoothed into a ground of their own (DRAWN-COLOURS-P) is
-drawn by a program too, however its prints of a shape came out, a blur
-lying on each as its neighbours' falls. SCANS gives the characters of each
-picture, of which the typical ink is measured. COPIES, and as a second
-value a table of each stamp-like character to its stamp."
+  "COPIES (groups of COPIED-GLYPHS), each strong group whose characters are all
+stamp-like and lie in one stamp that a program drew (DRAWN-STAMP-P), made worth
+a look, a stamp drawn by software (WHY :STAMP). A character is stamp-like in an
+ink unlike its page's characters' (*STAMP-INK-APART*), or turned
+*STAMP-TURN-LEAST* degrees or more against its page's lines (WORDS-TURNED), and
+read at its page's level of ink, not in a mark too faint to be letters (those
+are judged by LIGHT-COPIES); a stamp is stamp-like characters of one picture
+each within three of its characters' heights of another. A program draws a
+stamp's figures the same every time, as an office's software lays a date or a
+received stamp. Characters typed in the page's own ink and at its angle stay
+strong, as does a group any one of whose characters lies outside the stamp: a
+stamp's figure the same as one in the text. So does a group carrying the grain
+of its page's characters (DRAWN-GRAIN-P), however clean the stamp about it:
+characters of the page copied into a stamp drawn by software. The page's
+characters it is set beside are those read at its level of ink, not those of
+marks too faint to be letters. A stamp all of whose characters are drawn in one
+ink smoothed into a ground of their own (DRAWN-COLOURS-P) is drawn by a program
+too, however its prints of a shape came out, a blur lying on each as its
+neighbours' falls. SCANS gives the characters of each picture, of which the
+typical ink is measured. COPIES, and as a second value a table of each
+stamp-like character to its stamp."
   (let ((stamp-of (make-hash-table :test 'eq)) (stamps 0)
         (on-page (make-hash-table :test 'equal)) (turn-of (make-hash-table :test 'eq)))
     (dolist (scan scans)
       (dolist (g (scan-picture-glyphs scan)) (push g (gethash (picture-key g) on-page))))
     (dolist (scan scans)
-      (let* ((glyphs (scan-picture-glyphs scan))
-             (colours (remove nil (mapcar #'glyph-ink-colour glyphs))))
-        (when (>= (length colours) 20)
-          (let* ((middle (loop for k below 3 collect (median-of (mapcar (lambda (c) (nth k c)) colours))))
-                 (apart (max *stamp-ink-apart*
-                             (* 4 (median-of (mapcar (lambda (c) (colour-distance c middle)) colours)))))
-                 (turns (words-turned glyphs))
-                 (like (remove-if-not (lambda (g)
-                                        (let ((turn (gethash (glyph-word g) turns)) (colour (glyph-ink-colour g)))
-                                          (and (not (word-box-faint (glyph-word g)))
-                                               (or (and turn (>= (abs turn) *stamp-turn-least*))
-                                                   (and colour (>= (colour-distance colour middle) apart))))))
-                                      glyphs)))
-            (dolist (g like) (setf (gethash g turn-of) (gethash (glyph-word g) turns)))
-            (when (<= (length like) *stamp-characters-most*)
-              ;; stamps: the stamp-like characters each within three heights of another, joined
-              (let* ((like (coerce like 'simple-vector)) (n (length like)) (sets (make-disjoint-sets n)))
-                (flet ((near-p (a b)
-                         (let ((reach (* 3 (max (glyph-box-height a) (glyph-box-height b)))))
-                           (and (<= (- (max (glyph-x0 a) (glyph-x0 b)) (min (glyph-x1 a) (glyph-x1 b))) reach)
-                                (<= (- (max (glyph-y0 a) (glyph-y0 b)) (min (glyph-y1 a) (glyph-y1 b))) reach)))))
-                  (dotimes (i n)
-                    (loop for j from (1+ i) below n
-                          do (when (near-p (svref like i) (svref like j)) (join-sets sets i j))))
-                  (dolist (group (set-groups sets like))
-                    (incf stamps)
-                    (dolist (g group) (setf (gethash g stamp-of) stamps))))))))))
+      (multiple-value-bind (like turns) (stamp-like-glyphs (scan-picture-glyphs scan))
+        (when turns
+          (dolist (g like) (setf (gethash g turn-of) (gethash (glyph-word g) turns)))
+          (when (<= (length like) *stamp-characters-most*)
+            ;; stamps: the stamp-like characters each within three heights of another, joined
+            (let* ((like (coerce like 'simple-vector)) (n (length like)) (sets (make-disjoint-sets n)))
+              (flet ((near-p (a b)
+                       (let ((reach (* 3 (max (glyph-box-height a) (glyph-box-height b)))))
+                         (and (<= (- (max (glyph-x0 a) (glyph-x0 b)) (min (glyph-x1 a) (glyph-x1 b))) reach)
+                              (<= (- (max (glyph-y0 a) (glyph-y0 b)) (min (glyph-y1 a) (glyph-y1 b))) reach)))))
+                (dotimes (i n)
+                  (loop for j from (1+ i) below n
+                        do (when (near-p (svref like i) (svref like j)) (join-sets sets i j))))
+                (dolist (group (set-groups sets like))
+                  (incf stamps)
+                  (dolist (g group) (setf (gethash g stamp-of) stamps)))))))))
     (let ((members (make-hash-table)) (group-of (make-hash-table :test 'eq)) (drawn (make-hash-table)))
       (maphash (lambda (g stamp) (push g (gethash stamp members))) stamp-of)
       ;; each character's group of copies, the same pixel for pixel or nearer than prints are
@@ -482,27 +489,26 @@ its source (LIGHT-COPIES): those it fits best at a glance
 copy 49 ways, so the most bounds the time a page of many light marks takes.")
 
 (defun light-copies (copies scans &optional (stamp-of (make-hash-table)))
-  "COPIES (groups of COPIED-GLYPHS), each strong group all of whose
-characters were read in marks too faint to be letters (WORD-BOX-FAINT)
-made worth a look (WHY :LIGHT), unless one of them is a character of its
-page with its greys changed by one rule: its ink lies off a straight line
-through the source's greys (REGREYED-DISTANCE) by less than *REGREYED-SHARE*
-of how far the page's blank paper strays pixel by pixel (BLANK-PAPER-NOISE),
-measured in the source's grey levels, so that a clean shape drawn light
-beside a grained source is no copy of it. A character of the page copied
-and made lighter is so. A page whose paper shows no grain pixel by pixel,
-whitened or drawn, cannot tell a copy from a light print, and its light
-copies stay worth a look. Nor is one whose grain follows a character of
-its page, turned or not (GRAIN-SOURCE): a character copied, turned and
-made lighter. A stamp or a form's print in a light ink is drawn
-the same every time, and is read so too. The page's characters are those
-read at its level of ink and in no stamp (STAMP-OF, a character's stamp,
-from STAMP-COPIES): a stamp's figure read at the page's level is its own
-fainter figures with their greys changed too. Of each group, a copy of
-each set of pixels, four at most, is set beside the *LIGHT-SOURCES-MOST*
-of them it fits best at a glance (COARSE-REGREYED-DISTANCE): copies cut
-from marks with a neighbour's ink in them differ. SCANS gives the characters
-of each picture. COPIES."
+  "COPIES (groups of COPIED-GLYPHS), each strong group all of whose characters
+were read in marks too faint to be letters (WORD-BOX-FAINT) made worth a look
+\(WHY :LIGHT), unless one of them is a character of its page with its greys
+changed by one rule: its ink lies off a straight line through the source's greys
+\(REGREYED-DISTANCE) by less than *REGREYED-SHARE* of how far the page's blank
+paper strays pixel by pixel (BLANK-PAPER-NOISE), measured in the source's grey
+levels, so that a clean shape drawn light beside a grained source is no copy of
+it. A character of the page copied and made lighter is so. A page whose paper
+shows no grain pixel by pixel, whitened or drawn, cannot tell a copy from a
+light print, and its light copies stay worth a look. Nor is one whose grain
+follows a character of its page, turned or not (GRAIN-SOURCE): a character
+copied, turned and made lighter. A stamp or a form's print in a light ink is
+drawn the same every time, and is read so too. The page's characters are those
+read at its level of ink and in no stamp (STAMP-OF, a character's stamp, from
+STAMP-COPIES): a stamp's figure read at the page's level is its own fainter
+figures with their greys changed too. Of each group, a copy of each set of
+pixels, four at most, is set beside the *LIGHT-SOURCES-MOST* of them it fits
+best at a glance (COARSE-REGREYED-DISTANCE): copies cut from marks with a
+neighbour's ink in them differ. SCANS gives the characters of each picture.
+Returns COPIES."
   (let ((on-page (make-hash-table :test 'equal)))
     (dolist (scan scans)
       (dolist (g (scan-picture-glyphs scan))
@@ -626,23 +632,23 @@ copy (REGREYED-DISTANCE, SOURCE-PLACEMENT).")
 
 (defun regreyed-distance (copy source &optional (turn 0) (slack 1) (colours t))
   "How near the ink of the character COPY comes to SOURCE's pixels with their
-greys changed by one rule for all of them, a darker grey always the darker,
-as an ink recoloured is: the least root of the mean squared difference, in
-grey levels, of COPY's ink from a straight line through SOURCE's greys under
-it. COPY's ink is its pixels darker than three quarters of the way from the
-darkest to the lightest grey of its box, so a copy cut out and laid on a
-white ground is judged by its ink alone. SOURCE is laid under COPY middle to
-middle, and up to a pixel and a half either way by half pixels, as laid or
-turned by TURN degrees either way, read between its pixels. Where SOURCE
-holds colours (GLYPH-CHANNELS) and COLOURS is true the line may run through
-its red, green or blue instead, as a recolouring that takes one colour of
-the source keeps that colour's grain and drops the others'. As a second value, the slope of
-that line, how many of COPY's grey levels one of SOURCE's makes. NIL when the
-boxes are unlike in size (within SLACK pixels unturned, within three
-turned), or the ink is under 20 pixels or spreads by less than 10 grey
-levels. A copy read in a mark too faint to be letters (WORD-BOX-FAINT), cut at a level of
-its own, may be as small as half its source or three pixels larger: a
-character made lighter until its edge is paper loses that edge."
+greys changed by one rule for all of them, a darker grey always the darker, as
+an ink recoloured is: the least root of the mean squared difference, in grey
+levels, of COPY's ink from a straight line through SOURCE's greys under it.
+COPY's ink is its pixels darker than three quarters of the way from the darkest
+to the lightest grey of its box, so a copy cut out and laid on a white ground is
+judged by its ink alone. SOURCE is laid under COPY middle to middle, and up to a
+pixel and a half either way by half pixels, as laid or turned by TURN degrees
+either way, read between its pixels. Where SOURCE holds colours (GLYPH-CHANNELS)
+and COLOURS is true the line may run through its red, green or blue instead, as
+a recolouring that takes one colour of the source keeps that colour's grain and
+drops the others'. As a second value, the slope of that line, how many of COPY's
+grey levels one of SOURCE's makes. NIL when the boxes are unlike in size (within
+SLACK pixels unturned, within three turned), or the ink is under 20 pixels or
+spreads by less than 10 grey levels. A copy read in a mark too faint to be
+letters (WORD-BOX-FAINT), cut at a level of its own, may be as small as half its
+source or three pixels larger: a character made lighter until its edge is paper
+loses that edge."
   (let* ((w (glyph-box-width copy)) (h (glyph-box-height copy))
          (sw (glyph-box-width source)) (sh (glyph-box-height source))
          (turned (>= (abs turn) 1/2))
@@ -763,7 +769,7 @@ column or row of COPY's box holding fewer than 3 are left out, and the mean
 of each column and then of each row is taken out of both, as a streak a
 scanner draws down or across a page lies in every print alike. In a list,
 NIL for none; as a second value, how many of them are free once the means
-are taken out, their number less the columns and rows and one more."
+are taken out, their number less the columns and the rows, plus one."
   (let* ((w (glyph-box-width copy)) (h (glyph-box-height copy))
          (pc (glyph-pixels copy)) (wc (glyph-width copy))
          (across (glyph-width source)) (rows (floor (length pixels) across))
@@ -897,20 +903,19 @@ three pixels each way."
     best))
 
 (defun grain-source (copy candidates)
-  "The one of CANDIDATES, characters of COPY's page, whose grain COPY
-carries, turned or not; NIL for none. Of the ten times
-*GRAIN-CANDIDATES-MOST* nearest COPY in size, turned or not
-\(TURNED-SIZE-APART, ties taken top to bottom and left to right), the
-*GRAIN-CANDIDATES-MOST* its ink fits best at a glance (by whole degrees,
-then a whole pixel either way at the best of them) are laid where it fits
-each best (SOURCE-PLACEMENT); of the *GRAIN-SOURCES-MOST* it fits best of
-those, the one whose paper's grain COPY's follows most closely
-\(SHARED-GRAIN) is its source when that is SHARED-GRAIN-BOUND or more over
-its free pixels and *SHARED-GRAIN-MARGIN* more than the next. Where no other
-scores, the margin cannot be shown and none is taken: a letter with one
-print on its page is no source this way. One laid less than 2 degrees turned on the same 8 pixel step as
-COPY is passed over, as a JPEG's blocks ring alike on its grid. A print the
-same pixel for pixel is no source, but another print of one figure."
+  "The one of CANDIDATES, characters of COPY's page, whose grain COPY carries,
+turned or not; NIL for none. Of the ten times *GRAIN-CANDIDATES-MOST* nearest
+COPY in size, turned or not (TURNED-SIZE-APART, ties taken top to bottom and
+left to right), the *GRAIN-CANDIDATES-MOST* its ink fits best at a glance (by
+whole degrees, then a whole pixel either way at the best of them) are laid where
+it fits each best (SOURCE-PLACEMENT); of the *GRAIN-SOURCES-MOST* it fits best
+of those, the one whose paper's grain COPY's follows most closely (SHARED-GRAIN)
+is its source when that is SHARED-GRAIN-BOUND or more over its free pixels and
+*SHARED-GRAIN-MARGIN* more than the next. Where no other scores, the margin
+cannot be shown and none is taken: a letter with one print on its page is no
+source this way. One laid less than 2 degrees turned on the same 8 pixel step as
+COPY is passed over, as a JPEG's blocks ring alike on its grid. A print the same
+pixel for pixel is no source, but another print of one figure."
   (when (glyph-pixels copy)
     (let ((ink (copy-ink copy)) (fits '()) (scores '()))
       (labels ((before-p (a b)
@@ -1056,37 +1061,36 @@ of OTHERS' words. Up to 200 of OTHERS are measured."
              (>= (median-of (mapcar #'second lines)) *stamp-ground-apart-least*))))))
 
 (defun drawn-grain-p (group page-glyphs &optional blank turn)
-  "True when the characters of GROUP, a group of copies, carry less grain
-than a scan gives: the middle of how far their cores stray (GLYPH-CORE-SPREAD,
-the median deviation of their pixels no lighter than halfway from the darkest
-to the lightest of their boxes) is under *STAMP-GRAIN-MOST* of the middle of
-how far the cores of the characters of PAGE-GLYPHS, those of their page in no
-stamp, of their size stray: as wide within a pixel and as tall within two,
-else as wide, else all of them, three at least. A thin stroke strays unlike a
-round letter, so a copied 1 is set beside the page's 1s and ls. Nor are
-they drawn when their ink is that of one of PAGE-GLYPHS with its greys
-changed, as laid or turned TURN degrees, the turn measured of their words,
-within *REGREYED-SHARE* of how far the paper within the page's characters
-strays (REGREYED-COPY-P): a character of the page recoloured, cut out of its
-paper or turned, and copied into the stamp. Nor when one of them carries
-the grain of one of PAGE-GLYPHS, turned up to *SOURCE-TURN-MOST* degrees
-\(GRAIN-SOURCE), as a copy turned as well lies off its source's ink by
-more than the scanner's grain while its grain still follows the source's.
-A stamp a program drew carries no grain of the scan; a stamp pressed
-on paper and scanned carries the page's, and so do the page's characters
-copied into a stamp. The cores of a thin face's strokes are mostly their
-smoothed edge, which strays as a scan's grain does, so they are also drawn
-when the paper within their boxes strays less than *STAMP-PAPER-GRAIN-MOST*
-of what the paper within the boxes of the page's characters does
-\(GLYPH-PAPER-GRAIN), on a page whose paper strays by
-*STAMP-PAPER-GRAIN-LEAST* or more: a figure drawn on a clean ground keeps
-it clean, a piece of the page copied carries the page's grain on its
-paper. Where fewer than three of the page's characters hold paper within
-their boxes (thin type cut into strokes), BLANK, how far the page's blank
-paper strays (BLANK-PAPER-NOISE), stands for theirs. Last, they are
-drawn when their colours lie on one line from an ink to a ground of their
-own (DRAWN-COLOURS-P), as a figure drawn and smoothed by a program, however
-its smoothing makes its core stray."
+  "True when the characters of GROUP, a group of copies, carry less grain than a
+scan gives. That is when the middle of how far their cores stray
+\(GLYPH-CORE-SPREAD, the median deviation of their pixels no lighter than
+halfway from the darkest to the lightest of their boxes) is under
+*STAMP-GRAIN-MOST* of the middle of how far the cores of the characters of
+PAGE-GLYPHS, those of their page in no stamp, of their size stray: as wide
+within a pixel and as tall within two, else as wide, else all of them, three at
+least. A thin stroke strays unlike a round letter, so a copied 1 is set beside
+the page's 1s and ls. Nor are they drawn when their ink is that of one of
+PAGE-GLYPHS with its greys changed, as laid or turned TURN degrees, the turn
+measured of their words, within *REGREYED-SHARE* of how far the paper within the
+page's characters strays (REGREYED-COPY-P): a character of the page recoloured,
+cut out of its paper or turned, and copied into the stamp. Nor when one of them
+carries the grain of one of PAGE-GLYPHS, turned up to *SOURCE-TURN-MOST* degrees
+\(GRAIN-SOURCE), as a copy turned as well lies off its source's ink by more than
+the scanner's grain while its grain still follows the source's. A stamp a
+program drew carries no grain of the scan; a stamp pressed on paper and scanned
+carries the page's, and so do the page's characters copied into a stamp. The
+cores of a thin face's strokes are mostly their smoothed edge, which strays as a
+scan's grain does, so they are also drawn when the paper within their boxes
+strays less than *STAMP-PAPER-GRAIN-MOST* of what the paper within the boxes of
+the page's characters does (GLYPH-PAPER-GRAIN), on a page whose paper strays by
+*STAMP-PAPER-GRAIN-LEAST* or more: a figure drawn on a clean ground keeps it
+clean, a piece of the page copied carries the page's grain on its paper. Where
+fewer than three of the page's characters hold paper within their boxes (thin
+type cut into strokes), BLANK, how far the page's blank paper strays
+\(BLANK-PAPER-NOISE), stands for theirs. Last, they are drawn when their colours
+lie on one line from an ink to a ground of their own (DRAWN-COLOURS-P), as a
+figure drawn and smoothed by a program, however its smoothing makes its core
+stray."
   (flet ((size-p (g w h)
            (and (or (null h) (<= (abs (- (glyph-box-height g) h)) 2))
                 (<= (abs (- (glyph-box-width g) w)) 1))))
@@ -1114,20 +1118,21 @@ its smoothing makes its core stray."
              (not (grain-source one (remove-if (lambda (g) (member g group)) page-glyphs))))))))
 
 (defun drawn-stamp-p (characters group-of)
-  "True when CHARACTERS, those of a stamp, are as a program draws them, by
-their shapes; how much grain each group of copies in it carries is judged
-apart (DRAWN-GRAIN-P). The stamp holds a shape repeated. And every character with
+  "True when CHARACTERS, those of a stamp, are as a program draws them, by their
+shapes; how much grain each group of copies in it carries is judged apart
+\(DRAWN-GRAIN-P). The stamp holds a shape repeated. And every character with
 another of its shape in the stamp is in the same group of copies as all the
 others of that shape (GROUP-OF, a character's group of copies, the same pixel
 for pixel, or nearer one another than prints of a character are, as where the
-paper shows through a stamp laid over it), or the same pixel for pixel as all
-of them, as a figure too plain to be judged a copy, a 1, is drawn. A program draws every print of a
-shape alike, and a JPEG it is saved as keeps them so, its losses the same on
-each; no two prints of a rubber stamp pressed on paper and scanned are, the
-scanner's grain apart in each, so a figure copied over another in it leaves the
-others of its shape unlike it. Of the same shape are characters of one size, a
-pixel either way, alike to three times their page's characters of one shape
-\(twenty grey levels at least); a stamp of more than 200 characters is no stamp."
+paper shows through a stamp laid over it), or the same pixel for pixel as all of
+them, as a figure too plain to be judged a copy, a 1, is drawn. A program draws
+every print of a shape alike, and a JPEG it is saved as keeps them so, its
+losses the same on each; no two prints of a rubber stamp pressed on paper and
+scanned are, the scanner's grain apart in each, so a figure copied over another
+in it leaves the others of its shape unlike it. Of the same shape are characters
+of one size, a pixel either way, alike to three times their page's characters of
+one shape (twenty grey levels at least); a stamp of more than 200 characters is
+no stamp."
   (when (<= (length characters) 200)
     (let* ((characters (coerce characters 'simple-vector)) (sets (make-disjoint-sets (length characters))))
       (flet ((alike-p (a b)
@@ -1188,35 +1193,50 @@ the root of the summed squares of their differences."
 :OWN one kept strong only when another sign agrees on its region. One sign
 is a character within it one of a group of COPIES (COPIED-GLYPHS) the same
 pixel for pixel, a strong sign, whose others lie outside it (copies all
-within it may be a stamp's repeated figures). Else it is a word within it
-unlike the rest both in how it looks and where it sits, on a picture of
-SCANS whose grain was judged. One that nothing else agrees on is worth a
-look, its BACKING :ALONE: a stamp, a date or a patch kept as a JPEG and
-laid into a page kept without loss by honest software carries the same
-blocks. PIECES."
-  (dolist (p pieces pieces)
-    (when (and (eq (block-piece-kind p) :own) (eq (block-piece-strength p) :strong))
-      (setf (block-piece-backing p)
-            (cond ((loop for (group nil nil nil strength) in copies
-                         thereis (and (eq strength :strong)
-                                      (some (lambda (g) (glyph-in-piece-p p g)) group)
-                                      (notevery (lambda (g) (glyph-in-piece-p p g)) group)))
-                   :copies)
-                  ((some (lambda (scan)
-                           (and (scan-picture-judged scan)
-                                (some (lambda (odd)
-                                        (let ((word (car odd)))
-                                          (and (looks-and-sits-unlike-p (cdr odd) (scan-picture-paper scan))
-                                               (box-in-piece-p p (page-index (scan-picture-page scan))
-                                                               (mark-object (scan-picture-mark scan))
-                                                               (word-box-x0 word) (word-box-y0 word)
-                                                               (word-box-x1 word) (word-box-y1 word)))))
-                                      (scan-picture-odd scan))))
-                         scans)
-                   :words)
-                  (t :alone)))
-      (when (eq (block-piece-backing p) :alone)
-        (setf (block-piece-strength p) :look)))))
+within it may be a stamp's repeated figures), the group not laid on by
+software. Else it is a word within it unlike the rest both in how it looks
+and where it sits, on a picture of SCANS whose grain was judged, none of its
+characters stamp-like (STAMP-LIKE-GLYPHS): a stamp drawn by software and laid
+turned or in another ink looks sharp and sits apart for the one cause that
+also explains its blocks. One that nothing else agrees on is worth a look,
+its BACKING :ALONE: a stamp, a date or a patch kept as a JPEG and laid into a
+page kept without loss by honest software carries the same blocks. So is a
+piece LAID (LAID-PIECES): such a stamp, logo or signature explains its
+blocks, its copies on other pages and its words unlike the page's alike, so
+they are no second sign. Returns PIECES."
+  (let ((stamp-like (make-hash-table :test 'eq)))
+    (flet ((stamp-like-p (scan word)
+             (let ((like (or (gethash scan stamp-like)
+                             (setf (gethash scan stamp-like)
+                                   (let ((table (make-hash-table :test 'eq)))
+                                     (dolist (g (stamp-like-glyphs (scan-picture-glyphs scan)) table)
+                                       (setf (gethash (glyph-word g) table) t)))))))
+               (gethash word like))))
+      (dolist (p pieces pieces)
+        (when (and (eq (block-piece-kind p) :own) (eq (block-piece-strength p) :strong))
+          (setf (block-piece-backing p)
+                (cond ((block-piece-laid p) :alone)
+                      ((loop for (group nil nil nil strength nil laid) in copies
+                             thereis (and (eq strength :strong) (not laid)
+                                          (some (lambda (g) (glyph-in-piece-p p g)) group)
+                                          (notevery (lambda (g) (glyph-in-piece-p p g)) group)))
+                       :copies)
+                      ((some (lambda (scan)
+                               (and (scan-picture-judged scan)
+                                    (some (lambda (odd)
+                                            (let ((word (car odd)))
+                                              (and (looks-and-sits-unlike-p (cdr odd) (scan-picture-paper scan))
+                                                   (box-in-piece-p p (page-index (scan-picture-page scan))
+                                                                   (mark-object (scan-picture-mark scan))
+                                                                   (word-box-x0 word) (word-box-y0 word)
+                                                                   (word-box-x1 word) (word-box-y1 word))
+                                                   (not (stamp-like-p scan word)))))
+                                          (scan-picture-odd scan))))
+                             scans)
+                       :words)
+                      (t :alone)))
+          (when (eq (block-piece-backing p) :alone)
+            (setf (block-piece-strength p) :look)))))))
 
 (defun jpeg-pieces (glyphs &key jpeg)
   "The regions of a scanned picture, from its characters GLYPHS, whose JPEG

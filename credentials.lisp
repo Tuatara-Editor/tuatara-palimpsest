@@ -440,7 +440,8 @@ file keeps more than one."
 
 (defun source-type-name (text)
   "The name of the IPTC digital source type TEXT, its address's last part:
-trainedAlgorithmicMedia for http://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia."
+trainedAlgorithmicMedia for
+http://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia."
   (and text (let ((slash (position #\/ text :from-end t))) (if slash (subseq text (1+ slash)) text))))
 
 (defun agent-text (agent)
@@ -934,7 +935,9 @@ credentials and an image generator's marks (MAKING-FINDINGS)."
 C2PA keeps them in a PDF (an associated file, its relationship
 C2PA_Manifest), each (CREDENTIALS NUMBER): the CREDENTIALs of a stream
 whose decoded octets are a C2PA manifest store, and the stream's object
-number. Every embedded file is looked at, however it is named."
+number. Every embedded file is looked at, however it is named: its first 64
+octets decoded alone (STREAM-PREFIX), and the whole only when they begin a
+store."
   (let ((seen (make-hash-table)) (out '()))
     (dolist (n (live-numbers pdf revision) (nreverse out))
       (job-check-stop)
@@ -950,9 +953,10 @@ number. Every embedded file is looked at, however it is named."
               (unless (gethash number seen)
                 (setf (gethash number seen) t)
                 (let* ((stream (revision-object pdf revision number))
-                       (data (and stream (stream-data pdf stream :limit *credentials-store-most*))))
-                  (when (and data (octets-at-p data "jumb" 4) (octets-search (string-octets "c2pa") data :end 64))
-                    (push (list (credentials-in data) number) out)))))))))))
+                       (head (and stream (stream-prefix pdf stream 64))))
+                  (when (and head (octets-at-p head "jumb" 4) (octets-search (string-octets "c2pa") head))
+                    (let ((data (decoded-data pdf stream :limit *credentials-store-most*)))
+                      (when data (push (list (credentials-in data) number) out)))))))))))))
 
 (defun jpeg-head (pdf object)
   "The octets of the JPEG OBJECT's stream holds as the file keeps them, as
@@ -989,26 +993,26 @@ they were made, each picture's own (MAKING-FINDINGS)."
   (let ((out '()))
     (loop for (m page) in (jpeg-pictures pdf revision)
           do (job-check-stop)
-               (guarding-item (out "the picture ~a (object ~d)" (mark-text m) (mark-object m))
-                 (let* ((data (jpeg-picture-head pdf revision m))
-                        (credentials (and data (picture-credentials data :jpeg))))
-                   (when data
-                     (multiple-value-bind (marks facts)
-                         (generator-marks (picture-fields (handler-case (octets-metadata data :jpeg)
-                                                            ((or error storage-condition) () '())))
-                                          :credentials credentials)
-                       (let ((width (pdf-get (mark-actual m) "/Width")) (height (pdf-get (mark-actual m) "/Height")))
-                         (setf out (append (reverse (making-findings
-                                                     (format nil "the picture ~a (object ~d) on page ~d"
-                                                             (mark-text m) (mark-object m) (1+ (page-index page)))
-                                                     credentials marks facts
-                                                     :size (and (integerp width) (integerp height) (list width height))
-                                                     :revision (revision-index revision)
-                                                     :page (1+ (page-index page))
-                                                     :objects (list (mark-object m))
-                                                     :evidence (nth-value 0 (object-evidence pdf revision
-                                                                                             (mark-object m)))))
-                                           out))))))))
+             (guarding-item (out "the picture ~a (object ~d)" (mark-text m) (mark-object m))
+               (let* ((data (jpeg-picture-head pdf revision m))
+                      (credentials (and data (picture-credentials data :jpeg))))
+                 (when data
+                   (multiple-value-bind (marks facts)
+                       (generator-marks (picture-fields (handler-case (octets-metadata data :jpeg)
+                                                          ((or error storage-condition) () '())))
+                                        :credentials credentials)
+                     (let ((width (pdf-get (mark-actual m) "/Width")) (height (pdf-get (mark-actual m) "/Height")))
+                       (setf out (append (reverse (making-findings
+                                                   (format nil "the picture ~a (object ~d) on page ~d"
+                                                           (mark-text m) (mark-object m) (1+ (page-index page)))
+                                                   credentials marks facts
+                                                   :size (and (integerp width) (integerp height) (list width height))
+                                                   :revision (revision-index revision)
+                                                   :page (1+ (page-index page))
+                                                   :objects (list (mark-object m))
+                                                   :evidence (nth-value 0 (object-evidence pdf revision
+                                                                                           (mark-object m)))))
+                                         out))))))))
     (nreverse out)))
 
 (defun check-made-by-generator (pdf revision)

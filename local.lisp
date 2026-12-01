@@ -557,8 +557,8 @@ page's and its score; and the way of editing it tells of (*METHODS*).")
 \(SCAN-MARKS), whose strips were not all saved with one luminance table
 \(PICTURE-JPEG-TABLE), a finding worth a look naming the strips saved with
 another table than most of them, the first strip's table taken of two as
-common. Only the tables are read, so a page whose
-pixels cannot be read is told too."
+common. Only the tables are read, so a page whose pixels cannot be read is
+told too."
   (loop for (mark page) in (scan-marks pdf revision)
         for strips = (mark-strips mark)
         for tables = (and strips (picture-jpeg-p pdf revision (mark-object mark))
@@ -693,53 +693,54 @@ other tables than the rest (STRIP-TABLE-FINDINGS)."
                               out))
                        (t (setf traces (append traces found)))))
         (let ((m (scan-picture-mark scan)) (width (scan-picture-width scan)) (height (scan-picture-height scan)))
-        (dolist (kind '(:lattice :requantised :flat))
-          (let* ((regions (remove kind traces :key #'trace-region-kind :test-not #'eq))
-                 (lacking (remove :flat traces :key #'trace-region-kind))
-                 (backing (mapcar (lambda (r)
-                                    (and (not (eq kind :flat))
-                                         (trace-backing r lacking scan (scan-reading-copies reading))))
-                                  regions)))
-            (dolist (strength '(:strong :look))
-              (let ((regions (loop for r in regions for b in backing
-                                   when (eq (and b t) (eq strength :strong)) collect (cons r b))))
-                (when regions
-                  (destructuring-bind ((shows show) rule detail method) (rest (assoc kind *trace-region-words*))
-                    (flet ((at (r)
-                             (pixels-place m (trace-region-x0 r) (trace-region-y0 r) (trace-region-x1 r)
-                                           (trace-region-y1 r) width height)))
-                      (let ((first (car (first regions))) (only (mapcar #'car regions)))
-                        (push (found strength
-                                     (format nil "~a~:[~;, and another sign stands at the same place~:*~p~]."
-                                             (if (rest regions)
-                                                 (format nil "~d regions of page ~d, in ~a, ~a" (length regions) page
-                                                         (scan-named m) show)
-                                                 (format nil "A region of page ~d, about ~d by ~d pixels ~a, in ~a, ~a"
-                                                         page (- (trace-region-x1 first) (trace-region-x0 first))
-                                                         (- (trace-region-y1 first) (trace-region-y0 first))
-                                                         (string-right-trim " " (subseq (at first) 0
-                                                                                        (position #\( (at first))))
-                                                         (scan-named m :short t) shows))
-                                             (and (eq strength :strong) (length regions)))
-                                     :rule (if (eq strength :strong)
-                                               (concatenate 'string rule *trace-backed-rule*)
-                                               rule)
-                                     :revision (revision-index revision) :page page :objects (regions-objects m only)
-                                     :tally (list (length regions) "region")
-                                     :details (loop for (r . b) in regions
-                                                    collect (format nil "~a: ~?, over ~d tile~:p of ~d by ~d ~
-                                                                         pixels~@[; ~a~]"
-                                                                    (at r) detail
-                                                                    (let ((own (trace-region-own r))
-                                                                          (usual (trace-region-usual r)))
-                                                                      (case kind
-                                                                        (:requantised (list (* 100 own) (* 100 usual)
-                                                                                            (trace-region-score r)))
-                                                                        (:flat (list (sqrt own) (sqrt usual)
-                                                                                     (sqrt (trace-region-score r))))
-                                                                        (t (list own usual (trace-region-score r)))))
-                                                                    (trace-region-tiles r) *trace-tile* *trace-tile*
-                                                                    (cdr (assoc b *trace-backing-words*))))
-                                     :evidence (pictures-evidence pdf revision (regions-objects m only))
-                                     :method method)
-                              out))))))))))))))
+          (dolist (kind '(:lattice :requantised :flat))
+            (let* ((regions (remove kind traces :key #'trace-region-kind :test-not #'eq))
+                   (lacking (remove :flat traces :key #'trace-region-kind))
+                   (backing (mapcar (lambda (r)
+                                      (and (not (eq kind :flat))
+                                           (trace-backing r lacking scan (scan-reading-copies reading))))
+                                    regions)))
+              (dolist (strength '(:strong :look))
+                (let ((regions (loop for r in regions for b in backing
+                                     when (eq (and b t) (eq strength :strong)) collect (cons r b))))
+                  (when regions
+                    (destructuring-bind ((shows show) rule detail method) (rest (assoc kind *trace-region-words*))
+                      (flet ((at (r)
+                               (pixels-place m (trace-region-x0 r) (trace-region-y0 r) (trace-region-x1 r)
+                                             (trace-region-y1 r) width height)))
+                        (let ((first (car (first regions))) (only (mapcar #'car regions)))
+                          (push (found strength
+                                       (format nil "~a~:[~;, and another sign stands at the same place~:*~p~]."
+                                               (if (rest regions)
+                                                   (format nil "~d regions of page ~d, in ~a, ~a" (length regions) page
+                                                           (scan-named m) show)
+                                                   (format nil "A region of page ~d, about ~d by ~d pixels ~a, ~
+                                                                in ~a, ~a"
+                                                           page (- (trace-region-x1 first) (trace-region-x0 first))
+                                                           (- (trace-region-y1 first) (trace-region-y0 first))
+                                                           (string-right-trim " " (subseq (at first) 0
+                                                                                          (position #\( (at first))))
+                                                           (scan-named m :short t) shows))
+                                               (and (eq strength :strong) (length regions)))
+                                       :rule (if (eq strength :strong)
+                                                 (concatenate 'string rule *trace-backed-rule*)
+                                                 rule)
+                                       :revision (revision-index revision) :page page :objects (regions-objects m only)
+                                       :tally (list (length regions) "region")
+                                       :details (loop for (r . b) in regions
+                                                      collect (format nil "~a: ~?, over ~d tile~:p of ~d by ~d ~
+                                                                           pixels~@[; ~a~]"
+                                                                      (at r) detail
+                                                                      (let ((own (trace-region-own r))
+                                                                            (usual (trace-region-usual r)))
+                                                                        (case kind
+                                                                          (:requantised (list (* 100 own) (* 100 usual)
+                                                                                              (trace-region-score r)))
+                                                                          (:flat (list (sqrt own) (sqrt usual)
+                                                                                       (sqrt (trace-region-score r))))
+                                                                          (t (list own usual (trace-region-score r)))))
+                                                                      (trace-region-tiles r) *trace-tile* *trace-tile*
+                                                                      (cdr (assoc b *trace-backing-words*))))
+                                       :evidence (pictures-evidence pdf revision (regions-objects m only))
+                                       :method method)
+                                out))))))))))))))

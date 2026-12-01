@@ -8,13 +8,8 @@
 (defun sorted-position-after (numbers limit &key below)
   "How many of NUMBERS, a vector sorted from the least, are no more than
 LIMIT; with BELOW, how many are less than LIMIT."
-  (let ((low 0) (high (length numbers)))
-    (loop while (< low high)
-          do (let ((middle (floor (+ low high) 2)))
-               (if (if below (< (aref numbers middle) limit) (<= (aref numbers middle) limit))
-                   (setf low (1+ middle))
-                   (setf high middle))))
-    low))
+  (bisect (middle 0 (length numbers))
+    (if below (< (aref numbers middle) limit) (<= (aref numbers middle) limit))))
 
 (defun picture-jpeg-sections (pdf revision mark)
   "What the JPEG picture MARK of REVISION draws says of itself, as the
@@ -146,18 +141,18 @@ set side by side, as their text is."
   (loop for value in (page-annots page)
         for annot = (deref pdf revision value)
         for subtype = (and (pdf-dictionary-p annot) (pdf-get annot "/Subtype"))
-        when (and (stringp subtype) (not (string= subtype "/Popup")))
+        when (and (name-text subtype) (not (string= subtype "/Popup")))
           collect (let* ((box (box-of (deref pdf revision (pdf-get annot "/Rect"))))
                          (contents (let ((c (dref pdf revision annot "/Contents")))
                                      (and (stringp c) (plusp (length c)) c)))
                          (field (let ((name (dref pdf revision annot "/T"))) (and (stringp name) name)))
-                         (stamp (let ((name (pdf-get annot "/Name"))) (and (stringp name) (subseq name 1))))
+                         (stamp (name-text (pdf-get annot "/Name")))
                          (fill (let ((c (deref pdf revision (pdf-get annot "/IC"))))
                                  (and (consp c) (every #'realp c) c)))
                          (flags (let ((f (pdf-get annot "/F"))) (if (integerp f) f 0))))
                     (format nil "~a~@[ ~a~]~@[ field ~s~]~@[ = ~s~]~@[ ~s~]~@[, filled ~a~]~@[ at ~{~d,~d to ~
                                  ~d,~d~}~]~:[~;, hidden~]"
-                            (subseq subtype 1) stamp field (and field (field-value pdf revision annot))
+                            (name-text subtype) stamp field (and field (field-value pdf revision annot))
                             (and contents (shorten-string contents 100 :one-line t))
                             (and fill (= (length fill) 3) (colour-words fill))
                             (and box (mapcar #'round box))
@@ -202,7 +197,7 @@ set side by side, as their text is."
                     out))
             (when (plusp (logand flags (logior 1 2 32)))
               (push (found :look (format nil "A ~a annotation on page ~d is hidden from view (its flags are ~d)."
-                                         (if (stringp subtype) (subseq subtype 1) "")
+                                         (or (name-text subtype) "")
                                          p
                                          flags)
                            :rule "An annotation with its Invisible, Hidden or NoView flag set is not shown."
@@ -502,7 +497,7 @@ object of its own and written inside another, as a link's /A is."
                                       (and before (revision-name r))
                                       (let ((filter (pdf-get encrypt "/Filter")) (version (pdf-get encrypt "/V"))
                                             (revision (pdf-get encrypt "/R")))
-                                        (remove nil (list (and (stringp filter) (subseq filter 1))
+                                        (remove nil (list (name-text filter)
                                                           (and version (format nil "version ~a" version))
                                                           (and revision (format nil "revision ~a" revision)))))
                                       (let ((p (pdf-get encrypt "/P"))) (and (integerp p) (permission-words p))))
@@ -574,8 +569,10 @@ and runs is counted against PDF's own limits (SPENT-COUNTS)."
                                                      the data of stream ~d (its octets up to the %%EOF at ~a): ~:d ~
                                                      line~:p of its text differ. That earlier save is inferred from ~
                                                      octets the stream's /Length covers; nothing of the file names it."
-                                                  (1+ k) (revision-name revision) number (offset-words eof) (length text))
-                                  :rule (concatenate 'string "A save hidden within a stream is read as the octets up to "
+                                                  (1+ k) (revision-name revision) number (offset-words eof)
+                                                  (length text))
+                                  :rule (concatenate 'string
+                                                     "A save hidden within a stream is read as the octets up to "
                                                      "its %%EOF, and its pages are set beside the save that holds it.")
                                   :revision (revision-index revision) :page (1+ k)
                                   :details (loop for (kind line) in text repeat 12

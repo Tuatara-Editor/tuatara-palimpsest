@@ -12,8 +12,8 @@
 
 (in-package #:palimpsest)
 
-(defstruct (finding (:constructor found (strength words &key rule details evidence steps revision page objects method
-                                                     tally check kind place))
+(defstruct (finding (:constructor %found (strength words &key rule details evidence steps revision page objects method
+                                                      tally check kind place))
                     (:copier nil))
   "A sign found: STRENGTH :strong (a strong sign of editing), :look (worth a
 look) or :record (for the record). WORDS, one plain sentence of what it means.
@@ -35,7 +35,26 @@ boilerplate (PLACE-WORTH-CHANGING), NIL when not known."
   strength words rule details evidence steps revision page objects method tally check kind place)
 
 (setf (documentation 'finding-p 'function) "True when OBJECT is a FINDING.")
-(setf (documentation 'found 'function) "A new FINDING of STRENGTH saying WORDS, its other parts given by their names.")
+
+(defun one-line-text (text)
+  "TEXT, which may hold what a file wrote, on one line: its line ends made
+spaces and every other control character shown as the editor shows one
+\(ESCAPE-CONTROLS), so that nothing a file wrote can begin a line of the
+report or the log of its own."
+  (if (stringp text)
+      (escape-controls (substitute-if #\Space (lambda (c) (member c '(#\Newline #\Return #\Page))) text))
+      text))
+
+(defun found (strength words &rest parts &key rule details evidence steps &allow-other-keys)
+  "A new FINDING of STRENGTH saying WORDS, its other parts given by their names
+as the FINDING's slots are. WORDS, RULE and each line of DETAILS, EVIDENCE and
+STEPS are put on one line (ONE-LINE-TEXT): they may quote what the file wrote."
+  (apply #'%found strength (one-line-text words)
+         :rule (one-line-text rule)
+         :details (mapcar #'one-line-text details)
+         :evidence (mapcar #'one-line-text evidence)
+         :steps (mapcar #'one-line-text steps)
+         parts))
 
 (defun unfinished (name condition)
   "The finding that the check of NAME could not finish on this file, failing with CONDITION."
@@ -188,7 +207,7 @@ the stream it names), in hex and as text."
          (list (format nil "Go to offset ~a: the object begins ~s." (offset-words (pdf-indirect-get object :at))
                        (text-words octets
                                    (pdf-indirect-get object :at)
-                                   (min (length octets) (+ (pdf-indirect-get object :at) 24 ))
+                                   (min (length octets) (+ (pdf-indirect-get object :at) 24))
                                    24)))
          (when (pdf-indirect-get object :stream-start)
            (list (format nil "Its stream's data runs from ~a to ~a, ~:d octets (its dictionary gives /Length ~a); its ~
@@ -233,8 +252,9 @@ and the steps to find it, as two values."
 
 (defun key-evidence (pdf revision number key)
   "Lines of evidence for the entry KEY of the object NUMBER's dictionary, as
-REVISION has it: where the key and its value are, in hex and as text; and
-the steps to find them, as two values. NIL when it has no such entry."
+REVISION has it, the dictionary's own entry: where the key and its value
+are, in hex and as text; and the steps to find them, as two values. NIL when
+it has no such entry."
   (let ((object (revision-object pdf revision number)))
     (when object
       (multiple-value-bind (octets start end label)
@@ -249,23 +269,31 @@ the steps to find them, as two values. NIL when it has no such entry."
                       (or (pdf-indirect-get object :stream-start) (pdf-indirect-get object :end))
                       nil))
         (when octets
-          (let ((at (octets-search (string-octets key) octets :start start :end end)))
-            (when (and at (< (+ at (length key)) (length octets))
-                       (= (nth-value 1 (pdf-object-at octets at)) (+ at (length key))))
-              (let ((value-end (nth-value 1 (pdf-object-at octets (+ at (length key))))))
-                (multiple-value-bind (place steps) (object-evidence pdf revision number)
-                  (values (append place
-                                  (octets-evidence (format nil "~a of object ~d" key number)
-                                                   octets
-                                                   at
-                                                   value-end
-                                                   :decoded label))
-                          (append steps (list (format nil "~:[In the file~;~:*In ~a~], at offset ~a, read ~a and its ~
-                                                           value: ~a."
-                                                      label
-                                                      (offset-words at)
-                                                      key
-                                                      (text-words octets at value-end))))))))))))))
+          ;; the entry of the dictionary itself, the first of its key, not a spelling of it inside a value
+          (multiple-value-bind (at value-end)
+              (let ((open (octets-search (load-time-value (string-octets "<<")) octets :start start :end end)))
+                (when open
+                  (block entry
+                    (map-pdf-dictionary (lambda (name value after next)
+                                          (declare (ignore value))
+                                          (when (string= name key)
+                                            (return-from entry (values (- after (length name)) next))))
+                                        octets open)
+                    nil)))
+            (when at
+              (multiple-value-bind (place steps) (object-evidence pdf revision number)
+                (values (append place
+                                (octets-evidence (format nil "~a of object ~d" key number)
+                                                 octets
+                                                 at
+                                                 value-end
+                                                 :decoded label))
+                        (append steps (list (format nil "~:[In the file~;~:*In ~a~], at offset ~a, read ~a and its ~
+                                                         value: ~a."
+                                                    label
+                                                    (offset-words at)
+                                                    key
+                                                    (text-words octets at value-end)))))))))))))
 
 (defun mark-evidence (pdf revision mark &optional (label "it"))
   "Lines of evidence for MARK, a thing a page draws: the operators that draw
@@ -273,7 +301,7 @@ it, where they are in the decoded stream, in hex and as text; and the
 steps to find them, as two values."
   (let* ((source (mark-source mark))
          (object (and source (revision-object pdf revision source)))
-         (data (and object (stream-data pdf object))))
+         (data (and object (decoded-data pdf object))))
     (if (not (and data (mark-from mark) (mark-to mark)))
         (values (list (format nil "~@(~a~) is drawn by ~:[an inline part~;~:*object ~d's stream~]." label source)) '())
         (multiple-value-bind (place steps) (object-evidence pdf revision source)

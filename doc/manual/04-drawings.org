@@ -17,8 +17,8 @@ and lines of the frames.
 
 ~C-c d~ shows, in a window of its own down the right of the report, the PDF
 with each thing its pages draw framed and named by the object that draws it. ~q~
-there closes it. ~C-c d~ again, while it is shown, closes it too, and shows it
-again at once later.
+there closes it. ~C-c d~ again, while it is shown, closes it too; pressed once
+more, it draws the copy afresh.
 
 #+table: commands palimpsest-draw-objects
 
@@ -46,7 +46,7 @@ Other things are framed this way:
 
 Every content stream, form and picture has a colour of its own, so a stream that
 a later save appended stands out from the page's own. These colours are never
-red, blue or green.
+red, blue or green, the colours of the strengths.
 
 The copy shows the revision whose part of the report the cursor is in, else the
 latest. It is that revision octet for octet, and one save more that holds the
@@ -80,8 +80,7 @@ The colour of each is a setting, =*palimpsest-strong-colour*=,
 =*palimpsest-look-colour*= and =*palimpsest-not-judged-colour*=. A value is a
 colour as ="#rrggbb"=, a name such as =:red=, or a number of the 256 colours.
 How each is drawn is set by =*palimpsest-strong-line*=, =*palimpsest-look-line*=
-and
-=*palimpsest-not-judged-line*=, each =:whole=, =:dashed= or =:dotted=.
+and =*palimpsest-not-judged-line*=, each =:whole=, =:dashed= or =:dotted=.
 
 #+table: settings *palimpsest-strong-colour* *palimpsest-look-colour* *palimpsest-not-judged-colour*
 
@@ -133,7 +132,8 @@ of their size on their page come last, each with its line and its place in it:
 =12:4= is line 12, the 4th character. Every character drawn leads to its place
 on its scanned page. Those pages follow the pages of shapes in the same PDF,
 with the characters that match nothing framed there with the same label.
-Characters not judged, because other ink clips them, are framed dotted as
+Characters not judged, because too few pixels are left once the ink the scanner
+clipped is set aside, are framed dotted as
 ~C-c d~ frames them and labelled =not judged: clipped=, with the key line,
 both where they are set and on the scanned page.
 
@@ -145,7 +145,8 @@ own directory. The PDF itself is never changed. ~C-c t~ again closes the view.
 
 ~C-c D~ writes the copy with its objects framed to a PDF of its own, of the
 revision the cursor is in, else the latest. It asks where, offering
-=NAME-drawing.pdf= in the directory last saved to, else your home directory. It
+=NAME-objects-revision-N.pdf= (for a picture file =NAME-drawing.pdf=) in the
+directory last saved to, else your home directory. It
 never writes beside the PDF examined, writes nothing over a file, and makes the
 file read only. The document information of the file says what it is, naming the
 PDF, the revision and that each object it draws is framed, and that palimpsest
@@ -170,12 +171,12 @@ The keys of the report are the letters after ~C-c~. Closing is ~C-c Q~ and
 not ~C-c q~, which closes any read-only buffer.
 
 #+begin_try Try it, drawing a page
-1. Examine a PDF of your own with =M-x palimpsest=.
+1. Examine a PDF of your own with ~M-x palimpsest~.
 2. Press ~C-c d~. The page appears beside the report with frames and names.
    Press ~TAB~ to a finding that names a place like =4 @370=, and press ~RET~ to
    see the stream there.
-3. Press ~C-c d~ again to close the drawing. Press it once more and it comes
-   back at once.
+3. Press ~C-c d~ again to close the drawing. Press it once more and it is
+   drawn again.
 4. If the PDF has a scanned page, press ~C-c t~ to see the shapes of its
    characters, then ~C-c t~ again to close them.
 5. Press ~C-c D~ and give a directory of your own to keep the drawing.

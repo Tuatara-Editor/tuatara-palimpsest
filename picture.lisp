@@ -119,10 +119,20 @@ even for want of memory, a section says so."
                                                         :active t)))))))
     (multiple-value-bind (image notes)
         (multiple-value-bind (width height) (octets-picture-size octets)
-          (if (and width height (> (* width height) *palimpsest-scan-pixels*))
-              (progn (setf (picture-file-refusal file) (too-many-pixels-words (* width height)))
-                     (return-from read-picture-file file))
-              (decode-picture octets kind 16384 16384)))
+          (let ((refusal (and width height (if (> (* width height) *palimpsest-scan-pixels*)
+                                               (too-many-pixels-words (* width height))
+                                               (picture-size-refusal width height)))))
+            (when refusal
+              (setf (picture-file-refusal file) refusal)
+              (return-from read-picture-file file)))
+          (multiple-value-bind (image notes)
+              (decode-picture octets kind *largest-picture-side* *largest-picture-side*)
+            (let ((refusal (and image width height
+                                (picture-size-refusal width height (image-width image) (image-height image)))))
+              (when refusal
+                (setf (picture-file-refusal file) refusal)
+                (return-from read-picture-file file)))
+            (values image notes)))
       (cond ((null image)
              (setf (picture-file-refusal file)
                    (decode-refusal notes (format nil "the ~a could not be decoded"
@@ -135,6 +145,7 @@ even for want of memory, a section says so."
                                     thereis (or (/= (aref pixels at) (aref pixels (+ at 1)))
                                                 (/= (aref pixels at) (aref pixels (+ at 2)))))))
                (setf (picture-file-width file) (image-width image)
+                     (picture-file-damage file) (picture-damage notes)
                      (picture-file-height file) (image-height image)
                      (picture-file-grey file) (image-grey image)
                      (picture-file-colours file) (and coloured (cons pixels channels)))))))
@@ -361,22 +372,6 @@ program, :made-by, and a JPEG's tables, :jpeg."
     35 42 49 56 57 50 43 36 29 22 15 23 30 37 44 51 58 59 52 45 38 31 39 46 53 60 61 54 47 55 62 63)
   "For each step of a JPEG's quantisation table in the order it keeps them,
 the frequency it is of: across plus eight times down.")
-
-(defun standard-table (quality)
-  "The luminance table libjpeg, the library most programs save JPEGs with,
-makes for QUALITY from 1 to 100 by scaling the standard's: 64 steps in the
-order a JPEG keeps them, as a list."
-  (let ((scale (if (< quality 50) (floor 5000 quality) (- 200 (* 2 quality)))))
-    (map 'list (lambda (base) (max 1 (min 255 (floor (+ (* base scale) 50) 100)))) *jpeg-luminance-table*)))
-
-(defun standard-table-quality (table)
-  "The quality from 1 to 100 at which libjpeg makes TABLE (64 steps in the
-order a JPEG keeps them) from the standard's luminance table
-\(STANDARD-TABLE); NIL when TABLE is none of those, a table of a camera's or
-scanner's own."
-  (loop for quality from 1 to 100
-        when (every #'= table (standard-table quality))
-          return quality))
 
 (defparameter *requantised-frequencies* 15
   "How many of a JPEG's lowest frequencies after the first (its blocks' mean),
@@ -726,19 +721,20 @@ of their neighbours or less, and how far from its steps the picture lies
 
 (defparameter *requantised-look* 1.0
   "The measure of a JPEG's second save (REQUANTISED-MEASURE) from which the
-second save is named, for the record, as it names no place. Pictures saved once gave at most 0.47 (real scans
-and phone pictures) and 0.30 (made-up ones); saved twice, coarser first,
-1.1 to 4.3; saved finer first, under 0.8, not told (doc/measures.org).")
+second save is named, for the record, as it names no place. Pictures saved
+once gave at most 0.47 (real scans and phone pictures) and 0.30 (made-up
+ones); saved twice, coarser first, 1.1 to 4.3; saved finer first, under 0.8,
+not told (doc/measures.org).")
 
 (defun check-saved-twice (file)
   "Whether FILE, a JPEG PICTURE-FILE, was saved twice as a JPEG
 \(REQUANTISED-MEASURE), with the honest causes named, and what its tables
 are, libjpeg's standard ones at a quality or a camera's or scanner's own:
 both for the record, as neither names a place."
-  (destructuring-bind (&optional octets quality table) (picture-file-tables file)
+  (destructuring-bind (&optional octets quality table standard) (picture-file-tables file)
     (declare (ignore octets))
     (when (and table (picture-file-grey file))
-      (let ((standard (standard-table-quality table)) (out '()))
+      (let ((standard (and standard quality)) (out '()))
         (push (found :record (format nil "The JPEG's steps are ~:[a table of its own, not libjpeg's standard one ~
                                           (about quality ~d), as cameras, phones and scanners often keep~;~:*~
                                           libjpeg's standard table at quality ~d, as most programs that save ~

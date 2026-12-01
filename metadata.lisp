@@ -143,7 +143,7 @@ decoded octets about where the name first stands."
   (let* ((pdf (metadata-reading-pdf reading)) (last (metadata-reading-last reading))
          (number (metadata-reading-xmp-number reading))
          (object (and number (revision-object pdf last number)))
-         (data (and object (stream-data pdf object)))
+         (data (and object (decoded-data pdf object)))
          (at (and data (octets-search (string-octets local) data))))
     (and at (append (object-evidence pdf last number)
                     (octets-evidence (format nil "~a in the XMP" local) data (max 0 (- at 8))
@@ -152,9 +152,8 @@ decoded octets about where the name first stands."
 
 (defun metadata-disagreements (reading)
   "The findings of READING's document information and XMP giving other
-dates, programs or titles: dates more than a minute apart, strongly when
-more than a day; dates alike only as far as the coarser is written, for the
-record."
+dates, programs or titles: dates more than a minute apart, worth a look;
+dates alike only as far as the coarser is written, for the record."
   (let* ((pdf (metadata-reading-pdf reading)) (last (metadata-reading-last reading))
          (fields (metadata-reading-fields reading))
          (objects (remove nil (list (metadata-reading-info-number reading) (metadata-reading-xmp-number reading))))
@@ -206,18 +205,20 @@ clock written without its half of the day leaves."
 
 (defun metadata-date-findings (reading where created changed created-evidence changed-evidence)
   "The findings of the dates CREATED and CHANGED that WHERE gives, with
-their evidence: changed more than a minute before made, worth a look when
-an honest program's clock can have slipped so (CLOCK-SLIP-P), else
-strong; a date more than a day in the future, a time zone no place uses,
+their evidence: changed more than a minute before made, worth a look, a
+date set by hand named first when an honest program's clock cannot have
+slipped so (CLOCK-SLIP-P), as two dates a file gives of itself are one
+measure; a date more than a day in the future, a time zone no place uses,
 made and changed in two zones."
   (let ((revision (revision-index (metadata-reading-last reading))) (now (get-universal-time)) (out '()))
     (multiple-value-bind (ct cz) (date-of created)
       (multiple-value-bind (mt mz) (date-of changed)
         (when (and ct mt (< mt (- ct 60)))
           (let ((by-hand (not (clock-slip-p (- ct mt) cz mz))))
-            (push (found (if by-hand :strong :look)
-                         (format nil "In ~a the file was last changed (~a) before it was made (~a): a date was ~
-                                      set by hand~:[, or a clock or a time zone written wrong~;~]."
+            (push (found :look
+                         (format nil "In ~a the file was last changed (~a) before it was made (~a): ~:[a date ~
+                                      set by hand, or a clock or a time zone written wrong~;a date set by hand, or ~
+                                      a clock that stood wrong when the file was made~]."
                                  where (utc-time-words mt) (utc-time-words ct) by-hand)
                          :rule "A file cannot be changed before it was made."
                          :revision revision :evidence (append created-evidence changed-evidence)
@@ -409,9 +410,8 @@ removed, another first ID."
                                       itself.")
                    :revision (revision-index revision) :method :metadata-removed :kind :metadata-removed)
             out))
-    (let ((a (first (pdf-array-items (pdf-get (revision-trailer before) "/ID"))))
-          (b (first (pdf-array-items (pdf-get (revision-trailer revision) "/ID")))))
-      (when (and (stringp a) (stringp b) (string/= a b))
+    (let ((a (first (revision-id pdf before))) (b (first (revision-id pdf revision))))
+      (when (and a b (not (equalp a b)))
         (push (found :look (format nil "~@(~a~) gives the file another first ID than the save before: another ~
                                         document's ID, or one rewritten." (revision-name revision))
                      :rule (format nil "The first part of a file's /ID stays the same in every save; only the second ~
@@ -427,9 +427,8 @@ removed, another first ID."
 (defun id-parts-finding (pdf)
   "The finding, for the record, of the two parts of the /ID of PDF, saved
 once, differing; NIL when they do not."
-  (let* ((last (last-revision pdf)) (id (pdf-array-items (pdf-get (revision-trailer last) "/ID"))))
-    (when (and (= (length (pdf-revisions pdf)) 1) (= (length id) 2) (stringp (first id)) (stringp (second id))
-               (string/= (first id) (second id)))
+  (let* ((last (last-revision pdf)) (id (revision-id pdf last)))
+    (when (and (= (length (pdf-revisions pdf)) 1) id (not (equalp (first id) (second id))))
       (found :record (format nil "The two parts of the file's /ID differ: it was saved again after it was first ~
                                   made, or its program writes them so.")
              :rule (format nil "A program writes the two parts of /ID alike when it makes a file, and changes the ~
@@ -442,9 +441,9 @@ once, differing; NIL when they do not."
   "The signs in the document information and XMP metadata of PDF: the two
 disagreeing, impossible dates, edit histories, programs that edit PDFs,
 IDs changed and metadata removed between saves. The two are said to give
-different dates when more than a minute apart, strongly when more than a
-day; a file is changed before it was made when by more than a minute; a
-date is in the future when more than a day after today."
+different dates when more than a minute apart; a file is changed before it
+was made when by more than a minute; a date is in the future when more than
+a day after today."
   (let ((last (last-revision pdf)))
     (multiple-value-bind (info info-number) (info-of pdf last)
       (multiple-value-bind (fields tree xmp-number) (xmp-of pdf last)
@@ -461,10 +460,18 @@ date is in the future when more than a day after today."
                                              when before append (save-metadata-changes pdf before r))
                                        (list (id-parts-finding pdf))))))))))
 
-(defun string-octets-as-read (text)
-  "The octets of TEXT, a PDF string as it was read, a character for each octet."
-  (map 'octets (lambda (c) (logand 255 (char-code c))) text))
+(defun revision-id (pdf revision)
+  "The parts of REVISION's /ID as the trailer writes them, each a vector of
+its octets, nothing decoded as text (PDF-RAW-VALUE-AT): two identifiers that
+differ in one octet differ, whatever their first octets look like. NIL when
+the trailer gives none that can be read so."
+  (let* ((octets (pdf-octets pdf)) (at (revision-trailer-at revision))
+         (open (and at (octets-search (load-time-value (string-octets "<<")) octets :start at
+                                      :end (min (length octets) (+ at 64)))))
+         (trailer (and open (pdf-raw-value-at octets open)))
+         (id (and (pdf-dictionary-p trailer) (pdf-array-items (pdf-get trailer "/ID")))))
+    (and (= (length id) 2) (every (lambda (part) (typep part '(vector (unsigned-byte 8)))) id) id)))
 
-(defun id-hex (text)
-  "TEXT, a part of a file's /ID as read, in hex."
-  (octets-hex (string-octets-as-read text) :upper-case t))
+(defun id-hex (part)
+  "PART, a part of a file's /ID (REVISION-ID), in hex."
+  (octets-hex part :upper-case t))

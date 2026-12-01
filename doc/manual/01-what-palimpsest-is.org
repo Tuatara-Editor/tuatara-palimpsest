@@ -50,10 +50,9 @@ It examines two kinds of file:
 - a PDF, taken apart into its saves, which the report calls revisions;
 - a picture file (PNG, JPEG or TIFF), examined as one scanned page. A picture
   has no revisions, so the commands that write or show a revision say so
-  (~C-c o~, ~C-c w~, ~C-c t~ and ~C-c T~). Its summary gives its kind
-  and its size in pixels in place of a PDF version, and its =* Checks= lists
-  only the checks of a scanned page. ~C-c s~ still saves the report and the
-  fingerprint.
+  (~C-c o~, ~C-c w~, ~C-c t~ and ~C-c T~). Its summary gives its kind and its
+  size in pixels in place of a PDF version, and its =* Checks= lists only the
+  checks of a scanned page. ~C-c s~ still saves the report and the fingerprint.
 
 A place on a PDF's page is given in points from the page's bottom left. A place
 on a picture is given in the same points, one point to a pixel, and in pixels
@@ -65,18 +64,18 @@ Nothing in a file is run. JavaScript, actions that launch programs and addresses
 to visit are named in the report and never followed. Nothing the file names is
 fetched. The file is not changed, and nothing is written beside it: what
 palimpsest writes goes to a directory of its own in Tuatara's cache directory,
-readable by you alone. A directory named in
-=*evidence-directories*= refuses every write, as the main manual's chapter 12
-says, so nothing palimpsest makes can land in one.
+readable by you alone. A directory named in =*evidence-directories*= refuses
+every write, as the main manual's chapter 12 says, so nothing palimpsest makes
+can land in one.
 
-The file itself is read in a Tuatara of its own, shut in a sandbox, a wall
-that lets a program read what it is given and write nowhere else. That Tuatara
-has a limit of memory and of time, so a file made to fill the memory stops
-there and never ends the editor (chapter 9). Pictures in a scanned page are
-decoded there too, each by a program held to its own files. A page kept as
-fax or JBIG2 is drawn by poppler's =pdftoppm= in the sandbox, from a PDF of that
-picture alone. Only the pictures of scanned pages are decoded; no page is ever
-drawn as a picture to be compared.
+The file itself is read in a Tuatara of its own, shut in a sandbox, a wall that
+lets a program read what it is given and write nowhere else. That Tuatara has a
+limit of memory and of time, so a file made to fill the memory stops there and
+never ends the editor (chapter 9). Pictures in a scanned page are decoded there
+too, each by a program held to its own files. A page kept as fax or JBIG2 is
+drawn by poppler's =pdftoppm= in the sandbox, from a PDF of that picture alone.
+Only the pictures of scanned pages are decoded; no page is ever drawn as a
+picture to be compared.
 
 What the report quotes from the file, such as a producer, a signer's name or
 text from a page, is written with each control character shown as Tuatara shows

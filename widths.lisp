@@ -463,16 +463,15 @@ column's; a black or dark grey, not a red or a highlight."
 
 (defun column-odd-cells (column line-of)
   "The figures of COLUMN (EDGE-COLUMNS) set apart from the rest of it, each
-\(KIND FIGURE OWN USUAL SIZE), SIZE the size the rest of the column is set
-at: one figure whose font, size or colour (KIND :font,
-:size, :ink) differs from every other figure of the column, those all
-alike, and from every other run of text in its row, some of which are set
-as the column is, in a way an edit sets it (CELL-UNLIKE-P); LINE-OF gives
-the runs of a figure's row. A row set apart as a whole, a bold total or a
-header, is left alone, as is a row of samples each set its own way, a cell
-whose characters are spaced apart unlike the column's (a font's table of
-glyphs), and a column of single figures (numbers of rows, labels of a
-chart)."
+\(KIND FIGURE OWN USUAL SIZE), SIZE the size the rest of the column is set at:
+one figure whose font, size or colour (KIND :font, :size, :ink) differs from
+every other figure of the column, those all alike, and from every other run of
+text in its row, some of which are set as the column is, in a way an edit sets
+it (CELL-UNLIKE-P); LINE-OF gives the runs of a figure's row. A row set apart
+as a whole, a bold total or a header, is left alone, as is a row of samples
+each set its own way, a cell whose characters are spaced apart unlike the
+column's (a font's table of glyphs), and a column of single figures (numbers
+of rows, labels of a chart)."
   (let ((out '()))
     (dolist (kind '(:font :size :ink) (nreverse out))
       (let ((odd (remove-if (lambda (fig)
@@ -520,9 +519,10 @@ named once, as (KIND FIGURE OWN USUAL SIZE)."
 (defun check-column-fonts (check)
   "Add to CHECK the cells of a table of figures its page draws set in another
 font object, size or colour than the rest of their column and their row
-\(PAGE-ODD-CELLS): those in another font at their column's size and not
-styled apart from it (STYLED-APART-P), set to pass for its own, in a finding of their own, of the kind :FIGURE-PASSING;
-the rest of the kind :LAYOUT, as programs set cells too."
+\(PAGE-ODD-CELLS): those in another font at their column's size and not styled
+apart from it (STYLED-APART-P), set to pass for its own, in a finding of their
+own, of the kind :FIGURE-PASSING; the rest of the kind :LAYOUT, as programs
+set cells too."
   (let* ((odd (page-odd-cells (page-check-texts check)))
          (passing (remove-if-not (lambda (o)
                                    (and (eq (first o) :font)

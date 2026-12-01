@@ -108,7 +108,7 @@ deeper than 64, is passed over and noted."
                                                    :generation (if (and number (integerp (third value)))
                                                                    (third value)
                                                                    0)
-                                                   :index (length pages)
+                                                   :index (1- count)
                                                    :dict node
                                                    :media (or (box-of (inherited-value "/MediaBox")) (list 0 0 612 792))
                                                    :crop (box-of (inherited-value "/CropBox"))
@@ -136,40 +136,32 @@ deeper than 64, is passed over and noted."
       (setf (revision-pages revision) (nreverse pages))))
   (revision-pages revision))
 
-(defun page-reach (pdf revision page &key (limit 5000) (until (constantly nil)))
+(defun page-reach (pdf revision page &key (limit 5000) (until (constantly nil)) (annotations t) seen)
   "The numbers of the objects PAGE draws with in REVISION: its own, its
-content streams, resources (fonts, pictures, forms within forms) and
-annotations, never its parent; at most LIMIT of them. Stops at the first
-number UNTIL, a function of a number, is true for, returning true as a
-second value."
-  (let ((seen (make-hash-table)) (queue (append (and (page-number page) (list (page-number page)))
-                                                (references-in (remove "/Parent"
-                                                                       (page-dict page)
-                                                                       :key #'car
-                                                                       :test #'string=))
-                                                (references-in (page-resources page)))))
-    (loop while (and queue (< (hash-table-count seen) limit))
-          do (let ((number (pop queue)))
-               (unless (gethash number seen)
-                 (setf (gethash number seen) t)
-                 (when (funcall until number) (return-from page-reach (values seen t)))
-                 (let* ((object (revision-object pdf revision number))
-                        (value (and object (pdf-indirect-get object :value))))
-                   (when (and value (not (eql number (page-number page))))
-                     (dolist (n (references-in (if (pdf-dictionary-p value)
-                                                   (remove-if (lambda (pair)
-                                                                (member (car pair)
-                                                                        '("/Parent" "/P"
-                                                                          "/Dest"
-                                                                          "/A"
-                                                                          "/Prev"
-                                                                          "/Next"
-                                                                          "/First"
-                                                                          "/Last")
-                                                                        :test #'string=)) value)
-                                                   value)))
-                       (unless (gethash n seen) (push n queue))))))))
-    seen))
+content streams, resources (fonts, pictures, forms within forms) and, with
+ANNOTATIONS, its annotations and what they draw with; never its parent, nor
+what an outline, a link or an action leads to. At most LIMIT of them (NIL
+for no limit), added to SEEN when it is given. Stops at the first number
+UNTIL, a function of a number, is true for. The second value is true when
+it stopped so or at LIMIT, so that the page may draw with more."
+  (reachable pdf revision
+             :from (list (and (page-number page) (list :ref (page-number page) 0))
+                         (remove-if (lambda (pair)
+                                      (or (string= (car pair) "/Parent")
+                                          (and (not annotations) (string= (car pair) "/Annots"))))
+                                    (page-dict page))
+                         (page-resources page))
+             :skip '("/Parent" "/P" "/Dest" "/A" "/Prev" "/Next" "/First" "/Last")
+             :stop (lambda (number) (eql number (page-number page)))
+             :limit limit :until until :seen seen))
+
+(defun drawn-numbers (pdf revision)
+  "The numbers of the objects some page of REVISION draws with, its
+annotations left out (PAGE-REACH), as a hash table: what changes what the
+pages show when it changes."
+  (let ((seen (make-hash-table)))
+    (dolist (page (pages-of pdf revision) seen)
+      (page-reach pdf revision page :limit nil :annotations nil :seen seen))))
 
 ;;; What each object is to the document
 
@@ -229,7 +221,7 @@ content, fonts, pictures and annotations, its form's fields, its metadata."
                                               (and (pdf-dictionary-p f) f))
                       do (let ((font (deref pdf revision value)))
                            (role value (format nil "the font ~a~@[ (~a)~] of page ~d" (subseq name 1)
-                                               (let ((b (pdf-get font "/BaseFont"))) (and (stringp b) (subseq b 1)))
+                                               (name-text (pdf-get font "/BaseFont"))
                                                p))))
                 (loop for (name . value) in (let ((x (dref pdf revision resources "/XObject")))
                                               (and (pdf-dictionary-p x) x))
@@ -243,7 +235,7 @@ content, fonts, pictures and annotations, its form's fields, its metadata."
               (dolist (a (page-annots page))
                 (let ((annot (deref pdf revision a)))
                   (role a (format nil "an annotation~@[ (~a)~] on page ~d"
-                                  (let ((s (pdf-get annot "/Subtype"))) (and (stringp s) (subseq s 1))) p))))))
+                                  (name-text (pdf-get annot "/Subtype")) p))))))
           (dolist (field (form-fields pdf revision))
             (destructuring-bind (name number dict) field
               (when number (role (list :ref number 0) (format nil "the form field ~s" name)))
@@ -260,7 +252,7 @@ content, fonts, pictures and annotations, its form's fields, its metadata."
         (cond ((name-p type "/ObjStm") "an object stream")
               ((name-p type "/XRef") "a cross-reference stream")
               ((name-p type "/Sig") "a signature")
-              ((stringp type) (format nil "an object of type ~a" (subseq type 1)))))))
+              ((name-text type) (format nil "an object of type ~a" (name-text type)))))))
 
 ;;; Fonts
 
@@ -294,146 +286,38 @@ while its ToUnicode map copies them as another (MISNAMED-CODES)."
 
 (defparameter *glyph-names*
   (let ((table (make-hash-table :test 'equal)))
-    (loop for name in '("space" "exclam"
-                        "quotedbl"
-                        "numbersign"
-                        "dollar"
-                        "percent"
-                        "ampersand"
-                        "quotesingle"
-                        "parenleft"
-                        "parenright"
-                        "asterisk"
-                        "plus"
-                        "comma"
-                        "hyphen"
-                        "period"
-                        "slash"
-                        "zero"
-                        "one"
-                        "two"
-                        "three"
-                        "four"
-                        "five"
-                        "six"
-                        "seven"
-                        "eight" "nine" "colon" "semicolon" "less" "equal" "greater" "question" "at")
+    (loop for name in '("space" "exclam" "quotedbl" "numbersign" "dollar" "percent" "ampersand" "quotesingle"
+                        "parenleft" "parenright" "asterisk" "plus" "comma" "hyphen" "period" "slash" "zero" "one" "two"
+                        "three" "four" "five" "six" "seven" "eight" "nine" "colon" "semicolon" "less" "equal" "greater"
+                        "question" "at")
           for code from 32 do (setf (gethash name table) (code-char code)))
     (loop for code from 65 to 90 do (setf (gethash (string (code-char code)) table) (code-char code)
                                           (gethash (string (code-char (+ code 32))) table) (code-char (+ code 32))))
-    (loop for (name . code) in '(("bracketleft" . 91) ("backslash" . 92)
-                                 ("bracketright" . 93)
-                                 ("asciicircum" . 94)
-                                 ("underscore" . 95)
-                                 ("grave" . 96)
-                                 ("braceleft" . 123)
-                                 ("bar" . 124)
-                                 ("braceright" . 125)
-                                 ("asciitilde" . 126)
-                                 ("quoteleft" . #x2018)
-                                 ("quoteright" . #x2019)
-                                 ("quotedblleft" . #x201C)
-                                 ("quotedblright" . #x201D)
-                                 ("endash" . #x2013)
-                                 ("emdash" . #x2014)
-                                 ("bullet" . #x2022)
-                                 ("ellipsis" . #x2026)
-                                 ("Euro" . #x20AC)
-                                 ("fi" . #xFB01)
-                                 ("fl" . #xFB02)
-                                 ("minus" . #x2212)
-                                 ("trademark" . #x2122)
-                                 ("dagger" . #x2020)
-                                 ("daggerdbl" . #x2021)
-                                 ("perthousand" . #x2030)
-                                 ("quotesinglbase" . #x201A)
-                                 ("quotedblbase" . #x201E)
+    (loop for (name . code) in '(("bracketleft" . 91) ("backslash" . 92) ("bracketright" . 93) ("asciicircum" . 94)
+                                 ("underscore" . 95) ("grave" . 96) ("braceleft" . 123) ("bar" . 124)
+                                 ("braceright" . 125) ("asciitilde" . 126) ("quoteleft" . #x2018)
+                                 ("quoteright" . #x2019) ("quotedblleft" . #x201C) ("quotedblright" . #x201D)
+                                 ("endash" . #x2013) ("emdash" . #x2014) ("bullet" . #x2022) ("ellipsis" . #x2026)
+                                 ("Euro" . #x20AC) ("fi" . #xFB01) ("fl" . #xFB02) ("minus" . #x2212)
+                                 ("trademark" . #x2122) ("dagger" . #x2020) ("daggerdbl" . #x2021)
+                                 ("perthousand" . #x2030) ("quotesinglbase" . #x201A) ("quotedblbase" . #x201E)
                                  ("guilsinglleft" . #x2039) ("guilsinglright" . #x203A) ("OE" . #x152) ("oe" . #x153)
-                                 ("Scaron" . #x160)
-                                 ("scaron" . #x161)
-                                 ("Zcaron" . #x17D)
-                                 ("zcaron" . #x17E)
-                                 ("Ydieresis" . #x178)
-                                 ("florin" . #x192) ("circumflex" . #x2C6) ("tilde" . #x2DC) ("dotlessi" . #x131))
+                                 ("Scaron" . #x160) ("scaron" . #x161) ("Zcaron" . #x17D) ("zcaron" . #x17E)
+                                 ("Ydieresis" . #x178) ("florin" . #x192) ("circumflex" . #x2C6) ("tilde" . #x2DC)
+                                 ("dotlessi" . #x131))
           do (setf (gethash name table) (code-char code)))
-    (loop for name in '("nbspace" "exclamdown"
-                        "cent"
-                        "sterling"
-                        "currency"
-                        "yen"
-                        "brokenbar"
-                        "section"
-                        "dieresis"
-                        "copyright"
-                        "ordfeminine"
-                        "guillemotleft"
-                        "logicalnot"
-                        "sfthyphen"
-                        "registered"
-                        "macron"
-                        "degree"
-                        "plusminus"
-                        "twosuperior" "threesuperior" "acute" "mu" "paragraph" "periodcentered" "cedilla" "onesuperior"
-                        "ordmasculine"
-                        "guillemotright"
-                        "onequarter"
-                        "onehalf"
-                        "threequarters"
-                        "questiondown"
-                        "Agrave"
-                        "Aacute"
-                        "Acircumflex"
-                        "Atilde"
-                        "Adieresis"
-                        "Aring"
-                        "AE"
-                        "Ccedilla"
-                        "Egrave"
-                        "Eacute"
-                        "Ecircumflex"
-                        "Edieresis"
-                        "Igrave"
-                        "Iacute"
-                        "Icircumflex"
-                        "Idieresis"
-                        "Eth"
-                        "Ntilde"
-                        "Ograve"
-                        "Oacute"
-                        "Ocircumflex"
-                        "Otilde"
-                        "Odieresis"
-                        "multiply"
-                        "Oslash"
-                        "Ugrave"
-                        "Uacute"
-                        "Ucircumflex"
-                        "Udieresis"
-                        "Yacute"
-                        "Thorn"
-                        "germandbls"
-                        "agrave" "aacute" "acircumflex" "atilde" "adieresis" "aring" "ae" "ccedilla" "egrave" "eacute"
-                        "ecircumflex"
-                        "edieresis"
-                        "igrave"
-                        "iacute"
-                        "icircumflex"
-                        "idieresis"
-                        "eth"
-                        "ntilde"
-                        "ograve"
-                        "oacute"
-                        "ocircumflex"
-                        "otilde"
-                        "odieresis"
-                        "divide"
-                        "oslash"
-                        "ugrave"
-                        "uacute"
-                        "ucircumflex"
-                        "udieresis"
-                        "yacute"
-                        "thorn" "ydieresis")
+    (loop for name in '("nbspace" "exclamdown" "cent" "sterling" "currency" "yen" "brokenbar" "section" "dieresis"
+                        "copyright" "ordfeminine" "guillemotleft" "logicalnot" "sfthyphen" "registered" "macron"
+                        "degree" "plusminus" "twosuperior" "threesuperior" "acute" "mu" "paragraph" "periodcentered"
+                        "cedilla" "onesuperior" "ordmasculine" "guillemotright" "onequarter" "onehalf" "threequarters"
+                        "questiondown" "Agrave" "Aacute" "Acircumflex" "Atilde" "Adieresis" "Aring" "AE" "Ccedilla"
+                        "Egrave" "Eacute" "Ecircumflex" "Edieresis" "Igrave" "Iacute" "Icircumflex" "Idieresis" "Eth"
+                        "Ntilde" "Ograve" "Oacute" "Ocircumflex" "Otilde" "Odieresis" "multiply" "Oslash" "Ugrave"
+                        "Uacute" "Ucircumflex" "Udieresis" "Yacute" "Thorn" "germandbls" "agrave" "aacute"
+                        "acircumflex" "atilde" "adieresis" "aring" "ae" "ccedilla" "egrave" "eacute" "ecircumflex"
+                        "edieresis" "igrave" "iacute" "icircumflex" "idieresis" "eth" "ntilde" "ograve" "oacute"
+                        "ocircumflex" "otilde" "odieresis" "divide" "oslash" "ugrave" "uacute" "ucircumflex"
+                        "udieresis" "yacute" "thorn" "ydieresis")
           for code from 160 do (setf (gethash name table) (code-char code)))
     table)
   "The characters glyph names stand for, as an encoding's /Differences names them.")
@@ -554,8 +438,8 @@ makes a font of two-octet codes read one octet at a time."
     (when (pdf-ref-p to-unicode)
       (let ((stream (revision-object pdf revision (second to-unicode))))
         (when stream
-          (multiple-value-bind (data why) (stream-data pdf stream :limit (* 4 1024 1024))
-            (when (and data (null why))
+          (let ((data (decoded-data pdf stream :limit (* 4 1024 1024))))
+            (when data
               (multiple-value-bind (map width) (ignore-errors (unicode-map data))
                 (when map
                   (setf (font-unicode font) map)
@@ -571,8 +455,11 @@ codes."
     (loop while (and (consp w) (< (hash-table-count (font-widths font)) 65536))
           do (let ((first (pop w)) (next (pop w)))
                (cond ((and (integerp first) (listp next))
-                      (loop for c from first for width in (deref pdf revision next)
-                            when (realp width) do (setf (gethash c (font-widths font)) width)))
+                      (let ((widths (deref pdf revision next)))
+                        (when (and (listp widths) (not (pdf-dictionary-p widths)))
+                          (loop for c from first for width in widths
+                                repeat 65536
+                                when (realp width) do (setf (gethash c (font-widths font)) width)))))
                      ((and (integerp first) (integerp next) (realp (first w)))
                       (let ((width (pop w)))
                         (loop for c from first to (min next (+ first 65535))
@@ -590,8 +477,7 @@ and not 32): its codes then name its own glyphs, whatever encoding it gives."
 most 16 MB; NIL for a font not kept in the file or one that cannot be read."
   (let* ((ref (font-file font))
          (object (and ref (revision-object pdf revision (second ref)))))
-    (and object (multiple-value-bind (octets why) (stream-data pdf object :limit (* 16 1024 1024))
-                  (and (null why) octets)))))
+    (and object (decoded-data pdf object :limit (* 16 1024 1024)))))
 
 (defun sfnt-table (data tag)
   "Where the table TAG (four letters, such as \"head\") of the TrueType or
@@ -679,9 +565,9 @@ and DESCRIPTOR in REVISION of PDF, for a font of one-octet codes: its
               (let ((code 0))
                 (dolist (item (pdf-array-items (dref pdf revision encoding "/Differences")))
                   (cond ((integerp item) (setf code item))
-                        ((and (stringp item) (< -1 code 256))
-                         (setf (aref table code) (let ((c (glyph-character (subseq item 1)))) (and c (char c 0)))
-                               (aref names code) (subseq item 1))
+                        ((and (name-text item) (< -1 code 256))
+                         (setf (aref table code) (let ((c (glyph-character (name-text item)))) (and c (char c 0)))
+                               (aref names code) (name-text item))
                          (incf code))))))
             (setf (font-misnamed font) (misnamed-codes font table names))
             table))
@@ -697,7 +583,9 @@ and DESCRIPTOR in REVISION of PDF, for a font of one-octet codes: its
 
 (defun read-font (pdf revision value object)
   "The FONT the font VALUE (a reference or a dictionary) is, in REVISION, read
-from its dictionary; OBJECT is the indirect object it refers to, or NIL."
+from its dictionary; OBJECT is the indirect object it refers to, or NIL. A
+font whose map, widths or encoding cannot be read is given without them,
+which is noted in PDF (NOTE)."
   (let* ((dict (if object (pdf-indirect-get object :value) (deref pdf revision value)))
          (subtype (pdf-get dict "/Subtype"))
          (base-name (let ((b (pdf-get dict "/BaseFont")))
@@ -709,7 +597,7 @@ from its dictionary; OBJECT is the indirect object it refers to, or NIL."
          (font (make-font :number (and object (second value))
                           :base (if (and plus (= plus 6)) (subseq base-name 7) base-name)
                           :subset (and plus (= plus 6) (subseq base-name 0 6))
-                          :subtype (and (stringp subtype) (subseq subtype 1))
+                          :subtype (name-text subtype)
                           :embedded (and (pdf-dictionary-p descriptor)
                                          (some (lambda (k) (pdf-get descriptor k))
                                                '("/FontFile" "/FontFile2" "/FontFile3"))
@@ -719,19 +607,33 @@ from its dictionary; OBJECT is the indirect object it refers to, or NIL."
                                               (mapcar (lambda (k) (pdf-get descriptor k))
                                                       '("/FontFile2" "/FontFile3" "/FontFile"))))
                           :two-octet (name-p subtype "/Type0"))))
-    (read-to-unicode pdf revision dict font)
-    (if (font-two-octet font)
-        (read-cid-widths pdf revision descendant font)
-        (read-simple-encoding pdf revision dict descriptor font))
+    ;; a map, widths or an encoding the file's values make fail leave the font without them, and that is said
+    (handler-case
+        (progn (read-to-unicode pdf revision dict font)
+               (if (font-two-octet font)
+                   (read-cid-widths pdf revision descendant font)
+                   (read-simple-encoding pdf revision dict descriptor font)))
+      (error (e)
+        (note pdf "In revision ~d, the font ~a~@[ (object ~d)~] could not be read whole: ~a"
+              (1+ (revision-index revision)) (font-base font) (font-number font)
+              (shorten-string (princ-to-string e) 160 :one-line t))))
     font))
 
 (defun font-of (pdf revision value)
-  "The FONT the font VALUE (a reference or a dictionary) is, in REVISION, read once for each object."
-  (let* ((object (and (pdf-ref-p value) (revision-object pdf revision (second value))))
-         (key (or object value))
-         (cache (or (getf (pdf-cache pdf) :fonts) (setf (getf (pdf-cache pdf) :fonts) (make-hash-table :test 'eq)))))
-    (or (gethash key cache)
-        (setf (gethash key cache) (read-font pdf revision value object)))))
+  "The FONT the font VALUE (a reference or a dictionary) is, in REVISION: read
+once for each set of the objects its reading follows (its dictionary, its
+encoding, widths, ToUnicode map, descriptor and descendant), so that a
+revision in which any of them is another reads its own."
+  (let ((key (or (pdf-ref-p value) value))
+        (cache (or (getf (pdf-cache pdf) :fonts) (setf (getf (pdf-cache pdf) :fonts) (make-hash-table :test 'eql)))))
+    (or (loop for (font . read) in (gethash key cache)
+              when (every (lambda (pair) (same-object-p (cdr pair) (revision-object pdf revision (car pair)))) read)
+                return font)
+        (let* ((*objects-read* (list '()))
+               (font (read-font pdf revision value (and (pdf-ref-p value)
+                                                        (revision-object pdf revision (second value))))))
+          (push (cons font (remove-duplicates (car *objects-read*) :key #'car :from-end t)) (gethash key cache))
+          font))))
 
 (defun font-codes (font octets)
   "The character codes OCTETS hold in FONT, each (CODE . TEXT): TEXT by its
@@ -749,51 +651,49 @@ ToUnicode map, else its encoding, else the code in hex (<0041>)."
 (defstruct (mark (:copier nil))
   "What a page draws: KIND :text, :fill or :image. TEXT, the text shown, a
 picture's name, or for a filled shape \"rectangle\" when it is one square to the
-page, \"shading\" for what a shading paints (SHADING-REGION). X0 Y0 X1 Y1, its box on the page (a text's from its
-baseline to its top). FONT, the FONT. SIZE, its height in points as it
-shows. MODE, its text render mode. COLOUR, its colour as (red green blue),
-each 0 to 1, or NIL when not known. ALPHA, its opacity. STREAM, which of the
-page's content streams draws it (from 0). ORDER, its place in the drawing.
-SHOWS and SINGLES, how many text-showing operators it took and how many of
-those showed one character. WIDE, how many spaces within it were made by
-moving the text on (TJ's spacings), not by space characters. SQUEEZE, how
-much wider (above 1) or narrower its characters are set than their font
-draws them at its height (the horizontal scale and the text matrix).
-SPACING, the space put after each character, in sizes. CLIPPED, true when it lies outside what is
-clipped to, for a picture when any of it does, :WHOLE when all of it does.
-HIDDEN, true when it is in a layer that is off. ACTUAL, the
-text a tag says it stands for (for a picture, its dictionary). OBJECT, a
-picture's object number. SOURCE is the object number of the stream whose
-operators draw it (a content stream, or a form's), FROM and TO where those
-operators are in its decoded octets, COLOUR-AT where the operator setting
-its colour is there (FROM . TO), or NIL. MCID, the number of the marked
-content it lies within, as the innermost tag giving one says (/MCID), by
-which a tagged PDF's structure tree names it, or NIL. BLOCK, which of
-the outermost q ... Q blocks of what it is drawn by it lies in, counted
-from 1, or NIL for one drawn outside any. OUTLINE, for a filled shape that could
-hide what is beneath (at least 0.9 opaque, painted over it as it is, under
-no blend mode but Normal and no soft mask), the outline it fills
-\(OUTLINE-OF), and CLIPS, the outlines it is clipped to. FRAME, for a run of
-text, a vector of where its baseline begins, the step along the baseline to
-where it ends, and the step up the full height of its characters, each x and
+page, \"shading\" for what a shading paints (SHADING-REGION). X0 Y0 X1 Y1, its
+box on the page (a text's from its baseline to its top). FONT, the FONT. SIZE,
+its height in points as it shows. MODE, its text render mode. COLOUR, its colour
+as (red green blue), each 0 to 1, or NIL when not known. ALPHA, its opacity.
+STREAM, which of the page's content streams draws it (from 0). ORDER, its place
+in the drawing. SHOWS and SINGLES, how many text-showing operators it took and
+how many of those showed one character. WIDE, how many spaces within it were
+made by moving the text on (TJ's spacings), not by space characters. SQUEEZE,
+how much wider (above 1) or narrower its characters are set than their font
+draws them at its height (the horizontal scale and the text matrix). SPACING,
+the space put after each character, in sizes. CLIPPED, true when it lies outside
+what is clipped to, for a picture when any of it does, :WHOLE when all of it
+does. HIDDEN, true when it is in a layer that is off. ACTUAL, the text a tag
+says it stands for (for a picture, its dictionary). OBJECT, a picture's object
+number. SOURCE is the object number of the stream whose operators draw it (a
+content stream, or a form's), FROM and TO where those operators are in its
+decoded octets, COLOUR-AT where the operator setting its colour is there (FROM .
+TO), or NIL. MCID, the number of the marked content it lies within, as the
+innermost tag giving one says (/MCID), by which a tagged PDF's structure tree
+names it, or NIL. BLOCK, which of the outermost q ... Q blocks of what it is
+drawn by it lies in, counted from 1, or NIL for one drawn outside any. OUTLINE,
+for a filled shape that could hide what is beneath (at least 0.9 opaque, painted
+over it as it is, under no blend mode but Normal and no soft mask), the outline
+it fills (OUTLINE-OF), and CLIPS, the outlines it is clipped to. FRAME, for a
+run of text, a vector of where its baseline begins, the step along the baseline
+to where it ends, and the step up the full height of its characters, each x and
 y on the page. STOPS, where each character of TEXT begins and ends along the
-baseline, as fractions of it, two single-floats for each. STROKE, for a
-filled shape outlined as it is filled (B, b), the colour of its outline,
-STROKE-ALPHA its opacity and STROKE-WIDTH its width on the page, in points.
-MATRIX, for a picture, the first four numbers of the matrix its unit square
-is drawn with (A B C D): how it is scaled, flipped and turned. STRIPS, for a
-picture joined from strips drawn one under the next (JOINED-STRIPS), each
-strip as (MARK ROW HEIGHT), its first row in the joined picture and its
-rows, in the order of the joined picture's rows; its OBJECT is then the
-first strip's. REFUSED, for strips found to run together but not joined,
-why not, in words: they are then read one by one, as pictures of their own.
-NUDGES, for a run of text moved on between its characters (TJ's numbers),
-how far the text was moved on after each character of TEXT beyond what its
-font's width and the spacing give, in thousandths of the size, to the right
-above 0; a space TEXT holds for such a move between words has the move as
-its own. NIL when nothing was moved on. DRAWN, for a run of text in a font
-some of whose codes draw one figure or letter and copy as another
-(FONT-MISNAMED), the text its glyphs draw; else NIL."
+baseline, as fractions of it, two single-floats for each. STROKE, for a filled
+shape outlined as it is filled (B, b), the colour of its outline, STROKE-ALPHA
+its opacity and STROKE-WIDTH its width on the page, in points. MATRIX, for a
+picture, the first four numbers of the matrix its unit square is drawn with (A B
+C D): how it is scaled, flipped and turned. STRIPS, for a picture joined from
+strips drawn one under the next (JOINED-STRIPS), each strip as (MARK ROW
+HEIGHT), its first row in the joined picture and its rows, in the order of the
+joined picture's rows; its OBJECT is then the first strip's. REFUSED, for strips
+found to run together but not joined, why not, in words: they are then read one
+by one, as pictures of their own. NUDGES, for a run of text moved on between its
+characters (TJ's numbers), how far the text was moved on after each character of
+TEXT beyond what its font's width and the spacing give, in thousandths of the
+size, to the right above 0; a space TEXT holds for such a move between words has
+the move as its own. NIL when nothing was moved on. DRAWN, for a run of text in
+a font some of whose codes draw one figure or letter and copy as another
+\(FONT-MISNAMED), the text its glyphs draw; else NIL."
   kind text x0 y0 x1 y1 font (size 0) (mode 0) colour (alpha 1) (stream 0) (order 0)
   (shows 1)
   (singles 0)
@@ -946,7 +846,7 @@ resources name so. NIL when not known."
                             (let ((lookup (fourth items)))
                               (if (pdf-ref-p lookup)
                                   (let ((object (revision-object pdf revision (pdf-ref-p lookup))))
-                                    (or (and object (pdf-indirect-get object :stream-start) (stream-data pdf object))
+                                    (or (and object (pdf-indirect-get object :stream-start) (decoded-data pdf object))
                                         (deref pdf revision lookup)))
                                   lookup))))
                      ((name-p kind "/Pattern") (list :pattern (and (second items) (inner (second items)))))
@@ -1024,9 +924,11 @@ cannot be read."
            (encode (or (numbers "/Encode") (and size (list 0 (1- (first size))))))
            (decode (or (numbers "/Decode") range)))
       (when (and object size (= (length size) 1) (integerp (first size)) (plusp (first size)) (member bits '(8 16))
-                 (plusp outputs) (>= (length decode) (* 2 outputs)) (/= (first domain) (second domain))
+                 (plusp outputs) (>= (length decode) (* 2 outputs))
+                 (>= (length domain) 2) (>= (length encode) 2) (every #'realp domain) (every #'realp encode)
+                 (every #'realp decode) (/= (first domain) (second domain))
                  (<= (* (first size) outputs (/ bits 8)) *palimpsest-largest-stream*))
-        (let* ((data (stream-data pdf object :limit (* (first size) outputs (/ bits 8))))
+        (let* ((data (decoded-data pdf object :limit (* (first size) outputs (/ bits 8))))
                (at (min (1- (first size))
                         (max 0
                              (round (+ (first encode) (* (- (max (first domain) (min (second domain) x)) (first domain))
@@ -1205,12 +1107,24 @@ is white whatever the white point it was given under."
 (defun pattern-colour (pdf revision value)
   "The one colour a pattern VALUE paints, when it paints one alone: a tiling
 pattern that colours itself, all of whose fills are of one colour set by g,
-rg or k, one of them a rectangle covering its whole tile (/BBox); NIL else."
+rg or k, one of them a rectangle covering its whole tile (/BBox); NIL else.
+Read once for each pattern object, its octets counted among those decoded
+\(SPEND-DECODED), however many times a page paints with it."
   (let* ((number (pdf-ref-p value))
          (object (and number (revision-object pdf revision number)))
-         (dict (and object (pdf-indirect-get object :value))))
+         (kept (kept-for-pdf (pdf :pattern-colours) (make-hash-table :test 'eq))))
+    (when object
+      (multiple-value-bind (colour found) (gethash object kept)
+        (if found
+            colour
+            (setf (gethash object kept) (pattern-object-colour pdf revision object)))))))
+
+(defun pattern-object-colour (pdf revision object)
+  "The one colour the pattern OBJECT paints (PATTERN-COLOUR), read."
+  (let ((dict (pdf-indirect-get object :value)))
     (when (and dict (eql (pdf-get dict "/PatternType") 1) (eql (pdf-get dict "/PaintType") 1))
-      (let ((data (and (pdf-indirect-get object :stream-start) (stream-data pdf object)))
+      (let ((data (let ((data (and (pdf-indirect-get object :stream-start) (decoded-data pdf object))))
+                    (and data (spend-decoded pdf (length data)) data)))
             (tile (mapcar (lambda (v) (deref pdf revision v)) (pdf-array-items (pdf-get dict "/BBox"))))
             (colour (list 0 0 0)) (colours '()) (whole nil) (rectangles '()) (other nil))
         (when (and data (= (length tile) 4) (every #'realp tile))
@@ -1242,8 +1156,9 @@ rg or k, one of them a rectangle covering its whole tile (/BBox); NIL else."
   "The colour OPERANDS give in the colour SPACE (COLOUR-SPACE), as (red green
 blue), each 0 to 1; NIL when not known, or for a colorant /None, which
 paints nothing. A colorant's tint 0 puts no ink down: white. LOOKUP gives
-the page's resources, as for COLOUR-SPACE."
-  (let ((numbers (remove-if-not #'realp operands)))
+the page's resources, as for COLOUR-SPACE. Numbers past a thousand either
+way are taken as a thousand, as no colour space reaches them."
+  (let ((numbers (mapcar (lambda (x) (max -1000 (min 1000 x))) (remove-if-not #'realp operands))))
     (case (first space)
       ((nil :device) (colour-of operands))
       (:separation (destructuring-bind (name alternate function) (rest space)
@@ -1403,8 +1318,8 @@ coordinates."
   (and (<= (- (first box) slack) x (+ (third box) slack)) (<= (- (second box) slack) y (+ (fourth box) slack))))
 
 (defun hidden-layers (pdf revision)
-  "The object numbers of REVISION's layers (optional content groups) that are off as it opens, as a list,
-worked out once for each revision."
+  "The object numbers of REVISION's layers (optional content groups) that
+are off as it opens, as a list, worked out once for each revision."
   (kept-for-pdf (pdf :hidden-layers revision)
     (let* ((properties (dref pdf revision (catalogue pdf revision) "/OCProperties"))
            (standard (dref pdf revision properties "/D"))
@@ -1446,21 +1361,25 @@ each resources dictionary's tables by kind (RESOURCE-TABLES)."
 (defstruct (content-reading (:constructor make-content-reading
                                 (drawing resources state stream source depth segments))
                             (:copier nil) (:predicate nil))
-  "One content stream being read into DRAWING (PAGE-DRAWING): its RESOURCES,
-the graphics STATE and the STACK of those saved, the STREAM index and the
-SOURCE object drawing, how deep in forms (DEPTH), and for a page's content
-streams joined, SEGMENTS, a vector of (START END NUMBER INDEX) of the data,
-in order. TM and TLM, the text matrices; PATH, the points of the path being
-built on the page, the last first, PATH-FROM where its operators begin,
-POINTS how many, STARTS and CURVES the places subpaths and curves begin;
-ANCHOR, where the operators placing the current text begin; CLIP-NEXT, true
-or :even-odd when the path clips once painted; TAGS, the marked content
-open, each (TAG HIDDEN ACTUAL MCID); BLOCKS, how many q blocks began at the
-top; STOPS, scratch for where characters begin and end, NUDGES for how far
-the text is moved on after each."
+  "One content stream being read into DRAWING (PAGE-DRAWING): its RESOURCES, the
+graphics STATE and the STACK of those saved, the STREAM index and the SOURCE
+object drawing, how deep in forms (DEPTH), and for a page's content streams
+joined, SEGMENTS, a vector of (START END NUMBER INDEX) of the data, in order. TM
+and TLM, the text matrices; PATH, the points of the path being built on the
+page, the last first, PATH-FROM where its operators begin, POINTS how many,
+STARTS and CURVES the places subpaths and curves begin; ANCHOR, where the
+operators placing the current text begin; CLIP-NEXT, true or :even-odd when the
+path clips once painted; TAGS, the marked content open, innermost first, each
+\(TAG HIDDEN ACTUAL MCID) with what it inherits from the tags outside it: HIDDEN
+true when any is in a layer that is off, ACTUAL and MCID the innermost given;
+DEPTH-PAST, how many q and BMC or BDC opened past 256 deep, counted, not kept
+\(each a list of two counts); BLOCKS, how many q blocks began at the top; STOPS,
+scratch for where characters begin and end, NUDGES for how far the text is moved
+on after each."
   drawing resources state stream source depth segments
   (stack '()) (tm (list 1 0 0 1 0 0)) (tlm (list 1 0 0 1 0 0))
   (path '()) (path-from nil) (points 0) (starts '()) (curves '()) (anchor nil) (clip-next nil) (tags '()) (blocks 0)
+  (stack-depth 0) (tag-depth 0) (depth-past (list 0 0))
   (stops (make-array 64 :element-type 'double-float :adjustable t :fill-pointer 0))
   (nudges (make-array 64 :element-type 'single-float :adjustable t :fill-pointer 0)))
 
@@ -1491,11 +1410,7 @@ that the octet AT is in: the last starting at or before it, else the
 first; NIL when READING is not of joined streams."
   (let ((segments (content-reading-segments reading)))
     (when segments
-      (let ((low 0) (high (length segments)))
-        (loop while (< low high)
-              do (let ((middle (floor (+ low high) 2)))
-                   (if (<= (first (aref segments middle)) at) (setf low (1+ middle)) (setf high middle))))
-        (aref segments (max 0 (1- low)))))))
+      (aref segments (max 0 (1- (bisect (middle 0 (length segments)) (<= (first (aref segments middle)) at))))))))
 
 (defun content-stream-at (reading at)
   "The index of the content stream the octet AT of READING is in."
@@ -1506,8 +1421,7 @@ first; NIL when READING is not of joined streams."
 where it is drawn from, the marked content it is in, and COLOUR-AT, the
 stream and the place of the operator setting its colour (SOURCE FROM . TO)."
   (let* ((drawing (content-reading-drawing reading)) (source (content-reading-source reading))
-         (tags (content-reading-tags reading)) (s (content-segment reading from))
-         (actual (find-if #'third tags)))
+         (tag (first (content-reading-tags reading))) (s (content-segment reading from)))
     (setf (mark-order mark) (incf (page-drawing-order drawing))
           (mark-stream mark) (if s (fourth s) (content-reading-stream reading))
           (mark-source mark) (if s (third s) source)
@@ -1518,10 +1432,10 @@ stream and the place of the operator setting its colour (SOURCE FROM . TO)."
                                        (cond ((null c) (rest colour-at))
                                              ((eq c s) (cons (- (cadr colour-at) (first c))
                                                              (- (min (cddr colour-at) (second c)) (first c)))))))
-          (mark-hidden mark) (and (some #'second tags) t)
-          (mark-mcid mark) (fourth (find-if #'fourth tags))
+          (mark-hidden mark) (and (second tag) t)
+          (mark-mcid mark) (fourth tag)
           (mark-block mark) (and (content-reading-stack reading) (content-reading-blocks reading)))
-    (when actual (setf (mark-actual mark) (third actual)))
+    (when (third tag) (setf (mark-actual mark) (third tag)))
     (vector-push-extend mark (page-drawing-marks drawing))))
 
 (defun path-point (reading x y)
@@ -1726,9 +1640,15 @@ q Q cm w gs and the colour operators."
            (at (list* (content-reading-source reading) from end)))
       (case key
         (:|q| (unless stack (incf (content-reading-blocks reading)))
-         (push (copy-state state) stack)
-         (when (> (length stack) 256) (setf stack (subseq stack 0 256))))
-        (:|Q| (when stack (setf state (pop stack))))
+         ;; past 256 deep a q is counted, not kept: its Q restores nothing
+         (if (>= (content-reading-stack-depth reading) 256)
+             (incf (first (content-reading-depth-past reading)))
+             (progn (incf (content-reading-stack-depth reading))
+                    (push (copy-state state) stack))))
+        (:|Q| (cond ((plusp (first (content-reading-depth-past reading)))
+                     (decf (first (content-reading-depth-past reading))))
+                    (stack (decf (content-reading-stack-depth reading))
+                           (setf state (pop stack)))))
         (:|cm| (when (and (= (length operands) 6) (every #'realp operands))
                  (setf (state-ctm state) (times operands (state-ctm state)))))
         (:|w| (when (realp (first operands)) (setf (state-line-width state) (operand-number operands 0))))
@@ -1818,19 +1738,38 @@ READING's content, when it sets the text state, moves the text or shows it."
   "Follow the operator KEY, a keyword, with OPERANDS in READING's content,
 when it opens or closes marked content: noting whether it is in a layer
 that is off, the text it stands for, and its marked content identifier
-\(MCID)."
-  (case key
-    (:|BMC| (push (list (first operands) nil nil nil) (content-reading-tags reading)))
-    (:|BDC| (let* ((drawing (content-reading-drawing reading))
-                   (named (let ((p (second operands))) (if (stringp p) (content-resource reading "/Properties" p) p)))
-                   (properties (deref (page-drawing-pdf drawing) (page-drawing-revision drawing) named))
-                   (layer (and (name-p (first operands) "/OC") (pdf-ref-p named)))
-                   (actual (or (pdf-get properties "/ActualText") (pdf-get properties "/Alt"))))
-              (push (list (first operands) (and layer (member layer (page-drawing-hidden drawing)) t)
+\(MCID), each inherited from the tags outside it. Past 256 deep a tag is
+counted, not kept."
+  (flet ((open-tag (tag hidden actual mcid)
+           (let ((outer (first (content-reading-tags reading))))
+             (if (>= (content-reading-tag-depth reading) 256)
+                 (incf (second (content-reading-depth-past reading)))
+                 (progn (incf (content-reading-tag-depth reading))
+                        (push (list tag (or hidden (second outer)) (or actual (third outer)) (or mcid (fourth outer)))
+                              (content-reading-tags reading)))))))
+    (case key
+      (:|BMC| (open-tag (first operands) nil nil nil))
+      (:|BDC| (let* ((drawing (content-reading-drawing reading))
+                     (named (let ((p (second operands))) (if (stringp p) (content-resource reading "/Properties" p) p)))
+                     (properties (deref (page-drawing-pdf drawing) (page-drawing-revision drawing) named))
+                     (layer (and (name-p (first operands) "/OC") (pdf-ref-p named)))
+                     (actual (or (pdf-get properties "/ActualText") (pdf-get properties "/Alt"))))
+                (open-tag (first operands) (and layer (member layer (page-drawing-hidden drawing)) t)
                           (and (stringp actual) actual)
-                          (let ((mcid (pdf-get properties "/MCID"))) (and (integerp mcid) mcid)))
-                    (content-reading-tags reading))))
-    (:|EMC| (pop (content-reading-tags reading)))))
+                          (let ((mcid (pdf-get properties "/MCID"))) (and (integerp mcid) mcid)))))
+      (:|EMC| (cond ((plusp (second (content-reading-depth-past reading)))
+                     (decf (second (content-reading-depth-past reading))))
+                    ((content-reading-tags reading)
+                     (decf (content-reading-tag-depth reading))
+                     (pop (content-reading-tags reading))))))))
+
+(defparameter *shading-text* "shading"
+  "The text a mark painted by a shading carries (SHADING-MARK), told by SHADING-MARK-P.")
+
+(defun shading-mark-p (mark)
+  "True when MARK is a fill painted by a shading (SHADING-MARK), whose colour
+may change across it."
+  (and (eq (mark-kind mark) :fill) (equal (mark-text mark) *shading-text*)))
 
 (defun shading-mark (reading name from end)
   "Add a mark of what the shading NAME paints, drawn by READING's operators
@@ -1844,7 +1783,7 @@ FROM to END: a filled shape where it reaches within what is clipped to
                       (shading-region pdf revision shading (state-ctm state) box (state-clips state)))))
     (when region
       (add-mark reading
-                (make-mark :kind :fill :text "shading"
+                (make-mark :kind :fill :text *shading-text*
                            :x0 (reduce #'min region :key #'car) :y0 (reduce #'min region :key #'cdr)
                            :x1 (reduce #'max region :key #'car) :y1 (reduce #'max region :key #'cdr)
                            :colour (shading-colour pdf revision shading (content-resource-function reading))
@@ -1873,7 +1812,7 @@ own content is read in its turn, no deeper than *DEEPEST-FORM*."
              (cond ((name-p (pdf-get dict "/Subtype") "/Image")
                     (place-picture reading (subseq (first operands) 1) number dict from end))
                    ((and (name-p (pdf-get dict "/Subtype") "/Form") (< (content-reading-depth reading) *deepest-form*))
-                    (let ((data (stream-data pdf object))
+                    (let ((data (decoded-data pdf object))
                           (inner (copy-state (content-reading-state reading))))
                       (when data
                         (let ((matrix (pdf-get dict "/Matrix")))
@@ -1910,17 +1849,26 @@ spent (SPEND-DECODED), and no more once the operators are (COUNT-OPERATOR)."
          (lambda (operator operands from end)
            (unless (count-operator drawing)
              (return-from reading))
-           ;; the operator as a keyword, found once, then compared by identity
+           ;; the operator as a keyword, found once, then compared by identity; one the file's values make
+           ;; fail costs that operator alone, said among the page's problems
            (let ((key (and (stringp operator) (find-symbol operator :keyword))))
-             (when (member key '(:|m| :|l| :|c| :|v| :|y| :|re|))
-               (unless (content-reading-path-from reading) (setf (content-reading-path-from reading) from)))
-             (when (member key '(:|BT| :|Td| :|TD| :|Tm| :|T*|))
-               (setf (content-reading-anchor reading) from))
-             (state-operator reading key operands from end)
-             (path-operator reading key operands end)
-             (text-operator reading key operands from end)
-             (tag-operator reading key operands)
-             (object-operator reading key operands from end)))
+             (handler-case
+                 (progn
+                   (when (member key '(:|m| :|l| :|c| :|v| :|y| :|re|))
+                     (unless (content-reading-path-from reading) (setf (content-reading-path-from reading) from)))
+                   (when (member key '(:|BT| :|Td| :|TD| :|Tm| :|T*|))
+                     (setf (content-reading-anchor reading) from))
+                   (state-operator reading key operands from end)
+                   (path-operator reading key operands end)
+                   (text-operator reading key operands from end)
+                   (tag-operator reading key operands)
+                   (object-operator reading key operands from end))
+               (error (e)
+                 (pushnew (format nil "page ~d: the operator ~a at ~:d of its content could not be followed: ~a"
+                                  (1+ (page-index (page-drawing-page drawing)))
+                                  (shorten-string (princ-to-string operator) 20 :one-line t) from
+                                  (shorten-string (princ-to-string e) 160 :one-line t))
+                          (page-drawing-problems drawing) :test #'string=)))))
          data :limit *most-operators*)))))
 
 (defun page-content-joined (drawing)
@@ -2107,7 +2055,7 @@ words: near the top left, in the middle, at the bottom right..."
                      (and (mark-font mark) (font-base (mark-font mark)))))
       (:fill (format nil "~a ~d by ~d pt ~a, ~a"
                      (cond ((equal (mark-text mark) "rectangle") "a filled rectangle")
-                           ((equal (mark-text mark) "shading") "a shading")
+                           ((shading-mark-p mark) "a shading")
                            (t "a filled shape"))
                      width height where (colour-words (mark-colour mark))))
       (:image (format nil

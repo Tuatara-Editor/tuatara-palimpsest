@@ -153,12 +153,12 @@ in one only of more than 0.3)."
                                   do (let* ((k (- j down))
                                             (p (placed (if (< -1 k ha) (svref ra k) 0)))
                                             (q (other (if (< -1 j hb) (svref rb j) 0)))
-                                            (pg (placed (if (< -1 (+ k reach) (+ ha reach reach)) (svref ga
-                                                                                                         (+ k reach))
-                                                                                                         0)))
-                                            (qg (other (if (< -1 (+ j reach) (+ hb reach reach)) (svref gb
-                                                                                                        (+ j reach))
-                                                                                                        0))))
+                                            (pg (placed (if (< -1 (+ k reach) (+ ha reach reach))
+                                                            (svref ga (+ k reach))
+                                                            0)))
+                                            (qg (other (if (< -1 (+ j reach) (+ hb reach reach))
+                                                           (svref gb (+ j reach))
+                                                           0))))
                                        (declare (type (unsigned-byte 62) p q pg qg))
                                        (incf only (logcount (logxor p q)))
                                        (incf either (logcount (logior p q)))
@@ -188,14 +188,11 @@ fill pointers."
   "Keep the shape S in INDEX (SHAPE-INDEX), in its place by its ink and reading order."
   (let* ((key (shape-key (length (shape-rows s)) (shape-across s)))
          (kept (or (gethash key index) (setf (gethash key index) (make-array 4 :adjustable t :fill-pointer 0))))
-         (low 0) (high (fill-pointer kept)))
-    ;; the first kept after S: more ink, or as much and later in reading order
-    (loop while (< low high)
-          do (let* ((middle (ash (+ low high) -1)) (m (aref kept middle)))
-               (if (or (< (shape-ink m) (shape-ink s))
-                       (and (= (shape-ink m) (shape-ink s)) (< (shape-serial m) (shape-serial s))))
-                   (setf low (1+ middle))
-                   (setf high middle))))
+         ;; the first kept after S: more ink, or as much and later in reading order
+         (low (bisect (middle 0 (fill-pointer kept))
+                (let ((m (aref kept middle)))
+                  (or (< (shape-ink m) (shape-ink s))
+                      (and (= (shape-ink m) (shape-ink s)) (< (shape-serial m) (shape-serial s))))))))
     (vector-push-extend s kept)
     (replace kept kept :start1 (1+ low) :start2 low :end2 (1- (fill-pointer kept)))
     (setf (aref kept low) s)))
@@ -214,12 +211,8 @@ in ink (of as near, the first in reading order), in reading order."
                                    (shapes-sizes-near-p h w hh ww)
                                    (gethash (shape-key hh ww) index))
                    when kept
-                     do (let ((low 0) (high (fill-pointer kept)) (taken 0))
-                          (loop while (< low high)
-                                do (let ((middle (ash (+ low high) -1)))
-                                     (if (< (shape-ink (aref kept middle)) ink)
-                                         (setf low (1+ middle))
-                                         (setf high middle))))
+                     do (let ((low (bisect (middle 0 (fill-pointer kept)) (< (shape-ink (aref kept middle)) ink)))
+                              (taken 0))
                           ;; outward from the first of as much ink, the nearer first
                           (let ((down (1- low)) (up low))
                             (loop while (< taken most)
@@ -385,18 +378,18 @@ of them takes two seconds or so, however unlike they are.")
   "How tall, in points, a line's taller characters are drawn on the pages of shapes.")
 
 (defstruct (shape-sheet (:constructor make-shape-sheet (save next)) (:copier nil) (:predicate nil))
-  "The pages of shapes being laid out and written: SAVE, the COPY-SAVE they
-are written into, each page's operators as soon as it is full. NEXT, the
-next object number free. PAGES, those written, each (CONTENTS LINKS
-HEADINGS), the latest first, being the number of its content stream, those of its
-links, and its headings, each (X Y FUNCTION), FUNCTION giving the heading's
-text from the number of pages of shapes. LINKS and HEADINGS, those of the
-page being laid out, its links each (X0 Y0 X1 Y1 PAGE GENERATION X Y), a
-box of it leading to the place X Y of the scanned page PAGE. OUT, where its
-operators are being written. Y, how far down it has been filled, from its
-foot. FRAMER, the function (PAGE-FRAMER) framing characters not judged on the
-page being laid out, made when the first is framed, and KEYED, true once that
-page's key says what the frames mean."
+  "The pages of shapes being laid out and written: SAVE, the COPY-SAVE they are
+written into, each page's operators as soon as it is full. NEXT, the next object
+number free. PAGES, those written, each (CONTENTS LINKS HEADINGS), the latest
+first, being the number of its content stream, those of its links, and its
+headings, each (X Y FUNCTION), FUNCTION giving the heading's text from the
+number of pages of shapes. LINKS and HEADINGS, those of the page being laid out,
+its links each (X0 Y0 X1 Y1 PAGE GENERATION X Y), a box of it leading to the
+place X Y of the scanned page PAGE. OUT, where its operators are being written.
+Y, how far down it has been filled, from its foot. FRAMER, the function
+\(PAGE-FRAMER) framing characters not judged on the page being laid out, made
+when the first is framed, and KEYED, true once that page's key says what the
+frames mean."
   save next (pages '()) (links '()) (headings '()) (out (make-string-output-stream)) (y 0) (framer nil) (keyed nil))
 
 (defun sheet-frame-not-judged (sheet x0 y0 x1 y1)
@@ -425,17 +418,13 @@ what the frame means (WRITE-SIGNS-KEY) when it has none yet."
         (push (list contents
                     (loop for (x0 y0 x1 y1 to generation x y) in (reverse (shape-sheet-links sheet))
                           collect (let ((link (sheet-number sheet)))
-                                    (save-object save
-                                                 link
-                                                 (pdf-value-text (list (cons "/Type" "/Annot") (cons "/Subtype" "/Link")
-                                                                       (cons "/Rect" (list x0 y0 x1 y1))
-                                                                       (cons "/Border" (list 0 0 0))
-                                                                       (cons "/Dest"
-                                                                             (list (list :ref to generation)
-                                                                                   "/XYZ"
-                                                                                   x
-                                                                                   y
-                                                                                   "null")))))
+                                    (save-object save link
+                                                 (pdf-value-text
+                                                  (list (cons "/Type" "/Annot") (cons "/Subtype" "/Link")
+                                                        (cons "/Rect" (list x0 y0 x1 y1))
+                                                        (cons "/Border" (list 0 0 0))
+                                                        (cons "/Dest"
+                                                              (list (list :ref to generation) "/XYZ" x y "null")))))
                                     link))
                     (reverse (shape-sheet-headings sheet)))
               (shape-sheet-pages sheet)))))
@@ -671,14 +660,14 @@ judged, framed where they are set too."
 and its box."
   (list (glyph-picture glyph) (glyph-page glyph) (glyph-x0 glyph) (glyph-y0 glyph) (glyph-x1 glyph) (glyph-y1 glyph)))
 
-(defun not-judged-keys (glyphs)
-  "A table holding the keys (NOT-JUDGED-KEY) of GLYPHS, the characters not
+(defun not-judged-keys (keys)
+  "A table holding KEYS, the keys (NOT-JUDGED-KEY) of the characters not
 judged of a scan reading (SCAN-READING-NOT-JUDGED). Its characters are read
 again for the pages of shapes, so they are told by their place, not by
 identity."
   (let ((table (make-hash-table :test 'equal)))
-    (dolist (g glyphs table)
-      (setf (gethash (not-judged-key g) table) t))))
+    (dolist (key keys table)
+      (setf (gethash key table) t))))
 
 (defun shapes-of-page (sheet scan mark page cut overlays not-judged)
   "Set on SHEET the heading of the scanned PAGE, whose picture MARK draws, and
@@ -778,15 +767,17 @@ in the font object FONT."
                          (overlaid-page-text pdf revision page font open-state close-state overlay)
                          :generation (page-generation page))))))))
 
-(defun shapes-copy (analysis revision target &key (cancel (list nil)) (progress (constantly nil)))
+(defun shapes-copy (analysis revision target &key (cancel (list nil)) (progress (constantly nil)) (not-judged :unknown))
   "Write to TARGET the revision REVISION of ANALYSIS's PDF with one save more
 setting pages of shapes before its own. For each scanned page, its
 characters of one size are set side by side (PAGE-SHAPES), grouped by shape
 \(SHAPE-GROUPS), each a link to its place, those that match no other last,
 each with its line and place in it. On the scanned page, those are framed
-and labelled so. The characters not judged (SCAN-READING-NOT-JUDGED) are
-framed dotted and labelled so where they are set and on the scanned page,
-with the key. What is not drawn, past *SHAPES-SHOWN-MOST*,
+and labelled so. The characters not judged are framed dotted and labelled
+so where they are set and on the scanned page, with the key: NOT-JUDGED,
+their keys (NOT-JUDGED-KEY) as the examination found them, else
+\(:UNKNOWN) those of SCAN-READING-NOT-JUDGED, the scanned pages examined
+again. What is not drawn, past *SHAPES-SHOWN-MOST*,
 *SHAPES-GROUPS-SHOWN-MOST* and *SHAPES-ALONE-SHOWN-MOST*, or not read, past
 *SCAN-CHARACTERS-MOST* and *SCAN-CHARACTERS-IN-ALL*, is said. PROGRESS, a
 function of the part done from 0 to 1. Returns TARGET; :NONE when REVISION
@@ -803,7 +794,10 @@ saying why when no copy can be made."
              (save (make-copy-save pdf revision))
              (font next) (open-state (+ next 1)) (close-state (+ next 2)) (info (+ next 3)) (new-top (+ next 4))
              (sheet (make-shape-sheet save (+ next 5))) (overlays (make-hash-table :test 'eq)) (characters 0)
-             (not-judged (not-judged-keys (scan-reading-not-judged (scans-read pdf revision)))))
+             (not-judged (not-judged-keys (if (listp not-judged)
+                                              not-judged
+                                              (mapcar #'not-judged-key
+                                                      (scan-reading-not-judged (scans-read pdf revision)))))))
         (save-object save font *label-font*)
         (save-object save info (copy-information analysis revision
                                                  "its scanned pages' characters set side by side by their shapes"))
@@ -813,7 +807,8 @@ saying why when no copy can be made."
               do (when (car cancel) (return-from shapes-copy nil))
                  (job-check-stop)
                  (funcall progress (/ (1- k) (length pictures)))
-                 (loop for (scan mark) in (scan-picture-reads pdf revision picture page)
+                 ;; the characters alone read again, none of the measures of the page the examination made
+                 (loop for (scan mark) in (scan-picture-reads pdf revision picture page :characters-only t)
                        do (let ((cut (and scan (multiple-value-bind (now cut) (characters-kept scan characters)
                                                  (setf characters now)
                                                  cut))))
@@ -835,11 +830,11 @@ saying why when no copy can be made."
           (save-object save (second root) (object-text-with pdf revision (second root) (list (cons "/Pages" reference)))
                        :generation (or (third root) 0)))
         (write-shape-frames save sheet pdf revision overlays font open-state close-state)
-        (finish-copy-save save revision target (shape-sheet-next sheet) info)))))
+        (finish-copy-save pdf save revision target (shape-sheet-next sheet) info)))))
 
 ;;; The commands
 
-(define-command palimpsest-show-shapes ()
+(define-command palimpsest-show-shapes (:cursors :once)
   "Show beside the report, in a window of its own that \\`q' there closes, the
 shapes of the characters of the PDF's scanned pages. Each page's characters
 of one size are side by side, grouped by their shape (made black and white
@@ -858,12 +853,12 @@ beside the PDF examined; the PDF itself is never changed. Shown already,
 stays selected throughout."
   (show-copy t))
 
-(define-command palimpsest-write-shapes ()
+(define-command palimpsest-write-shapes (:cursors :once)
   "Write the shapes of the characters of the PDF's scanned pages
-\(\\<palimpsest-mode>\\[palimpsest-show-shapes]) to a PDF of its own, to keep or show to others: of the
-revision whose part of the report point is in, else the latest. Asked
-where, offered in the directory last saved to, else in the home directory; never
-beside the PDF examined nor in the package's own directory, nothing written
-over. The shapes are set side by side afresh, the PDF examined never
-changed."
+\(\\<palimpsest-mode>\\[palimpsest-show-shapes]) to a PDF of its own, to keep or
+show to others: of the revision whose part of the report point is in, else the
+latest. Asked where, offered in the directory last saved to, else in the home
+directory; never beside the PDF examined nor in the package's own directory,
+nothing written over. The shapes are set side by side afresh, the PDF examined
+never changed."
   (write-copy t))

@@ -188,10 +188,10 @@ in the cache directory, nothing written over. A directory named in
 entry made it evidence. When you are asked where to save, give the case's own
 work directory, beside the evidence directory and not inside it.
 
-~C-x k~ closes the report. When its copies were not saved it asks =Revisions and
-logs not saved: close and delete them?=. ~y~ closes the report, deletes its
-directory and closes the revisions and logs opened from it. Anything else keeps
-it. ~q~ in the report leaves its window as it was before and keeps the report,
+~C-x k~ closes the report. When its copies were not saved it asks =Delete the
+unsaved revisions?=, what goes with them shown beside it. ~y~ closes the report,
+deletes its directory and closes the revisions and logs opened from it.
+Anything else keeps it. ~q~ in the report leaves its window as it was before and keeps the report,
 which ~C-x b~ goes back to; ~C-c Q~ does the same, and chapter 4 gives it its
 other use.
 

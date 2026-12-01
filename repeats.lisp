@@ -461,12 +461,11 @@ them past it are not kept, and the list says so.")
 
 (defstruct (compared-file (:copier nil) (:predicate nil))
   "A PDF set beside others (FILES-COMPARED): NAME and PATH, or for one read
-shut in its place among those compared, from 0; PICTURES, its
-pictures that are no scans, each (IDENTITY WORDS), IDENTITY what the picture
-draws (PICTURE-IDENTITY) and WORDS where it is drawn (PICTURE-GROUP-WORDS);
-MARKS, its scanned marks as large as a signature
-or a stamp (INK-MARKs); WHY, in words, why it could not be read or its marks
-were not kept, or NIL."
+shut in its place among those compared, from 0; PICTURES, its pictures that
+are no scans, each (IDENTITY WORDS), IDENTITY what the picture draws
+\(PICTURE-IDENTITY) and WORDS where it is drawn (PICTURE-GROUP-WORDS); MARKS,
+its scanned marks as large as a signature or a stamp (INK-MARKs); WHY, in
+words, why it could not be read or its marks were not kept, or NIL."
   name path pictures marks why)
 
 (defun compared-file (path &optional (room *compared-marks-pixels-most*))
@@ -571,10 +570,10 @@ its ring not of the samples *MARK-RING* takes."
 (defun compared-shut-in (paths directory &key settings room)
   "Read the PDF, the first of PATHS, for setting beside others, as the work
 shut in does (COMPARED-FILE, its marks kept within ROOM pixels), and say what
-was read as data: its pictures, each (IDENTITY WORDS), IDENTITY printed;
-its marks (MARK-DATA),
-the pixels of the Kth written to mark-K in DIRECTORY; why it could not be
-read or its marks were not kept, or NIL; and the pixels of its marks in all. SETTINGS as SHUT-IN carries them."
+was read as data: its pictures, each (IDENTITY WORDS), IDENTITY printed; its
+marks (MARK-DATA), the pixels of the Kth written to mark-K in DIRECTORY; why
+it could not be read or its marks were not kept, or NIL; and the pixels of its
+marks in all. SETTINGS as SHUT-IN carries them."
   (call-with-settings
    settings
    (lambda ()
@@ -590,12 +589,13 @@ read or its marks were not kept, or NIL; and the pixels of its marks in all. SET
 
 (defun compare-shut-in (paths directory &key settings entries words (past 0))
   "Set beside one another the PDFs ENTRIES says were read, each (NAME DATA),
-DATA what COMPARED-SHUT-IN said of it, whose marks' pixels are under the
-first of PATHS, in a directory for each numbered from 0, as the work shut in
-does (FILES-COMPARED), the pixels read within *COMPARED-MARKS-PIXELS-MOST*.
+DATA what COMPARED-SHUT-IN said of it, whose marks' pixels are under the first
+of PATHS, in a directory for each numbered from 0, as the work shut in does
+\(FILES-COMPARED), the pixels read within *COMPARED-MARKS-PIXELS-MOST*.
 Returns the pieces of the list (COMPARED-PIECES, WORDS naming the directory
-compared, PAST the PDFs found and not compared; PIECES-DATA), and how many files, pictures in more than one, and
-pairs of marks the same. SETTINGS as SHUT-IN carries them."
+compared, PAST the PDFs found and not compared; PIECES-DATA), and how many
+files, pictures in more than one, and pairs of marks the same. SETTINGS as
+SHUT-IN carries them."
   (call-with-settings
    settings
    (lambda ()
@@ -623,9 +623,9 @@ pairs of marks the same. SETTINGS as SHUT-IN carries them."
   "The pieces of the list of what the PDFs of DIRECTORY, a directory's name as
 it is shown, share (FILES-COMPARED): FILES, the PICTURES in more than one of
 them, the PAIRS of marks the same, LEFT pairs untried. PAST, how many more
-PDFs were found and not compared (*COMPARED-FILES-MOST*), is said. Each file's name is a
-button, its action (:VISIT N), N its PATH, the place it has among those
-compared."
+PDFs were found and not compared (*COMPARED-FILES-MOST*), is said. Each file's
+name is a button, its action (:VISIT N), N its PATH, the place it has among
+those compared."
   (collecting-pieces (put)
     (flet ((file-link (file)
              (put (escape-controls (compared-file-name file)) :link (list :visit (compared-file-path file)))))
@@ -666,10 +666,10 @@ compared."
             (put (format nil ": ~a~%" (escape-controls (compared-file-why file))) :list-note)))))))
 
 (define-major-mode palimpsest-compared-mode special-mode
-  "The pictures and the marks as large as a signature or a stamp that the
-PDFs of a directory share, as palimpsest set them beside one another
-\(\\[palimpsest-compare-files]).
-\\<palimpsest-compared-mode>\\[push-button] on a file's name opens it; \\[quit-window] leaves."
+  "The pictures and the marks as large as a signature or a stamp that the PDFs
+of a directory share, as palimpsest set them beside one another
+\(\\[palimpsest-compare-files]). \\<palimpsest-compared-mode>\\[push-button]
+on a file's name opens it; \\[quit-window] leaves."
   :lighter "Palimpsest compared" :interactive nil)
 
 (defstruct (palimpsest-compare-job (:include job) (:constructor make-palimpsest-compare-job (buffer directory))
@@ -758,21 +758,22 @@ read in the editor."
                                                  (lambda (action)
                                                    (let ((path (and (string= (first action) "visit")
                                                                     (integerp (second action))
+                                                                    (< -1 (second action) (length paths))
                                                                     (nth (second action) paths))))
                                                      (and path (lambda () (visit-path path)))))))))))))))))
 
-(define-command palimpsest-compare-files ()
+(define-command palimpsest-compare-files (:cursors :once)
   "Set beside one another the PDFs of a directory asked for, to find a
-signature, a stamp or a seal the same in two of them. Their pictures that
-are no scans are set beside one another by their octets, and the marks of
-their scanned pages as large as a signature or a stamp pixel by pixel, as
-\\[palimpsest] does within one file. Listed are the
-pictures in more than one file and the pairs of marks of two files the same.
-No hand signs twice alike and no stamp presses twice alike, but an office's
-logo, or a signature it keeps as a picture, is honestly the same in every
-letter: whether they should differ is for you to judge. The files are only
-read, as many as *compared-files-most* of them; read in the background, as
-long as examining each of them takes."
+signature, a stamp or a seal the same in two of them. Their pictures that are
+no scans are set beside one another by their octets, and the marks of their
+scanned pages as large as a signature or a stamp pixel by pixel, as
+\\[palimpsest] does within one file. Listed are the pictures in more than one
+file and the pairs of marks of two files the same. No hand signs twice alike
+and no stamp presses twice alike, but an office's logo, or a signature it
+keeps as a picture, is honestly the same in every letter: whether they should
+differ is for you to judge. The files are only read, as many as
+*compared-files-most* of them; read in the background, as long as examining
+each of them takes."
   (let ((buffer (current-buffer)))
     (start-directory-job "Compare the pictures and marks of the PDFs in directory: "
                          (lambda (directory) (make-palimpsest-compare-job buffer directory))

@@ -58,8 +58,9 @@ its byte order mark, so that no character is lost."
   "VALUE, as PDF-OBJECT-AT reads one, written as a PDF writes it: a name (text
 with a / first, PDF-NAME-TEXT), true, false and null as words, other text as
 a literal string (PDF-LITERAL-TEXT), a number, a reference, an array or a
-dictionary."
+dictionary; (:WRITTEN TEXT), TEXT already written so."
   (cond ((pdf-ref-p value) (format nil "~d ~d R" (second value) (or (third value) 0)))
+        ((and (consp value) (eq (first value) :written)) (second value))
         ((pdf-dictionary-p value)
          (format nil
                  "<< ~{~a~^ ~} >>"
@@ -77,15 +78,16 @@ dictionary."
 ;;; The drawing laid over a page
 
 (defparameter *draw-colours*
-  '((0.8 0.45 0.0) (0.55 0.15 0.7) (0.6 0.4 0.2) (0.6 0.55 0.0) (0.4 0.4 0.75))
-  "The colours the objects drawing a page are framed in, one after another:
-each content stream, form and picture its own. Red, blue and dark green are
-left out: they are the strengths of signs (*STRENGTH-COLOURS*).")
+  '((0.8 0.45 0.0) (0.55 0.15 0.7) (0.6 0.4 0.2) (0.6 0.55 0.0) (0.4 0.4 0.4))
+  "The colours the objects drawing a page are framed in, one after another: each
+content stream, form and picture its own. Red, blue and dark green are left out:
+they are the strengths of signs (*STRENGTH-STANDARDS*, *STRENGTH-SETTINGS*).")
 
 (defparameter *shape-frame-colour* '(0.55 0.15 0.7)
   "The colour the characters matching no other shape are framed in on their
 scanned page (PALIMPSEST-SHOW-SHAPES), (red green blue): red, blue and dark
-green are for the strengths of signs (*STRENGTH-COLOURS*).")
+green are for the strengths of signs (*STRENGTH-STANDARDS*,
+*STRENGTH-SETTINGS*).")
 
 (defparameter *shape-note-grey* 0.35
   "The grey of the small words of the pages of shapes: counts, places and
@@ -121,47 +123,51 @@ just inside it. Labels are set LABEL-SIZE points tall."
 
 (defparameter *strength-standards*
   '((:strong "#e60000" :whole) (:look "#1a4ce6" :dashed) (:not-judged "#007326" :dotted))
-  "The standard colour and line of a frame on a scanned picture drawn by d, by
-the strength of the sign it frames, each (STRENGTH COLOUR LINE): the
-settings' defaults, and what is used when a setting holds no colour or no
-line (STRENGTH-COLOUR, STRENGTH-DASH).")
+  "The standard colour and line of a frame on a scanned picture drawn by
+\\<palimpsest-mode>\\[palimpsest-draw-objects], by the strength of the sign it
+frames, each (STRENGTH COLOUR LINE): the settings' defaults, and what is used
+when a setting holds no colour or no line (STRENGTH-COLOUR, STRENGTH-DASH).")
 
 (define-package-setting *palimpsest-strong-colour* (second (assoc :strong *strength-standards*))
-  "The colour a strong sign is framed in on a scanned picture drawn by d.
-The frame is drawn whole, so it can be told from the others printed in black
-and white too.
+  "The colour a strong sign is framed in on a drawn scanned picture.
+\\<palimpsest-mode>\\[palimpsest-draw-objects] draws it. The frame is
+drawn whole, so it can be told from the others printed in black and white
+too.
 - a colour: \"#rrggbb\", a name such as :red, or a number of the 256 colours;
   red by default."
   :values (or string keyword (integer 0 255)))
 
 (define-package-setting *palimpsest-look-colour* (second (assoc :look *strength-standards*))
-  "The colour a sign worth a look is framed in on a scanned picture drawn by d.
-The frame is dashed.
+  "The colour a sign worth a look is framed in on a drawn scanned picture.
+\\<palimpsest-mode>\\[palimpsest-draw-objects] draws it. The frame is dashed.
 - a colour: \"#rrggbb\", a name such as :blue, or a number of the 256 colours;
   blue by default."
   :values (or string keyword (integer 0 255)))
 
 (define-package-setting *palimpsest-not-judged-colour* (second (assoc :not-judged *strength-standards*))
-  "The colour a character not judged is framed in on a scanned picture drawn by
-d. The frame is dotted; dark green stands out on a grey or a black and white
-scan where grey would not.
+  "The colour a character not judged is framed in on a drawn scanned picture.
+\\<palimpsest-mode>\\[palimpsest-draw-objects] draws it. The frame is
+dotted; dark green stands out on a grey or a black and white scan where
+grey would not.
 - a colour: \"#rrggbb\", a name such as :green, or a number of the 256
   colours; dark green by default."
   :values (or string keyword (integer 0 255)))
 
 (define-package-setting *palimpsest-strong-line* (third (assoc :strong *strength-standards*))
-  "How the frame of a strong sign is drawn on a scanned picture drawn by d.
+  "How the frame of a strong sign is drawn on a drawn scanned picture.
+\\<palimpsest-mode>\\[palimpsest-draw-objects] draws it.
 - :whole, by default, :dashed or :dotted."
   :values (member :whole :dashed :dotted))
 
 (define-package-setting *palimpsest-look-line* (third (assoc :look *strength-standards*))
-  "How the frame of a sign worth a look is drawn on a scanned picture drawn by d.
+  "How the frame of a sign worth a look is drawn on a drawn scanned picture.
+\\<palimpsest-mode>\\[palimpsest-draw-objects] draws it.
 - :whole, :dashed, by default, or :dotted."
   :values (member :whole :dashed :dotted))
 
 (define-package-setting *palimpsest-not-judged-line* (third (assoc :not-judged *strength-standards*))
-  "How the frame of a character not judged is drawn on a scanned picture drawn
-by d.
+  "How the frame of a character not judged is drawn on a drawn scanned picture.
+\\<palimpsest-mode>\\[palimpsest-draw-objects] draws it.
 - :whole, :dashed or :dotted, by default."
   :values (member :whole :dashed :dotted))
 
@@ -283,9 +289,9 @@ when there was any."
 
 (defun frame-not-judged (out frame scan mark page &key copies bare not-judged)
   "Frame on PAGE, dark green and dotted (STRENGTH-FRAME), the characters of
-NOT-JUDGED cut from SCAN, the picture MARK draws, and hatch the clipped ink
-the characters of COPIES and BARE were judged without. True when anything was drawn, so that the page
-needs the key saying what it means."
+NOT-JUDGED cut from SCAN, the picture MARK draws, and hatch the clipped ink the
+characters of COPIES and BARE were judged without. True when anything was drawn,
+so that the page needs the key saying what it means."
   (let ((width (scan-picture-width scan)) (height (scan-picture-height scan)) (keyed nil))
     (dolist (glyph not-judged)
       (when (glyph-on-mark-p glyph mark page)
@@ -332,9 +338,10 @@ number and subtype."
     (let* ((annot (deref pdf revision value))
            (subtype (and (pdf-dictionary-p annot) (pdf-get annot "/Subtype")))
            (box (and (pdf-dictionary-p annot) (box-of (deref pdf revision (pdf-get annot "/Rect"))))))
-      (when (and box (stringp subtype) (not (string= subtype "/Popup")))
+      (when (and box (name-text subtype) (not (string= subtype "/Popup")))
         (destructuring-bind (x0 y0 x1 y1) box
-          (funcall frame x0 y0 x1 y1 (format nil "~@[~d ~]~a" (and (pdf-ref-p value) (second value)) (subseq subtype 1))
+          (funcall frame x0 y0 x1 y1
+                   (format nil "~@[~d ~]~a" (and (pdf-ref-p value) (second value)) (name-text subtype))
                    *annotation-colour* :dashed t))))))
 
 (defun scan-of-mark (scans page mark)
@@ -410,7 +417,7 @@ producer."
           (pdf-literal-text "palimpsest, a package of Tuatara")))
 
 (defun overlaid-page-text (pdf revision page font open-state close-state overlay)
-  "PAGE's dictionary written anew, as a PDF writes it, with the content
+  "PAGE's dictionary as the file writes it, with the content
 stream OVERLAY drawn over its own drawing, that kept apart between the
 streams OPEN-STATE (q) and CLOSE-STATE (Q), and the font object FONT among
 its resources as /PalimpsestLabel."
@@ -426,12 +433,16 @@ its resources as /PalimpsestLabel."
          (new-resources (acons "/Font" (append (remove "/PalimpsestLabel" fonts :key #'car :test #'string=)
                                                (list (cons "/PalimpsestLabel" (list :ref font 0))))
                                (remove "/Font" resources :key #'car :test #'string=))))
-    (pdf-value-text (append (remove-if (lambda (pair) (member (car pair) '("/Contents" "/Resources") :test #'string=))
-                                       dict)
-                            (list (cons "/Resources" new-resources)
-                                  (cons "/Contents" (append (list (list :ref open-state 0)) contents
-                                                            (list (list :ref close-state 0)
-                                                                  (list :ref overlay 0)))))))))
+    (let ((changes (list (cons "/Resources" (pdf-value-text new-resources))
+                         (cons "/Contents" (pdf-value-text (append (list (list :ref open-state 0)) contents
+                                                                   (list (list :ref close-state 0)
+                                                                         (list :ref overlay 0))))))))
+      ;; the page's dictionary as the file writes it, its strings and names kept, only those two entries new
+      (or (multiple-value-bind (octets at) (and (page-number page) (object-source pdf revision (page-number page)))
+            (and octets (dictionary-text-with octets at changes)))
+          (pdf-value-text (append (remove-if (lambda (pair) (assoc (car pair) changes :test #'string=)) dict)
+                                  (mapcar (lambda (change) (cons (car change) (list :written (cdr change))))
+                                          changes)))))))
 
 (defun first-free-number (pdf)
   "The object number after the highest any save of PDF names."
@@ -493,32 +504,40 @@ before its length."
   (save-put save data)
   (save-put save (format nil "~%endstream~%endobj~%")))
 
-(defun copy-trailer-entries (revision info base)
-  "The entries, as written, of the trailer of a copy of REVISION whose octets
-count from BASE: INFO its document information, the revision's own root and
-identifier, and the revision's cross-reference section as the one before,
-when the revision names one."
-  (let ((trailer (revision-trailer revision)) (named (revision-startxref revision)))
+(defun copy-trailer-entries (pdf revision info base)
+  "The entries, as written, of the trailer of a copy of REVISION of PDF whose
+octets count from BASE: INFO its document information, the revision's own
+root and identifier (REVISION-ID, its octets as written), and the
+revision's cross-reference section as the one before, where it was found,
+when the revision has one."
+  (let ((root (pdf-get (revision-trailer revision) "/Root")) (id (revision-id pdf revision))
+        (section (and (not (eq (revision-xref-kind revision) :none)) (revision-xref-at revision))))
     (append (list (format nil "/Info ~d 0 R" info))
-            (loop for key in '("/Root" "/ID")
-                  for value = (pdf-get trailer key)
-                  when value
-                    collect (format nil "~a ~a" (pdf-name-text key) (pdf-value-text value)))
-            (and named (list (format nil "/Prev ~d" (- named base)))))))
+            (and root (list (format nil "/Root ~a" (pdf-value-text root))))
+            (and id (list (format nil "/ID [<~a> <~a>]" (id-hex (first id)) (id-hex (second id)))))
+            (and section (list (format nil "/Prev ~d" (- section base)))))))
 
-(defun finish-copy-save (save revision target size info)
-  "End SAVE, a copy of REVISION, with a cross-reference table for the objects
-added and a trailer going back to the revision's, of SIZE objects, naming
-INFO its document information and the revision's own root and identifier;
-and write it to TARGET, a new file. Returns TARGET."
-  (let ((xref (- (copy-save-fill save) (copy-save-base save))))
+(defun finish-copy-save (pdf save revision target size info)
+  "End SAVE, a copy of REVISION of PDF, with a cross-reference table for the
+objects added and a trailer going back to the revision's, of SIZE objects,
+naming INFO its document information and the revision's own root and
+identifier; and write it to TARGET, a new file. A revision with no
+cross-reference section of its own has its objects, as they were found,
+listed in the table too, so that a reader finds them. Returns TARGET."
+  (let ((xref (- (copy-save-fill save) (copy-save-base save)))
+        (entries (copy-list (copy-save-entries save))))
+    (when (eq (revision-xref-kind revision) :none)
+      (maphash (lambda (number entry)
+                 (when (and (plusp number) (eq (entry-kind entry) :used) (not (assoc number entries)))
+                   (push (list* number (or (entry-generation entry) 0) (entry-place entry)) entries)))
+               (revision-entries revision)))
     (save-put save (format nil "xref~%0 1~%0000000000 65535 f~c~c" #\Return #\Newline))
-    (dolist (entry (sort (copy-list (copy-save-entries save)) #'< :key #'car))
+    (dolist (entry (sort entries #'< :key #'car))
       (destructuring-bind (number generation . offset) entry
         (save-put save (format nil "~d 1~%~10,'0d ~5,'0d n~c~c" number (- offset (copy-save-base save)) generation
                                #\Return #\Newline))))
     (save-put save (format nil "trailer~%<< /Size ~d ~{~a~^ ~} >>~%startxref~%~d~%%%EOF~%"
-                           size (copy-trailer-entries revision info (copy-save-base save)) xref))
+                           size (copy-trailer-entries pdf revision info (copy-save-base save)) xref))
     (ensure-directories target)
     (write-new-file target (copy-save-octets save) :end (copy-save-fill save))
     target))
@@ -610,9 +629,9 @@ before."
 (defun marked-copy (analysis revision target &key (cancel (list nil)))
   "Write to TARGET the revision REVISION of ANALYSIS's PDF with one save more
 laying the drawing of OVERLAY-OPERATORS over each of its pages (for a picture
-file's, only the signs found on its scanned page); the page's
-own drawing kept apart between q and Q, and document information of its own
-saying what the copy is (the revision's own in the save before). Returns TARGET; an error saying why
+file's, only the signs found on its scanned page); the page's own drawing kept
+apart between q and Q, and document information of its own saying what the copy
+is (the revision's own in the save before). Returns TARGET; an error saying why
 it cannot be made (an encrypted file, whose added streams would be read as
 encrypted too)."
   (let ((pdf (analysis-pdf analysis)))
@@ -658,7 +677,7 @@ encrypted too)."
                          (page-number page)
                          (overlaid-page-text pdf revision page font open-state close-state overlay)
                          :generation (page-generation page)))))
-      (finish-copy-save save revision target next info))))
+      (finish-copy-save pdf save revision target next info))))
 
 ;;; The commands
 
@@ -698,11 +717,12 @@ PALIMPSEST-SHOW-SHAPES), when one does."
                                        (string= name (copy-target-name analysis nil nil)))))
                             (buffer-window buffer))))))
 
-(define-command palimpsest-quit ()
+(define-command palimpsest-quit (:cursors :once)
   "In a report: close the copy with its objects drawn
-\(\\<palimpsest-mode>\\[palimpsest-draw-objects]) or its pages of shapes (\\[palimpsest-show-shapes]) when it is
-shown; else put the window back as \\[quit-window] does, the report kept,
-shown again by \\[palimpsest] on the same PDF."
+\(\\<palimpsest-mode>\\[palimpsest-draw-objects]) or its pages of shapes
+\(\\[palimpsest-show-shapes]) when it is shown; else put the window back as
+\\[quit-window] does, the report kept, shown again by \\[palimpsest] on the same
+PDF."
   (let ((drawing (report-drawing-window (current-buffer))))
     (if drawing
         (leave-window drawing)
@@ -711,12 +731,12 @@ shown again by \\[palimpsest] on the same PDF."
 (defstruct (palimpsest-draw-job (:include job)
                                 (:constructor make-palimpsest-draw-job (buffer analysis revision target shapes))
                                 (:copier nil))
-  "Writing a copy of the revision REVISION (from 0) of ANALYSIS's PDF as
-TARGET, for BUFFER, the report, a job: with its objects framed and named,
-or with SHAPES its pages of shapes (SHAPES-COPY). DONE, true once written; NONE, true when it was
-not, REVISION having no scanned page to set shapes of; KEPT, true for a
-copy written where asked, to keep, rather than shown; PROGRESS, how far it
-has got, from 0 to 1."
+  "Writing a copy of the revision REVISION (from 0) of ANALYSIS's PDF as TARGET,
+for BUFFER, the report, a job: with its objects framed and named, or with SHAPES
+its pages of shapes (SHAPES-COPY). DONE, true once written; NONE, true when it
+was not, REVISION having no scanned page to set shapes of; KEPT, true for a copy
+written where asked, to keep, rather than shown; PROGRESS, how far it has got,
+from 0 to 1."
   analysis revision target shapes done none kept (progress 0))
 
 (setf (documentation 'palimpsest-draw-job-p 'function) "True when OBJECT is a PALIMPSEST-DRAW-JOB.")
@@ -783,13 +803,14 @@ where; or why it was not made."
                         each content stream a colour of its own, annotations dashed"
                        name revision)))))))
 
-(defun copy-shut-in (paths directory &key settings sha256 revision shapes)
+(defun copy-shut-in (paths directory &key settings sha256 revision shapes (not-judged :unknown))
   "Write a copy of the revision REVISION (from 0) of the file, the first of
 PATHS, examined with the SHA-256 SHA256, to copy.pdf in DIRECTORY, as the
 work shut in does: its objects drawn (MARKED-COPY), or with SHAPES its pages
-of shapes (SHAPES-COPY), telling how far it has got. Returns \"done\",
-\"none\" when REVISION has no scanned page to set shapes of, or
-\"stopped\". SETTINGS as SHUT-IN carries them."
+of shapes (SHAPES-COPY), its characters NOT-JUDGED as the examination found
+them, keys (NOT-JUDGED-KEY), or :UNKNOWN, telling how far it has got.
+Returns \"done\", \"none\" when REVISION has no scanned page to set shapes
+of, or \"stopped\". SETTINGS as SHUT-IN carries them."
   (call-with-settings
    settings
    (lambda ()
@@ -797,7 +818,8 @@ of shapes (SHAPES-COPY), telling how far it has got. Returns \"done\",
             (at (revision-at analysis revision))
             (target (path-join directory "copy.pdf"))
             (written (if shapes
-                         (shapes-copy analysis at target :progress (lambda (part) (funcall *shut-in-progress* part)))
+                         (shapes-copy analysis at target :progress (lambda (part) (funcall *shut-in-progress* part))
+                                                         :not-judged not-judged)
                          (with-picture-pixels (analysis (list nil))
                            (marked-copy analysis at target)))))
        (cond ((eq written :none) "none")
@@ -814,8 +836,11 @@ DONE set only when it was, not stopped short."
       (let ((outcome (shut-in 'copy-shut-in (list (analysis-path analysis)) directory
                               (format nil "~:[Drawing the objects~;Setting the shapes side by side~] of ~a"
                                       shapes (analysis-name analysis))
-                              :arguments (list :sha256 (analysis-sha256 analysis)
-                                               :revision (palimpsest-draw-job-revision job) :shapes shapes)
+                              :arguments (list* :sha256 (analysis-sha256 analysis)
+                                                :revision (palimpsest-draw-job-revision job) :shapes shapes
+                                                (let ((known (assoc (palimpsest-draw-job-revision job)
+                                                                    (analysis-not-judged analysis))))
+                                                  (and shapes known (list :not-judged (cdr known)))))
                               :progress (lambda (part)
                                           (when (realp part)
                                             (setf (palimpsest-draw-job-progress job) (max 0 (min 1 part))))))))
@@ -885,31 +910,31 @@ over."
                                                                 "tuatara palimpsest shapes written"
                                                                 "tuatara palimpsest objects written")))))))))
 
-(define-command palimpsest-draw-objects ()
+(define-command palimpsest-draw-objects (:cursors :once)
   "Show beside the report, in a window of its own that \\`q' there closes, a
-copy of the PDF with each thing its pages draw framed and named by the
-object that draws it: every line of text (each part of a line a content
-stream or form of its own draws, framed apart), every shape and picture,
-every annotation. Each content stream is drawn in a colour of its own, so
-that one a later save added stands out. The revision whose part of the
-report point is in, else the latest. The copy is that revision with one
-save more, the drawing, written to the report's own directory for you alone,
-never beside the PDF examined, drawn afresh each time; the PDF itself is
-never changed. On a scanned page, the words unlike the rest (as the
-findings name them) are framed by their strength, with how they are unlike;
-the key at the page's foot says what each frame means. On a picture
-file, the copy is the page that stands for the picture, only the signs found
-on it framed, written as NAME-drawing.pdf. Shown already,
-\\<palimpsest-mode>\\[palimpsest-draw-objects] closes it again; the report stays selected throughout."
+copy of the PDF with each thing its pages draw framed and named by the object
+that draws it: every line of text (each part of a line a content stream or form
+of its own draws, framed apart), every shape and picture, every annotation. Each
+content stream is drawn in a colour of its own, so that one a later save added
+stands out. The revision whose part of the report point is in, else the latest.
+The copy is that revision with one save more, the drawing, written to the
+report's own directory for you alone, never beside the PDF examined, drawn
+afresh each time; the PDF itself is never changed. On a scanned page, the words
+unlike the rest (as the findings name them) are framed by their strength, with
+how they are unlike; the key at the page's foot says what each frame means. On a
+picture file, the copy is the page that stands for the picture, only the signs
+found on it framed, written as NAME-drawing.pdf. Shown already,
+\\<palimpsest-mode>\\[palimpsest-draw-objects] closes it again; the report stays
+selected throughout."
   (show-copy nil))
 
-(define-command palimpsest-write-drawing ()
+(define-command palimpsest-write-drawing (:cursors :once)
   "Write the copy with each object its pages draw framed and named
-\(\\<palimpsest-mode>\\[palimpsest-draw-objects]) to a PDF of its own, to keep or show to others: of the
-revision whose part of the report point is in, else the latest. Asked
-where, offered in the directory last saved to, else in the home directory; never
-beside the PDF examined nor in the package's own directory, nothing written
-over. The copy is drawn afresh, the PDF examined never changed. For a picture
-file, the page that stands for it with the signs found on it framed, offered as
-NAME-drawing.pdf."
+\(\\<palimpsest-mode>\\[palimpsest-draw-objects]) to a PDF of its own, to keep
+or show to others: of the revision whose part of the report point is in, else
+the latest. Asked where, offered in the directory last saved to, else in the
+home directory; never beside the PDF examined nor in the package's own
+directory, nothing written over. The copy is drawn afresh, the PDF examined
+never changed. For a picture file, the page that stands for it with the signs
+found on it framed, offered as NAME-drawing.pdf."
   (write-copy nil))

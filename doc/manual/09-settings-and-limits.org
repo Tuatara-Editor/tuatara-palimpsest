@@ -58,10 +58,10 @@ Each of these Tuatara may take 1 GB of memory and three times
 =*palimpsest-seconds*=, an hour by default. A file that needs more is stopped
 there, and the editor carries on. Its report then says, under =Stopped=, for
 example =The check of letter.pdf stopped: it needed more than 2,560 MB of
-memory=, or that it took more than the seconds given. What was found before it stopped is
-not kept. For an object shown or a copy drawn, the message says the same. Raise
-=*palimpsest-largest-file*= or =*palimpsest-seconds*= to give a large file more
-room, and close the report and examine the file again.
+memory=, or that it took more than the seconds given. What was found before it
+stopped is not kept. For an object shown or a copy drawn, the message says the
+same. Raise =*palimpsest-largest-file*= or =*palimpsest-seconds*= to give a
+large file more room, and close the report and examine the file again.
 
 ** Fixed limits
 
@@ -80,11 +80,16 @@ These are not settings:
   octets either side;
 - at most 64 cross-reference sections followed by =/Prev=;
 - at most 100,000 =%%EOF= lines outside streams read, 500 saves taken apart
-  (=*palimpsest-most-revisions*=), and 5 saves inferred within streams compared
-  with the save holding them;
+  (=*palimpsest-most-revisions*=), the saves after the 499th read as one, the
+  file as it is now, and 5 saves inferred within streams compared with the save
+  holding them;
 - at most 12 known-genuine files set beside the examined file, their habits
   read from their first 3 pages; figures set against each other across the
-  first 50 pages of a document.
+  first 50 pages of a document;
+- a scanned picture of more than 20,000 words is not read as a page of text,
+  and one of more than 40,000 characters has none set beside others for copies;
+- at most 2,000 fingerprints read for cases (chapter 5);
+- at most 100,000 segment headers of a JBIG2 stream.
 
 Past a bound the report says so, under =Not read=.
 
@@ -111,10 +116,10 @@ Past a bound the report says so, under =Not read=.
   twice, a weekday beside its date) read the text a file holds. A scanned page
   without a text layer has none, and its figures are not read from the picture:
   palimpsest runs no text recognition. Where a scan carries a text recognition
-  layer, its figures are checked for the record only, as the layer may misread
-  a digit.
-- *Genuine files are set beside the examined file by their habits alone* (~C-c
-  g~, chapter 5): how the files are put together and how their pages are
+  layer, its figures are checked for the record only, as the layer may misread a
+  digit.
+- *Genuine files are set beside the examined file by their habits alone*
+  (~C-c g~, chapter 5): how the files are put together and how their pages are
   laid out. Their words, figures and pixels are not compared, and no more than
   12 genuine files are read.
 - *Positions follow the operators*: transformations, text matrices and spacing,
@@ -230,11 +235,9 @@ These bound what the checks of scanned pages and pictures can say.
   pasted into. So a page without this finding may still hold such text.
 - Check digits and totals are read from the page's text: the text a born-digital
   page draws, or the text recognition a scan carries. A scan without text
-  recognition is not read for them. Plusgiro numbers are not checked, for want
-  of a published account of their check digit; the length digit some OCR
-  references carry is not checked either, as the bankgiro allows references
-  without one. The lines of an invoice are not added up, nor the VAT set against
-  its rate.
+  recognition is not read for them. The length digit some OCR references carry
+  is not checked, as the bankgiro allows references without one. The lines of an
+  invoice are not added up, nor the VAT set against its rate.
 - Dates in the text are read in Swedish and English only, and only the
   document's own date by its label or a letter's date line. A date whose day and
   month could be swapped (05/03/2024), with a year of two figures, or written in
@@ -315,20 +318,19 @@ What it finds badly or not at all:
 - Metadata written back to what the original said, when the file was written
   again afterwards.
 
-Beside known-genuine documents of the same issuer (~C-c g~, chapter 5) the
-same files say more. Of the 81 forged files that had such documents to stand
-beside, the comparison alone names 60 as not the issuer's own, each worth a
-look. With every check together, 5 of the 87 are then left with nothing said, in
-place of 22. The price is that the comparison cannot tell a changed file from
-one only written again: of 17 honest copies that went through the forgers' tools
-unchanged it names 14. For that reason it never makes a strong finding. It says
-the file is not as the issuer wrote it, which is true of them. Of 143 genuine
-documents set beside others of their own issuer and template, it names none.
+Beside known-genuine documents of the same issuer (~C-c g~, chapter 5) the same
+files say more. Of the 81 forged files that had such documents to stand beside,
+the comparison alone names 60 as not the issuer's own, each worth a look. With
+every check together, 5 of the 87 are then left with nothing said, in place
+of 22. The price is that the comparison cannot tell a changed file from one only
+written again: of the 17 of those 18 honest copies that had such documents it
+names 14. For that reason it never makes a strong finding. It says the file is
+not as the issuer wrote it, which is true of them. Of 143 genuine documents set
+beside others of their own issuer and template, it names none.
 
 What stays unseen even so: a scan changed in its pixels and put back in the
-scanner's own file, a page changed where it lay with the font's own
-characters, a document made again in the issuer's own program. 21 of the 81
-are such files.
+scanner's own file, a page changed where it lay with the font's own characters,
+a document made again in the issuer's own program. 21 of the 81 are such files.
 
 An honest-looking report is therefore no proof that a document is honest. Set
 the document beside its source where there is one: the issuer's own copy, the

@@ -75,9 +75,10 @@ first 2,000."
 
 (defun header-habit (pdf)
   "PDF's version as its first line says it, and the octets of the comment on
-its second line in hex, which each program writes its own way."
+its second line in hex, which each program writes its own way; a line ends
+at a line feed or a carriage return."
   (let* ((octets (pdf-octets pdf))
-         (line (position 10 octets :start (pdf-header pdf)))
+         (line (position-if (lambda (o) (member o '(10 13))) octets :start (pdf-header pdf)))
          (start (and line (position-if-not (lambda (o) (member o '(10 13))) octets :start line)))
          (end (and start (or (position-if (lambda (o) (member o '(10 13))) octets :start start) (length octets)))))
     (format nil "PDF ~a, ~:[no comment under it~;~:*the comment ~a under it~]" (or (pdf-version pdf) "of no version")
@@ -137,7 +138,7 @@ operators of each at most."
                  (when object
                    (let ((names (mapcar #'car (pdf-stream-filters (pdf-indirect-get object :value)))))
                      (pushnew (if names (format nil "~{~a~^ ~}" names) "not packed") filters :test #'string=))
-                   (let ((data (ignore-errors (stream-data pdf object))))
+                   (let ((data (ignore-errors (decoded-data pdf object))))
                      (when data
                        (map-pdf-content (lambda (operator operands from end)
                                           (declare (ignore operands from end))
@@ -194,7 +195,7 @@ show. Worked out once."
     (let* ((first (aref (pdf-revisions pdf) 0))
            (last (last-revision pdf))
            (info (info-of pdf last))
-           (id (pdf-array-items (pdf-get (revision-trailer first) "/ID")))
+           (id (revision-id pdf first))
            (runs (text-runs pdf last))
            (fonts (font-uses pdf last))
            (strings (lambda (list) (sort (remove-duplicates list :test #'string=) #'string<))))
@@ -208,8 +209,8 @@ show. Worked out once."
          (list :order (order-habit pdf))
          (list :trailer (format nil "~{~a~^ ~}" (funcall strings (and (pdf-dictionary-p (revision-trailer first))
                                                                       (mapcar #'car (revision-trailer first))))))
-         (list :id (cond ((/= (length id) 2) "none")
-                         ((equal (first id) (second id)) "alike")
+         (list :id (cond ((null id) "none")
+                         ((equalp (first id) (second id)) "alike")
                          (t "unlike")))
          (list :date-form (let ((date (dref pdf last info "/CreationDate")))
                             (if (stringp date) (date-form date) "no creation date")))
@@ -248,8 +249,13 @@ show. Worked out once."
 
 (defun producer-name (producer)
   "PRODUCER, the name of a program as a file gives it, without its version:
-what stands before its first digit."
-  (string-right-trim " -_(vV" (subseq producer 0 (or (position-if #'digit-char-p producer) (length producer)))))
+what stands before the first figure that follows a space, a hyphen, an
+underscore, a bracket or a v, so that a name beginning with a figure
+\(3-Heights) keeps it."
+  (let ((cut (loop for k from 1 below (length producer)
+                   when (and (digit-char-p (char producer k)) (find (char producer (1- k)) " -_(vV"))
+                     return k)))
+    (string-right-trim " -_(vV" (subseq producer 0 (or cut (length producer))))))
 
 (defun same-program-p (a b)
   "True when the habits A and B name the same producer and creator, and name
@@ -297,10 +303,7 @@ ends, within *EDGE-SLACK*."
   (let ((lefts (sort (coerce (loop for other in others append (mapcar #'car other)) 'vector) #'<))
         (rights (sort (coerce (loop for other in others append (mapcar #'cdr other)) 'vector) #'<)))
     (flet ((near-p (x sorted)
-             (let ((low 0) (high (length sorted)))
-               (loop while (< low high)
-                     do (let ((middle (floor (+ low high) 2)))
-                          (if (< (aref sorted middle) (- x *edge-slack*)) (setf low (1+ middle)) (setf high middle))))
+             (let ((low (bisect (middle 0 (length sorted)) (< (aref sorted middle) (- x *edge-slack*)))))
                (and (< low (length sorted)) (<= (aref sorted low) (+ x *edge-slack*))))))
       (loop for (left . right) in edges for index from 0
             unless (or (near-p left lefts) (near-p right rights))
@@ -341,13 +344,9 @@ they are given when more than half its runs are off it."
     (:pictures #.(concatenate 'string "A new logo or a scan from another machine is honest; so is a picture put in "
                                       "or saved again by an editor."))
     (:edges #.(concatenate 'string "A centred line of another length or a new template is honest; text set by hand, "
-                                   "or a page printed or made again, sits off the issuer's grid too."))
-    (:streams "")
-    (:fonts-kept "")
-    (:operators ""))
-  "For each habit of how a document looks, and each of several values, what
-explains honestly a file standing apart in it and what else does, as a
-sentence ending its finding.")
+                                   "or a page printed or made again, sits off the issuer's grid too.")))
+  "For each habit of how a document looks, what explains honestly a file
+standing apart in it and what else does, as a sentence ending its finding.")
 
 (defun reference-names (references)
   "The names of the files REFERENCES (*REFERENCES*), as a finding's evidence lists them."
@@ -466,14 +465,13 @@ it, RUNS the runs of its text that show it, each (MARK PAGE), or NIL."
 (defun check-references (pdf &optional (references *references*))
   "The findings of PDF set beside REFERENCES, known-genuine files of the same
 issuer (*REFERENCES*): each habit of *HABITS* in which it stands apart from all
-of them, saying what they do and what it does instead. Another program
-named is worth a look (PROGRAM-FINDING), with what else differs in how the
-file is put together and what it says of itself told there.
-The same program named and the file put together otherwise is worth a look
-too (BUILD-FINDING), since a file only written again stands apart in the same
-way. A habit
-of how the document looks is worth a look, with the runs of text that show
-it (DRESS-FINDING). NIL without references."
+of them, saying what they do and what it does instead. Another program named is
+worth a look (PROGRAM-FINDING), with what else differs in how the file is put
+together and what it says of itself told there. The same program named and the
+file put together otherwise is worth a look too (BUILD-FINDING), since a file
+only written again stands apart in the same way. A habit of how the document
+looks is worth a look, with the runs of text that show it (DRESS-FINDING). NIL
+without references."
   (when references
     (let* ((ours (file-habits pdf))
            (theirs (mapcar #'cdr references))
@@ -608,23 +606,21 @@ read by the job, which says of each that is none."
   "True when the file at PATH is a PDF by its first octets; NIL too when it cannot be read."
   (ignore-errors (pdf-file-p path)))
 
-(define-command palimpsest-compare-genuine ()
+(define-command palimpsest-compare-genuine (:cursors :once)
   "Examine the report's PDF again beside known-genuine files of the same
-issuer: other documents the same bank, employer or billing system wrote,
-which you know to be genuine. A file asked for, or a directory, whose PDFs
-are taken, the first *REFERENCES-MOST* of them. What the issuer's system
-keeps the same from one document to the next is read from them, and the
-report gains a check,
-Beside known-genuine files, with a finding for each habit in which the
-examined file stands apart from every one of them: what they do, and what
-it does instead. Its findings are worth a look at most: they tell a file
-the issuer's system did not write as it stands, which a file only written
-again by a portal or a tidying tool is too. Two genuine files or more that
-agree say more than one. A software update or
-another office of the issuer changes some habits honestly, and each finding
-names such causes. Run again to set it beside other files; with
-\\[universal-argument], the file is examined alone again. The genuine files
-are only read, shut in as the examined file is."
+issuer: other documents the same bank, employer or billing system wrote, which
+you know to be genuine. A file asked for, or a directory, whose PDFs are taken,
+the first *REFERENCES-MOST* of them. What the issuer's system keeps the same
+from one document to the next is read from them, and the report gains a check,
+Beside known-genuine files, with a finding for each habit in which the examined
+file stands apart from every one of them: what they do, and what it does
+instead. Its findings are worth a look at most: they tell a file the issuer's
+system did not write as it stands, which a file only written again by a portal
+or a tidying tool is too. Two genuine files or more that agree say more than
+one. A software update or another office of the issuer changes some habits
+honestly, and each finding names such causes. Run again to set it beside other
+files; with \\[universal-argument], the file is examined alone again. The
+genuine files are only read, shut in as the examined file is."
   (let* ((buffer (current-buffer))
          (analysis (buffer-local buffer 'analysis))
          (path (buffer-local buffer 'palimpsest-path)))

@@ -202,8 +202,8 @@ judged at all."
              (paper (counted-level counts (floor (reduce #'+ counts) 2))))
         (cond ((null lw) nil)
               ((masked-picture-p mark)
-               (make-layer-reading :unjudged "the picture is drawn through a mask of its own, where its text's ink ~
-                                              may be kept"))
+               (make-layer-reading :unjudged (format nil "the picture is drawn through a mask of its own, where ~
+                                                          its text's ink may be kept")))
               ((< (- paper level) *layer-contrast-least*)
                (make-layer-reading :unjudged (format nil "its paper, grey ~d, is not lighter than its ink's level, ~
                                                           ~d, by ~d grey levels" paper level *layer-contrast-least*)))

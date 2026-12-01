@@ -53,10 +53,9 @@ Y1 is the box of its ink, in the picture's pixels (the last excluded).
 PIXELS is the grey levels from *MARK-MARGIN* pixels above and left of the
 box to as far below and right of it, ACROSS wide, the ink of words and
 rules within it (INK-CELLS) made white (255) and the pixels off the picture
-too. LEVEL is the
-grey its ink is darker than, INK how many of its pixels are ink, MIDDLE
-the middle of its ink in PIXELS, as (X . Y). COARSE is
-how much of each of 8 by 8 parts of its box is ink, 0 to 255 each. RING is
+too. LEVEL is the grey its ink is darker than, INK how many of its pixels
+are ink, MIDDLE the middle of its ink in PIXELS, as (X . Y). COARSE is how
+much of each of 8 by 8 parts of its box is ink, 0 to 255 each. RING is
 grey levels of its paper round it (*MARK-RING*), -1 off the picture. LOSSY
 is true when its picture is kept as a JPEG or a JPEG 2000, or was once saved
 as a JPEG. SOURCE is the name of the file it is in, for the marks of several
@@ -222,8 +221,8 @@ rules are taken out (INK-CELLS), joined where it lies a cell apart or nearer
 type (UPPER-HEIGHT) and as wide, no taller than a third of the picture, no
 wider than two thirds of it, their box of *MARK-PIXELS-MOST* or fewer and
 no more than half of its cells ink (a photograph or a block of colour is
-more), at most *MARKS-PAGE-MOST* of them, the most ink first. NIL for a picture without
-type to measure by."
+more), at most *MARKS-PAGE-MOST* of them, the most ink first. NIL for a
+picture without type to measure by."
   (let ((type (upper-height glyphs)))
     (when (and type (plusp type))
       (multiple-value-bind (cells across down) (ink-cells grey width height level words type)

@@ -9,19 +9,10 @@ documents know. A picture (PNG, JPEG or TIFF), as a scanner, a phone or a
 picture editor saves one, is examined as one scanned page. One of the Tuatara
 project's packages, not part of the editor.
 
-Everything is read from the file's octets, by the package itself: no other
-program reads the PDF, nothing in it is run (no JavaScript, no actions, no
-launching), nothing it names is fetched, and the file is never changed. What
-the package writes (each revision as a PDF of its own, and its log) goes to a
-directory of its own in Tuatara's cache directory, for you alone, never beside
-the evidence.
-
-`M-x palimpsest` makes a report in the background: a summary of the file, a
-table of every check run, and the findings, strongest first, each with the
-page and place it is on. `C-c g` in a report sets the file beside
-known-genuine documents of the same issuer, which finds a document written
-again from nothing. The manual says how to use it, what each check looks for
-and what each strength means.
+Nothing in the file is run or fetched, and the file is never changed. The
+manual says how this is kept, how to read a report, what each check looks for
+and what each strength means. `M-x palimpsest` makes a report in the
+background.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="media/palimpsest-light.gif">
@@ -35,7 +26,7 @@ and what each strength means.
 
 ## What it needs
 
-- Tuatara 0.90.44 or later.
+- Tuatara 0.90.52 or later.
 - bubblewrap, ImageMagick and poppler, to read scanned pages and to draw
   pages. Nothing else reads PDFs.
 
@@ -62,9 +53,8 @@ and what each strength means.
 
 ## One-letter keys
 
-The package binds no key of one character; its commands are on `C-c` keys in
-the report. Chapter 10 of the manual, "Every command and setting", gives the
-lines that bind one-letter keys too.
+The package binds no key of one character. Chapter 10 of the manual gives the
+lines that bind them.
 
 ## On a machine without internet
 
@@ -106,7 +96,7 @@ internet".
 The rules for scanned pages and every threshold were made and measured for
 palimpsest; the manual gives each.
 
-## License
+## Licence
 
 GPL-3.0-or-later; see `LICENSE` at the top of this repository.
 

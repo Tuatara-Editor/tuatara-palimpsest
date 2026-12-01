@@ -31,9 +31,10 @@ In the report they are the headings =** Strong signs of editing=,
 
 The first is the one to read first. A strong sign is a fact of the file that an
 honest program does not produce, not a judgment about the document. A strong
-sign can still have an honest meaning in your case: a stamp laid over a page in
-a later save is how a viewer signs a contract, and chapter 8 shows that. Say
-what was found, and say why it is or is not what you expected.
+sign can still have an honest meaning in your case: a save after a signature
+that changes what a page draws is strong, yet the parties may have agreed to
+amend the signed draft and sign again. Say what was found, and say why it is or
+is not what you expected.
 
 ** How the strength is chosen
 
@@ -41,8 +42,7 @@ The strength belongs to the rule that made the finding, sometimes raised by what
 was found. The same covering shape is a strong sign when it is white and worth a
 look in another colour. Invisible text is for the record over a scanned page and
 worth a look when a later save added it, since a form filled in later honestly
-does that too. Chapter 7 says, for every check, when its
-findings are which.
+does that too. Chapter 7 says, for every check, when its findings are which.
 
 How far a measure is off never sets the strength. The least amounts a rule names
 (30 grey levels of ink, 1.5 pixels, a tenth of a size) decide only whether a
@@ -56,11 +56,11 @@ ways it is unlike it, for a real scan has such words too. When two measures
 apart from each other agree on one, so that it looks unlike its line and sits
 off it, the finding says so, and it stays worth a look.
 
-A fact of how the file was made is for the record, said once however many
-fields or ways show it: a later save kept, a PDF editor named, a picture kept
-otherwise than the others, a JPEG saved twice.
-Honest files show each as often as edited ones, and none of them points at a
-place. What a later save changed is the sign, and that stays worth a look.
+A fact of how the file was made is for the record, said once however many fields
+or ways show it: a later save kept, a PDF editor named, a picture kept otherwise
+than the others, a JPEG saved twice. Honest files show each as often as edited
+ones, and none of them points at a place. What a later save changed is the sign,
+and that stays worth a look.
 
 A sign is for the record too where the honest files measured show it as often as
 the forged places do, and it was found at no forged place alone: a word off its
@@ -96,10 +96,10 @@ look.
 ** The verdict and the order
 
 The verdict in the summary is the strongest strength found. The findings are
-listed strongest first, then by revision, then by page. Those worth a look go
-in three parts first: signs no honest file measured showed, then signs on a
-place worth changing, then the rest. Each is put in the
-revision it is about, or, when it is about the file as a whole, in the latest.
+listed strongest first, then by revision, then by page. Those worth a look go in
+three parts first: signs no honest file measured showed, then signs on a place
+worth changing, then the rest. Each is put in the revision it is about, or, when
+it is about the file as a whole, in the latest.
 
 ** Reading a finding
 
@@ -126,7 +126,7 @@ A check that could not finish says so, for the record. Treat that as a limit,
 not as a clean result: what the check would have read was not read.
 
 #+begin_try Try it, reading a finding by its strength
-1. Examine a PDF of your own that has a later save, with =M-x palimpsest=.
+1. Examine a PDF of your own that has a later save, with ~M-x palimpsest~.
 2. In =* Findings=, read the groups in order. Note which finding sets the
    verdict.
 3. For one finding worth a look, read the honest causes in its sentence and open

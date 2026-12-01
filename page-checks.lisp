@@ -228,10 +228,10 @@ characters on one line."
 
 (defun cover-cause (check shapes runs within parts framed counts angle size)
   "The honest cause the drawing shows for SHAPES covering RUNS, text drawn
-before them: :background or :turned for a panel over a watermark, :outlined,
-:labels, :stamp, :form or :map; NIL for none, or when the shapes carry new
-text set in place of the old, or when the file is not as its maker wrote
-it. WITHIN gives the marks within a shape, PARTS the parts of the runs
+before them: :background or :turned for a panel over a watermark, told only
+in a file as its maker wrote it, :outlined, :labels, :stamp, :form or :map,
+told in any file; NIL for none, or when the shapes carry new text set in
+place of the old. WITHIN gives the marks within a shape, PARTS the parts of the runs
 hidden, FRAMED the page's text runs whose frames are known, COUNTS how many
 of them write each text (TEXT-COUNTS), ANGLE and SIZE their usual turn and
 size."
@@ -242,10 +242,10 @@ size."
       (cond ((some (lambda (s) (later-text-p s (lambda (m) (some (lambda (h) (replacement-p m h)) hidden-parts))))
                    shapes)
              nil)
-            ;; only for a file as its maker wrote it, as for a text box drawn as made
-            ((not (file-as-written-p pdf revision)) nil)
-            ;; a panel over a watermark carries text of its own, as panels in documents do
-            ((and (every (lambda (run) (background-run-p run framed angle size counts)) runs)
+            ;; a panel over a watermark carries text of its own, as panels in documents do; told only for a file
+            ;; as its maker wrote it, as a text box drawn as made is
+            ((and (file-as-written-p pdf revision)
+                  (every (lambda (run) (background-run-p run framed angle size counts)) runs)
                   (every (lambda (s) (later-text-p s (lambda (m) (own-text-shows-p m s nil)))) shapes))
              (if (every (lambda (run) (eq (background-run-p run framed angle size counts) :light)) runs)
                  :background
@@ -419,7 +419,7 @@ shading dark enough that white shows on it."
          (seen (make-hash-table :test 'eq)))
     (multiple-value-bind (white-by-height white-heights) (by-centre-height white)
       (loop for under across (page-check-marks check)
-            for shading = (equal (mark-text under) "shading")
+            for shading = (shading-mark-p under)
             when (and (member (mark-kind under) '(:fill :image)) (not (white-p* (mark-colour under)))
                       ;; a shading of a colour not known, or one so light white is lost on it, shows nothing for
                       ;; certain
@@ -493,10 +493,10 @@ out: bold, italic, condensed, monospaced, a font for machine reading.")
 
 (defun styled-apart-p (font usual)
   "True when FONT is a style of the family of USUAL, or a face made to stand
-out beside it, as a program sets a figure on purpose: FONT's name holds a
-word of *STYLE-WORDS* that USUAL's lacks, or both are Computer Modern fonts, which name their styles in
-letters (CMR10, CMBX10, CMTI9, CMTT12). A figure retyped to pass for its
-line's own is in a plain face that looks like the line's."
+out beside it, as a program sets a figure on purpose: FONT's name holds a word
+of *STYLE-WORDS* that USUAL's lacks, or both are Computer Modern fonts, which
+name their styles in letters (CMR10, CMBX10, CMTI9, CMTT12). A figure retyped
+to pass for its line's own is in a plain face that looks like the line's."
   (let ((own (string-downcase (font-base font))) (other (string-downcase (font-base usual))))
     (or (some (lambda (word) (and (search word own) (not (search word other)))) *style-words*)
         (and (uiop:string-prefix-p "cm" own) (uiop:string-prefix-p "cm" other)))))
@@ -910,14 +910,14 @@ the others standing."
     (page-check-findings check)))
 
 (defun font-maker-key (base)
-  "BASE, a font's name without its subset tag, as two values: what is the same
-for every maker's name of its family (arial for ArialMT, Arial,Bold and
-Arial-BoldMT; liberationsans for LiberationSans and Liberation Sans
-Regular), and how the name was made: \"MT\" when it ends so, as Monotype
-names its fonts (ArialMT, Arial-BoldMT, TimesNewRomanPSMT), \"words\" when
-it is the font's full name in words with spaces, as a program writes that
-embeds a font it found on the machine under the name the font gives itself
-(Liberation Sans Regular), else \"\" (Arial, Arial,Bold, LiberationSans)."
+  "BASE, a font's name without its subset tag, as two values. The first is what
+is the same for every maker's name of its family (arial for ArialMT, Arial,Bold
+and Arial-BoldMT; liberationsans for LiberationSans and Liberation Sans
+Regular), the second how the name was made: \"MT\" when it ends so, as Monotype
+names its fonts (ArialMT, Arial-BoldMT, TimesNewRomanPSMT), \"words\" when it is
+the font's full name in words with spaces, as a program writes that embeds a
+font it found on the machine under the name the font gives itself (Liberation
+Sans Regular), else \"\" (Arial, Arial,Bold, LiberationSans)."
   (let* ((words (and (find #\Space base) t))
          (base (if words
                    (let ((joined (remove #\Space base)))
@@ -1028,11 +1028,11 @@ doc/measures.org.")
 
 (defun subset-tag-findings (pdf revision faces)
   "The findings of how the fonts of REVISION's pages are tagged, FACES being a
-table of each font name without its tag to its uses, each (FONT PAGE-NUMBER
-NAME OBJECT-NUMBER): subsets tagged as the producer the file names does not tag
-its own (*MAKER-SUBSET-TAGS*), and a numbered tag (NUMBERED-TAG-P) given
+table of each font name without its tag to its uses, each (FONT PAGE-NUMBER NAME
+OBJECT-NUMBER). They are subsets tagged as the producer the file names does not
+tag its own (*MAKER-SUBSET-TAGS*), and a numbered tag (NUMBERED-TAG-P) given
 twice, to two fonts or to two copies of one, which a program numbering its
-subsets does only in separate runs: pages joined from more than one file."
+subsets does only in separate runs, as in pages joined from more than one file."
   (let ((producer (string-downcase (or (info-text pdf revision "/Producer") "")))
         (tagged (make-hash-table :test 'equal))
         (out '()))

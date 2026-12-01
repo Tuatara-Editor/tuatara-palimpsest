@@ -58,17 +58,17 @@ pictures gave 1.29 and up, those named 2.17 and up; honest scans 0.05 to
 
 (defun generator-grid (grey width height)
   "How strongly the flat parts of the picture GREY (WIDTH by HEIGHT) carry a
-pattern repeating every 8 by 8 pixels, as four values: its strength once
-what runs along its rows and columns is taken out, the strength of the whole
+pattern repeating every 8 by 8 pixels, as four values: its strength once what
+runs along its rows and columns is taken out, the strength of the whole
 pattern, the root of the mean of its squared offsets, and the root of the
-mean of the flat pixels' own squared offsets, its noise. A pixel is flat when the 3 by 3
-pixels about it lie within 6 grey levels, none clipped to black or white.
-Each flat pixel's offset is four times its grey less its four neighbours';
-the offsets are averaged at each of the 64 places of the grid, and each
-place's mean, less the mean of all, is set over its standard error. The
-strengths are the mean of those squared, over the 63 places free to vary, and
-over the 49 once each row's and column's mean is taken out too. NIL when a
-place holds fewer than *GENERATOR-GRID-FLAT-LEAST* flat pixels, or its
+mean of the flat pixels' own squared offsets, its noise. A pixel is flat when
+the 3 by 3 pixels about it lie within 6 grey levels, none clipped to black or
+white. Each flat pixel's offset is four times its grey less its four
+neighbours'; the offsets are averaged at each of the 64 places of the grid,
+and each place's mean, less the mean of all, is set over its standard error.
+The strengths are the mean of those squared, over the 63 places free to vary,
+and over the 49 once each row's and column's mean is taken out too. NIL when
+a place holds fewer than *GENERATOR-GRID-FLAT-LEAST* flat pixels, or its
 offsets do not vary."
   (declare (type grey-pixels grey) (type fixnum width height) (optimize speed))
   (let ((counts (make-array 64 :element-type 'fixnum :initial-element 0))

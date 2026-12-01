@@ -76,9 +76,12 @@ The editor's own, made from what examining the file shut in sent back
 \(TAKE-EXAMINED), has no PDF, accounts, findings or checks: its PICTURE is
 the picture's kind, a key of *PICTURE-KINDS*; REVISIONS, the name of each
 revision; PIECES, the report's pieces; STOPPED, why examining it stopped,
-when it ran out of memory or time."
+when it ran out of memory or time; NOT-JUDGED, for each revision whose
+scanned pages were read, (INDEX KEY...), the keys (NOT-JUDGED-KEY) of the
+characters not judged there, so that the pages of shapes need not read
+them again."
   path name size sha256 pdf (accounts '()) (findings '()) directory (files '()) shown saved fingerprint job picture
-  (checks '()) place (revisions '()) (pieces '()) stopped (beside '()))
+  (checks '()) place (revisions '()) (pieces '()) stopped (beside '()) (not-judged '()))
 
 (setf (documentation 'analysis-p 'function) "True when OBJECT is an ANALYSIS.")
 
@@ -205,8 +208,10 @@ beside the rest of PATHS, known-genuine files of the same issuer, its
 revisions and logs written into DIRECTORY, and say what was found as
 data: its size and SHA-256; its kind of picture, or NIL for a PDF; the name
 of each revision; for each revision written its SHA-256, else NIL and why
-not; its fingerprint, each (KIND VALUE); and the report's pieces
-\(PIECES-DATA). SETTINGS are those it is examined by (SHUT-IN)."
+not; its fingerprint, each (KIND VALUE); the report's pieces
+\(PIECES-DATA); and for each revision whose scanned pages were read, (INDEX
+KEY...), the keys of its characters not judged (NOT-JUDGED-KEY). SETTINGS
+are those it is examined by (SHUT-IN)."
   (call-with-settings
    settings
    (lambda ()
@@ -221,7 +226,12 @@ not; its fingerprint, each (KIND VALUE); and the report's pieces
                    collect (if file (list sum nil) (list nil sum)))
              (loop for (kind value) in (analysis-traits analysis)
                    collect (list (string-downcase (symbol-name kind)) value))
-             (pieces-data (report-pieces analysis) directory))))))
+             (pieces-data (report-pieces analysis) directory)
+             (loop for revision across (pdf-revisions pdf)
+                   for reading = (kept-already pdf :scans revision)
+                   when reading
+                     collect (cons (revision-index revision)
+                                   (mapcar #'not-judged-key (scan-reading-not-judged reading)))))))))
 
 (defun take-examined (analysis data)
   "Fill ANALYSIS, the editor's, with DATA, what examining its file shut in
@@ -230,7 +240,8 @@ words are shown as the editor shows control characters, and a revision
 counts as written only when its PDF and log are plain files in ANALYSIS's
 directory."
   (flet ((words (text) (and (stringp text) (escape-controls (shorten-string text 400 :one-line t)))))
-    (destructuring-bind (&optional size sum kind revisions files traits pieces &rest more) data
+    (destructuring-bind (&optional size sum kind revisions files traits pieces not-judged &rest more)
+        (and (listp data) data)
       (declare (ignore more))
       (let ((directory (analysis-directory analysis)))
         (setf (analysis-size analysis) (and (integerp size) (<= 0 size) size)
@@ -250,7 +261,8 @@ directory."
                               (declare (ignore more))
                               (let ((file (path-join directory (format nil "revision-~d.pdf" k)))
                                     (log (path-join directory (format nil "revision-~d.log" k))))
-                                (if (and (stringp sum) (eq :regular (path-kind file :follow nil))
+                                (if (and (stringp sum) (= 64 (length sum)) (every (lambda (c) (digit-char-p c 16)) sum)
+                                         (eq :regular (path-kind file :follow nil))
                                          (eq :regular (path-kind log :follow nil)))
                                     (list file log sum)
                                     (list nil nil (or (words why) "not written"))))))
@@ -262,7 +274,16 @@ directory."
                                                                     :test #'string-equal)))
                     when (and kind (stringp value)) collect (list kind (words value)))
               (analysis-pieces analysis)
-              (data-pieces (and (listp pieces) pieces) directory (lambda (action) (report-action analysis action))))
+              (data-pieces (and (listp pieces) pieces) directory (lambda (action) (report-action analysis action)))
+              ;; malformed, let go whole: the pages of shapes then read them again
+              (analysis-not-judged analysis)
+              (ignore-errors
+               (loop for entry in (and (listp not-judged) not-judged)
+                     when (and (consp entry) (integerp (car entry))
+                               (< -1 (car entry) (length (analysis-revisions analysis)))
+                               (every (lambda (key) (and (listp key) (= (length key) 6) (every #'integerp key)))
+                                      (cdr entry)))
+                       collect entry)))
         (ignore-errors (remove-file (path-join directory "pieces.txt")))
         analysis))))
 
@@ -272,12 +293,16 @@ REPORT-PIECES gives it, a list of words and numbers: (\"object\" REVISION
 NUMBER AT) shows an object, (\"revision\" K) and (\"log\" K) open a
 revision's PDF and log, (\"check\" KEY) shows what a check looks for, and
 \(\"saved\") stands where the line saying where the report was saved goes,
-as :SAVED. NIL for any other, or one that names what is not there."
+as :SAVED, and (\"keys\" NAME) where a line of *REPORT-KEY-LINES* goes, as
+\(:KEYS CONTROL). NIL for any other, or one that names what is not there."
   (destructuring-bind (kind &optional a b c &rest more) action
     (declare (ignore more))
     (let ((count (length (analysis-revisions analysis))))
       (flet ((whole (n) (and (integerp n) (<= 0 n) n)))
         (cond ((string= kind "saved") :saved)
+              ((string= kind "keys")
+               (let ((line (and (stringp a) (assoc a *report-key-lines* :test #'string=))))
+                 (and line (list :keys (cdr line)))))
               ((string= kind "check")
                (let ((check (and (stringp a) (find a *checks* :key (lambda (c) (symbol-name (check-key c)))
                                                               :test #'string-equal))))
@@ -300,6 +325,15 @@ FACE; none when VALUE is NIL."
   (and value (list (cons (format nil "  ~12a" label) :list-label)
                    (if face (cons (format nil "~a~%" value) face) (format nil "~a~%" value)))))
 
+(defparameter *report-key-lines*
+  '(("summary" . "\\<palimpsest-mode>\\[push-button] on a link opens it; \\[palimpsest-show-object] shows an object.")
+    ("fingerprint" . #.(concatenate 'string "  What tells of who edited it and with what; "
+                                    "\\<palimpsest-mode>\\[palimpsest-save] writes it beside the report, and "
+                                    "\\[palimpsest-group-cases] groups the files whose fingerprints share it.")))
+  "The lines of a report that name keys, by the name examining sends for
+each: their keys are put in where the report is shown, from the keymaps
+there, your own bindings among them (SHOWN-PIECES).")
+
 (defun shown-pieces (analysis)
   "The pieces of the report the editor shows on ANALYSIS, its own: those
 examining sent back, with where it was saved, once it was; or, when examining
@@ -313,10 +347,13 @@ stopped, a report saying why."
               (summary-line "Verdict" "Not examined: what was found before it stopped is not kept." :warning)
               (summary-line "Stopped" (analysis-stopped analysis) :warning))
       (loop for piece in (analysis-pieces analysis)
-            append (if (and (consp piece) (consp (cdr piece)) (eq (third piece) :saved))
-                       (summary-line "Saved to" (and (analysis-saved analysis)
-                                                     (abbreviated-path (analysis-saved analysis))))
-                       (list piece)))))
+            for made = (and (consp piece) (consp (cdr piece)) (third piece))
+            append (cond ((eq made :saved)
+                          (summary-line "Saved to" (and (analysis-saved analysis)
+                                                        (abbreviated-path (analysis-saved analysis)))))
+                         ((and (consp made) (eq (first made) :keys))
+                          (list (cons (format nil "~a~%" (substitute-command-keys (second made))) :list-dim)))
+                         (t (list piece))))))
 
 (defun write-revisions (analysis)
   "Write each revision of ANALYSIS's PDF to its directory as revision-N.pdf,
@@ -332,14 +369,10 @@ free space allow."
                           (funcall progress (/ k (length revisions)))
                           (let ((end (revision-end revision)) (free (ignore-errors (free-octets directory))))
                             (cond ((> (+ written end) *palimpsest-largest-written*)
-                                   (list
-                                     nil
-                                     nil
+                                   (list nil nil
                                      "not written: the revisions together would pass *palimpsest-largest-written*"))
                                   ((and free (< free (+ end (expt 2 30))))
-                                   (list
-                                     nil
-                                     nil
+                                   (list nil nil
                                      "not written: the drive of the cache directory would keep less than 1 GB free"))
                                   (t (incf written end)
                                      (let ((file (path-join directory (format nil "revision-~d.pdf" k)))
@@ -628,21 +661,22 @@ ANALYSIS holds no outcomes."
              (put (princ-to-string n) :link (list :object (revision-index revision) n)))
     (when (> (length numbers) most) (put (format nil " and ~:d more" (- (length numbers) most))))))
 
-(defun detail-pieces (detail revision put)
+(defun detail-pieces (detail revision objects put)
   "Put DETAIL, a line of a finding's details, by PUT: each place of text in
 it (4 @539, PLACE-LABEL) a link showing that object with the cursor where
 its operators begin, and each picture named (picture 7) one showing it, as
-REVISION has it (REPORT-ACTION)."
+REVISION has it (REPORT-ACTION). Only the finding's own OBJECTS are linked
+so: a detail quotes the file's text, and the file's words make no link."
   (let ((at 0))
     (cl-ppcre:do-scans (s e starts ends "(\\d+) @(\\d+)|picture (\\d+)" detail)
-      (funcall put (subseq detail at s) :list-note)
-      (if (aref starts 0)
-          (let ((number (parse-integer detail :start (aref starts 0) :end (aref ends 0)))
-                (from (parse-integer detail :start (aref starts 1) :end (aref ends 1))))
-            (funcall put (subseq detail s e) :link (list :object (revision-index revision) number from)))
-          (let ((number (parse-integer detail :start (aref starts 2) :end (aref ends 2))))
-            (funcall put (subseq detail s e) :link (list :object (revision-index revision) number))))
-      (setf at e))
+      (let* ((place (aref starts 0))
+             (number (parse-integer detail :start (aref starts (if place 0 2)) :end (aref ends (if place 0 2)))))
+        (when (member number objects)
+          (funcall put (subseq detail at s) :list-note)
+          (funcall put (subseq detail s e)
+                   :link (list* :object (revision-index revision) number
+                                (and place (list (parse-integer detail :start (aref starts 1) :end (aref ends 1))))))
+          (setf at e))))
     (funcall put (subseq detail at) :list-note)))
 
 (defun heading-piece (text)
@@ -659,9 +693,7 @@ summary of the file and of what was found, and the checks run (CHECKS-PIECES)."
         (put (format nil "Palimpsest: ~a~%" (analysis-name analysis)) :heading)
         (put (format nil "Read from the file's octets alone: nothing in it was run, and the file was not changed.~%"))
         (unless picture
-          (put (format nil "~a~%"
-                       (substitute-command-keys (format nil "\\<palimpsest-mode>\\[push-button] on a link opens it; ~
-                                                             \\[palimpsest-show-object] shows an object."))) :list-dim))
+          (put "" nil (list :keys "summary")))
         (put (heading-piece "* Summary"))
         (line "File" (or (analysis-place analysis) (abbreviated-path (analysis-path analysis))))
         (line "Size"
@@ -725,7 +757,7 @@ each with where it is and its details."
                   (put (string #\Newline)))
                 (dolist (d (finding-details f))
                   (put "    " :list-note)
-                  (detail-pieces d revision #'put)
+                  (detail-pieces d revision (finding-objects f) #'put)
                   (put (string #\Newline)))))))))))
 
 (defun methods-pieces (analysis)
@@ -753,11 +785,7 @@ tell of (METHODS-FOUND), and the craft they take."
   (collecting-pieces (put)
     (let ((traits (analysis-traits analysis)))
       (put (heading-piece "* Fingerprint"))
-      (put (format nil "  ~a~%"
-                   (substitute-command-keys (format nil "What tells of who edited it and with what; ~
-                                                         \\<palimpsest-mode>\\[palimpsest-save] writes it beside ~
-                                                         the report, and \\[palimpsest-group-cases] groups the ~
-                                                         files whose fingerprints share it."))) :list-dim)
+      (put "" nil (list :keys "fingerprint"))
       (if traits
           (dolist (trait traits) (put (format nil "  ~a~%" (trait-words trait))))
           (put (format nil "  Nothing.~%"))))))
@@ -774,9 +802,10 @@ picture file."
               for account in (analysis-accounts analysis)
               for (file log why) in (analysis-files analysis)
               for k from 1
-              do (put (heading-piece (format nil "** ~@(~a~): ~a to ~a, ~:d octets" (revision-name revision)
-                                  (hex-offset (revision-start revision)) (hex-offset (1- (revision-end revision)))
-                                  (- (revision-end revision) (revision-start revision)))))
+              do (put (heading-piece
+                       (format nil "** ~@(~a~): ~a to ~a, ~:d octets" (revision-name revision)
+                               (hex-offset (revision-start revision)) (hex-offset (1- (revision-end revision)))
+                               (- (revision-end revision) (revision-start revision)))))
                  (put (format nil "  ~12a" "Written as") :list-label)
                  (if file
                      (progn (put (native-file-name file) :link (list :revision k))
@@ -797,10 +826,8 @@ picture file."
                                                                                              "/Root"))))
                                                                (if root (format nil "/Root object ~d" root) "no /Root"))
                                                              (and number (format nil "/Info object ~d" number))
-                                                             (let ((id (pdf-array-items
-                                                                         (pdf-get (revision-trailer revision) "/ID"))))
+                                                             (let ((id (revision-id pdf revision)))
                                                                (and id
-                                                                    (every #'stringp id)
                                                                     (format nil "/ID <~{~a~^> <~}>"
                                                                             (mapcar #'id-hex id))))
                                                              (and (revision-prev revision)
@@ -819,10 +846,9 @@ picture file."
                                      (list "Changes" (revision-changed revision) revision)
                                      (list "Frees"
                                            (revision-freed revision)
-                                           (if
-                                             (plusp (revision-index revision))
-                                             (aref (pdf-revisions pdf) (1- (revision-index revision)))
-                                             revision))))
+                                           (if (plusp (revision-index revision))
+                                               (aref (pdf-revisions pdf) (1- (revision-index revision)))
+                                               revision))))
                    (destructuring-bind (label numbers in) part
                      (when numbers
                        (put (format nil "  ~12a" label) :list-label)
@@ -840,17 +866,14 @@ picture file."
                      (when (page-change-text change)
                        (put (format nil "  Page ~d, its text:~%" (1+ (page-index page))) :strong)
                        (loop for (kind text) in (page-change-text change) repeat 60
-                             do (put (format nil "    ~:[-~;+~] ~a~%"
-                                             (eq kind :added)
+                             do (put (format nil "    ~:[-~;+~] ~a~%" (eq kind :added)
                                              (shorten-string text 120 :one-line t))
                                      (if (eq kind :added) :diff.plus :diff.minus))))
                      (when (page-change-annotations change)
-                       (put
-                         (format nil "  Page ~d, what is laid over it (annotations):~%" (1+ (page-index page)))
-                         :strong)
+                       (put (format nil "  Page ~d, what is laid over it (annotations):~%" (1+ (page-index page)))
+                            :strong)
                        (loop for (kind text) in (page-change-annotations change) repeat 40
-                             do (put (format nil "    ~:[-~;+~] ~a~%"
-                                             (eq kind :added)
+                             do (put (format nil "    ~:[-~;+~] ~a~%" (eq kind :added)
                                              (shorten-string text 120 :one-line t))
                                      (if (eq kind :added) :diff.plus :diff.minus))))
                      (when (or (page-change-added change) (page-change-removed change))
@@ -858,9 +881,8 @@ picture file."
                        (loop for m in (page-change-added change) repeat 40
                              do (put (format nil "    + ~a~%" (mark-words page m)) :diff.plus))
                        (loop for m in (page-change-removed change) repeat 40
-                             do (put
-                                  (format nil "    - ~a~%" (mark-words (or (page-change-old change) page) m))
-                                  :diff.minus)))))
+                             do (put (format nil "    - ~a~%" (mark-words (or (page-change-old change) page) m))
+                                     :diff.minus)))))
                  (dolist (page (account-gone account))
                    (put (format nil "  Page ~d of the revision before is gone.~%" (1+ (page-index page)))
                         :warning)))))))
@@ -900,20 +922,22 @@ written to a directory of its own, deleted when it is closed."
                     'palimpsest-mode
                     (lambda (buffer)
                       (setf (buffer-local buffer 'palimpsest-path) native)
-                      (start-job-thread
-                        (make-palimpsest-job buffer native (buffer-private-directory buffer))
-                        #'examine
-                        :name "tuatara palimpsest"))
+                      (start-job-thread (make-palimpsest-job buffer native (buffer-private-directory buffer))
+                                        #'examine :name "tuatara palimpsest"))
                     :private-directory "palimpsest/")))
 
 (defun palimpsest-close-query (buffer)
-  "Kill-buffer query: true to close BUFFER, a report on a PDF, at once when
-its revisions and logs were saved (\\<palimpsest-mode>\\[palimpsest-save]) or none were written;
-else asked first, as closing deletes them."
+  "Kill-buffer query: true to close BUFFER, a report on a PDF, at once when its
+revisions and logs were saved (\\<palimpsest-mode>\\[palimpsest-save]) or none
+were written; else asked first, as closing deletes them."
   (let ((analysis (buffer-local buffer 'analysis)))
     (or (null analysis) (analysis-saved analysis) (null (buffer-private-directory buffer))
         (notany #'first (analysis-files analysis))
-        (yes-or-no-p* "Revisions and logs not saved: close and delete them?"))))
+        (yes-or-no-p* "Delete the unsaved revisions?"
+                      :details (substitute-command-keys
+                                (concatenate 'string "Closing the report deletes the revisions and logs it wrote, "
+                                             "which were not saved; \\<palimpsest-mode>\\[palimpsest-save] saves "
+                                             "them first."))))))
 
 (defun palimpsest-forget (buffer)
   "Kill-buffer function: when BUFFER is a report on a PDF, close the buffers
@@ -941,9 +965,9 @@ report and the fingerprint (SOURCE NIL)."
 
 (defun directory-refusal (analysis directory)
   "Why nothing of ANALYSIS's may be written in DIRECTORY, in words: it is the
-directory of the PDF examined or a directory within it, or within palimpsest's own
-directory in the cache, either told by where DIRECTORY really leads, through links
-too, or a directory Tuatara writes nothing in, an evidence directory
+directory of the PDF examined or a directory within it, or within palimpsest's
+own directory in the cache, either told by where DIRECTORY really leads, through
+links too, or a directory Tuatara writes nothing in, an evidence directory
 \(WRITING-REFUSAL); NIL when it may."
   (flet ((real (path) (slash-ended (or (real-path-or-parent (string-right-trim "/" path)) path))))
     (let ((evidence (parent-path (analysis-path analysis)))
@@ -959,10 +983,9 @@ too, or a directory Tuatara writes nothing in, an evidence directory
 (defun offered-path (analysis name)
   "Where NAME is offered to be written for ANALYSIS: in the directory its work
 was last saved to, else in the home directory, never beside the PDF examined."
-  (concatenate
-    'string
-    (if (analysis-saved analysis) (abbreviated-path (slash-ended (analysis-saved analysis))) "~/")
-    name))
+  (concatenate 'string
+               (if (analysis-saved analysis) (abbreviated-path (slash-ended (analysis-saved analysis))) "~/")
+               name))
 
 (defun target-refusal (analysis target &rest also)
   "Why nothing of ANALYSIS's may be written as TARGET, a native name, nor as
@@ -985,8 +1008,8 @@ in words; NIL when they can."
 (defun ask-write-target (analysis prompt name &key also)
   "Ask, with PROMPT, where to write NAME for ANALYSIS, offered where
 OFFERED-PATH offers it: the native name given, or NIL when none is given or
-nothing may be written there (TARGET-REFUSAL), why said. ALSO is a function
-of the name giving the other files written beside it."
+nothing may be written there (TARGET-REFUSAL), why said. ALSO is a function of
+the name giving the other files written beside it."
   (let ((target (read-new-native-path prompt :initial (offered-path analysis name) :writing t)))
     (when target
       (let ((refusal (apply #'target-refusal analysis target (and also (funcall also target)))))
@@ -996,10 +1019,10 @@ of the name giving the other files written beside it."
 
 (defun save-copies (analysis directory &key (cancel (list nil)))
   "Copy ANALYSIS's revisions and logs to DIRECTORY (made when it is not there),
-and write the report there (REPORT-FILE-NAME), ending with where each copy is and
-its SHA-256, each checked against its original, and the fingerprint beside it
-\(FINGERPRINT-FILE-NAME), for \\[palimpsest-group-cases]. Returns what was saved, each
-\(NAME SHA-256); an error naming the first copy whose sum differs."
+and write the report there (REPORT-FILE-NAME), ending with where each copy is
+and its SHA-256, each checked against its original, and the fingerprint beside
+it (FINGERPRINT-FILE-NAME), for \\[palimpsest-group-cases]. Returns what was
+saved, each (NAME SHA-256); an error naming the first copy whose sum differs."
   (let ((directory (slash-ended directory)) (saved '()))
     (ensure-directories directory)
     (loop for (source name sum) in (saved-names analysis)
@@ -1060,15 +1083,16 @@ with where."
          (report-render buffer analysis)
          (setf (buffer-point buffer) (min point (buffer-size buffer))))))))
 
-(define-command palimpsest-save ()
-  "Save the revisions of the PDF the report is on, each with its log, and
-the report itself as NAME-revision-report.txt, to a directory asked for (made when it is not
-there): the work to keep, as the report's own copies go when it is closed.
-Each copy's SHA-256 is checked against its original, and the report ends
-with where each copy is and its sum; beside it NAME-fingerprint.txt, the
-file's fingerprint, which \\[palimpsest-group-cases] sets beside others'. Never the PDF's own directory, nor the
-package's own directory in the cache; a file there already is never written over: nothing is saved,
-and which are there is said. Copied in the background."
+(define-command palimpsest-save (:cursors :once)
+  "Save the revisions of the PDF the report is on, each with its log, and the
+report itself as NAME-revision-report.txt, to a directory asked for (made when
+it is not there): the work to keep, as the report's own copies go when it is
+closed. Each copy's SHA-256 is checked against its original, and the report ends
+with where each copy is and its sum; beside it NAME-fingerprint.txt, the file's
+fingerprint, which \\[palimpsest-group-cases] sets beside others'. Never the
+PDF's own directory, nor the package's own directory in the cache; a file there
+already is never written over: nothing is saved, and which are there is said.
+Copied in the background."
   (let* ((buffer (current-buffer))
          (analysis (buffer-local buffer 'analysis)))
     (if (null analysis)
@@ -1093,7 +1117,7 @@ there yet; returns its SHA-256."
   (write-new-file target (report-text analysis))
   (file-sha256 target))
 
-(define-command palimpsest-write-report ()
+(define-command palimpsest-write-report (:cursors :once)
   "Write the report as text to a file asked for, NAME-revision-report.txt
 offered in the directory last saved to, else in the home directory; never beside
 the PDF examined nor in the package's own directory, nothing written over. Says
@@ -1160,15 +1184,15 @@ in a revision opened from a report, that report and that revision's number."
                 (let ((k (position file (analysis-files analysis) :key #'first :test #'equal)))
                   (when k (return (values report (1+ k))))))))))))
 
-(define-command palimpsest-write-revision ()
-  "Write a revision of the PDF the report is on as a PDF of its own, to show
-to others, its log beside it: the revision whose part of the report point is
-in, or the revision shown, when this is a revision opened from the report;
-else asked for, the one before the latest offered. Asked where, offered in
-the directory last saved to, else in the home directory; never beside the PDF
-examined nor in the package's own directory, nothing written over; each copy's SHA-256 checked, and the PDF
-opened when it is written. That PDF is the
-file as it stood after that save: \\[palimpsest] on it finds the saves before."
+(define-command palimpsest-write-revision (:cursors :once)
+  "Write a revision of the PDF the report is on as a PDF of its own, to show to
+others, its log beside it: the revision whose part of the report point is in, or
+the revision shown, when this is a revision opened from the report; else asked
+for, the one before the latest offered. Asked where, offered in the directory
+last saved to, else in the home directory; never beside the PDF examined nor in
+the package's own directory, nothing written over; each copy's SHA-256 checked,
+and the PDF opened when it is written. That PDF is the file as it stood after
+that save: \\[palimpsest] on it finds the saves before."
   (multiple-value-bind (report meant) (revision-meant)
     (let* ((analysis (and report (buffer-local report 'analysis)))
            (count (and analysis (length (analysis-files analysis)))))
@@ -1182,10 +1206,8 @@ file as it stood after that save: \\[palimpsest] on it finds the saves before."
                                                     :refusal (format nil "Not a revision: 1 to ~d." count)))))
                  (cond ((null number))
                        ((null (revision-files analysis number))
-                        (message
-                          "Revision ~d of ~a could not be written out, so it cannot be copied"
-                          number
-                          (analysis-name analysis)))
+                        (message "Revision ~d of ~a could not be written out, so it cannot be copied"
+                                 number (analysis-name analysis)))
                        (t (let ((target (ask-write-target analysis (format nil "Write revision ~d to: " number)
                                                           (format nil "~a-revision-~d.pdf"
                                                                   (native-file-stem (analysis-name analysis)) number)
@@ -1218,10 +1240,16 @@ NIL when it has none, or it cannot be decoded."
   "The text showing the object NUMBER as REVISION of ANALYSIS's PDF has it:
 where it is, what it is, its dictionary as written and its stream decoded,
 as text, or (with HEX, or when it is not text) named as shown in hex in a
-buffer of its own (OBJECT-STREAM-NAME)."
+buffer of its own (OBJECT-STREAM-NAME). The second value says where in the
+text its stream is, as the text itself cannot (it quotes what the file
+wrote): (\"hex\" AT) for the line naming it shown in hex, which begins at
+AT, (\"text\" AT) for the stream decoded as text, from AT; NIL for no stream
+shown."
   (let* ((pdf (analysis-pdf analysis)) (octets (pdf-octets pdf))
-         (object (revision-object pdf revision number)))
-    (with-output-to-string (s)
+         (object (revision-object pdf revision number))
+         (place nil))
+    (values
+     (with-output-to-string (s)
       (format s "Object ~d of ~a, as ~a has it~%~%" number (analysis-name analysis) (revision-name revision))
       (if (null object)
           (format s "It is not in this revision.~%")
@@ -1230,18 +1258,13 @@ buffer of its own (OBJECT-STREAM-NAME)."
             (let ((role (role-words pdf revision number))) (when role (format s "It is ~a.~%" role)))
             (format s "~%Its dictionary, as written:~%~%")
             (if (pdf-indirect-get object :packed-in)
-                (multiple-value-bind (pairs data) (packed-objects pdf
-                                                                  (revision-object
-                                                                    pdf
-                                                                    revision
-                                                                    (pdf-indirect-get object :packed-in)))
+                (multiple-value-bind (pairs data)
+                    (packed-objects pdf (revision-object pdf revision (pdf-indirect-get object :packed-in)))
                   (declare (ignore pairs))
                   (format s "~a~%"
-                          (octets-latin-1 data
-                                          :start (pdf-indirect-get object :at)
-                                          :end (min (length data)
-                                                    (pdf-indirect-get object :end)
-                                                    (+ (pdf-indirect-get object :at) 65536)))))
+                          (octets-latin-1 data :start (pdf-indirect-get object :at)
+                                               :end (min (length data) (pdf-indirect-get object :end)
+                                                         (+ (pdf-indirect-get object :at) 65536)))))
                 (format s "~a~%" (octets-latin-1 octets :start (pdf-indirect-get object :at)
                                                         :end (min (or (pdf-indirect-get object :stream-start)
                                                                       (pdf-indirect-get object :end))
@@ -1254,18 +1277,20 @@ buffer of its own (OBJECT-STREAM-NAME)."
                         (hex-offset (pdf-indirect-get object :stream-start))
                         (hex-offset (pdf-indirect-get object :stream-end))
                         (filter-names object)
-                        (and why (if
-                                   (member why *pdf-picture-filters* :test #'equal)
-                                   (format nil "picture data (~a), not decoded" why)
-                                   why))
+                        (and why (if (member why *pdf-picture-filters* :test #'equal)
+                                       (format nil "picture data (~a), not decoded" why)
+                                       why))
                         (length (or data #())))
                 (when data
                   (let ((end (min (length data) *palimpsest-largest-shown*)))
                     (if (or hex (binary-head-p data end))
-                        (format s "In hex: ~a~%" (object-stream-name analysis (revision-index revision) number))
-                        (format s "~a~%" (octets-latin-1 data :end end)))
+                        (progn (setf place (list "hex" (file-position s)))
+                               (format s "In hex: ~a~%" (object-stream-name analysis (revision-index revision) number)))
+                        (progn (setf place (list "text" (file-position s)))
+                               (format s "~a~%" (octets-latin-1 data :end end))))
                     (when (< end (length data))
-                      (format s "~%... ~:d octets more (*palimpsest-largest-shown*)~%" (- (length data) end))))))))))))
+                      (format s "~%... ~:d octets more (*palimpsest-largest-shown*)~%" (- (length data) end))))))))))
+     place)))
 
 (defun reread-analysis (path sum)
   "The file at PATH read again for work on it after it was examined, as an
@@ -1303,18 +1328,19 @@ named it: revision 1 (the original) and so on."
 SHA-256 SHA256, as its revision REVISION (from 0) has it, as the work shut in
 does: the text showing it (OBJECT-TEXT, HEX as there) written to object.txt
 in DIRECTORY, and when that names its stream shown in hex, the stream as far
-as shown to the file stream. SETTINGS as SHUT-IN carries them."
+as shown to the file stream. Returns where in the text its stream is, as
+OBJECT-TEXT says. SETTINGS as SHUT-IN carries them."
   (call-with-settings
    settings
    (lambda ()
      (let* ((analysis (reread-analysis (first paths) sha256))
             (at (revision-at analysis revision))
-            (text (object-text analysis at number :hex hex)))
-       (write-new-file (path-join directory "object.txt") text)
-       (when (search (format nil "In hex: ~a" (object-stream-name analysis revision number)) text)
+            (shown (multiple-value-list (object-text analysis at number :hex hex))))
+       (write-new-file (path-join directory "object.txt") (first shown))
+       (when (equal (first (second shown)) "hex")
          (let ((stream (object-stream-shown analysis at number)))
            (when stream (write-new-file (path-join directory "stream") stream))))
-       t))))
+       (second shown)))))
 
 (defstruct (palimpsest-object-job (:include job)
                                   (:constructor make-palimpsest-object-job (buffer analysis revision number hex at))
@@ -1322,8 +1348,9 @@ as shown to the file stream. SETTINGS as SHUT-IN carries them."
   "Reading the object NUMBER as the revision REVISION (from 0) of ANALYSIS's
 PDF has it, for BUFFER, the report, a job: TEXT, the text showing it
 \(OBJECT-TEXT), and STREAM, its stream decoded as far as shown when that is
-shown in hex, once read. HEX and AT as SHOW-OBJECT takes them."
-  analysis revision number hex at text stream)
+shown in hex, once read, and PLACE, where in the text its stream is
+\(OBJECT-TEXT), checked. HEX and AT as SHOW-OBJECT takes them."
+  analysis revision number hex at text stream place)
 
 (setf (documentation 'palimpsest-object-job-p 'function) "True when OBJECT is a PALIMPSEST-OBJECT-JOB.")
 
@@ -1341,20 +1368,28 @@ stream when that is shown in hex, read back."
   (let* ((analysis (palimpsest-object-job-analysis job)) (number (palimpsest-object-job-number job))
          (largest *palimpsest-largest-shown*))
     (with-work-directory (directory)
-      (shut-in 'object-shut-in (list (analysis-path analysis)) directory
-               (format nil "Reading object ~d of ~a" number (analysis-name analysis))
-               :arguments (list :sha256 (analysis-sha256 analysis) :revision (palimpsest-object-job-revision job)
-                                :number number :hex (palimpsest-object-job-hex job)))
-      (let ((text (shut-in-octets directory "object.txt" (+ largest (* 1024 1024)))))
+      (let* ((place (shut-in 'object-shut-in (list (analysis-path analysis)) directory
+                             (format nil "Reading object ~d of ~a" number (analysis-name analysis))
+                             :arguments (list :sha256 (analysis-sha256 analysis)
+                                              :revision (palimpsest-object-job-revision job)
+                                              :number number :hex (palimpsest-object-job-hex job))))
+             ;; an octet over 127 of a stream shown as text takes two octets in object.txt
+             (octets (shut-in-octets directory "object.txt" (+ (* 2 largest) (* 1024 1024))))
+             (text (and octets (octets-string octets))))
         (setf (palimpsest-object-job-stream job) (shut-in-octets directory "stream" largest)
-              (palimpsest-object-job-text job) (and text (octets-string text)))))))
+              (palimpsest-object-job-text job) text
+              (palimpsest-object-job-place job) (and text (listp place)
+                                                     (member (first place) '("hex" "text") :test #'equal)
+                                                     (integerp (second place)) (<= 0 (second place) (length text))
+                                                     (list (first place) (second place))))))))
 
 (defmethod job-take-in ((job palimpsest-object-job))
   "Show the object read (SHOW-OBJECT-TEXT)."
   (when (palimpsest-object-job-text job)
     (show-object-text (palimpsest-object-job-analysis job) (palimpsest-object-job-revision job)
                       (palimpsest-object-job-number job) (palimpsest-object-job-text job)
-                      (palimpsest-object-job-stream job) (palimpsest-object-job-at job))))
+                      (palimpsest-object-job-stream job) (palimpsest-object-job-at job)
+                      (palimpsest-object-job-place job))))
 
 (defun show-object (analysis revision number &key hex at)
   "Show the object NUMBER as the revision REVISION (from 0) of ANALYSIS's PDF
@@ -1367,13 +1402,17 @@ the PDF (ANALYSIS-BUSY-P)."
                       (make-palimpsest-object-job (current-buffer) analysis revision number hex at)
                       #'object-work "tuatara palimpsest object"))
 
-(defun show-object-text (analysis revision number text stream at)
+(defun show-object-text (analysis revision number text stream at place)
   "Show TEXT, the object NUMBER as the revision REVISION (from 0) of
 ANALYSIS's PDF has it (OBJECT-TEXT), as SHOW-OBJECT does: STREAM, its stream
 decoded as far as shown when TEXT names it shown in hex, AT a place in it
-shown as text."
+shown as text. PLACE, where in TEXT its stream is as OBJECT-TEXT gives it,
+places the link and the cursor; never the text, which quotes the file."
   (let* ((name (object-stream-name analysis revision number))
-         (hex-at (search (format nil "In hex: ~a" name) text))
+         (hex-at (let ((at (and (equal (first place) "hex") (second place))) (line (format nil "In hex: ~a" name)))
+                   (and at (<= (+ at (length line)) (length text))
+                        (string= line text :start2 at :end2 (+ at (length line)))
+                        at)))
          (show-stream (lambda () (show-octets-in-hex name stream)))
          (buffer-name (format nil "*Palimpsest: ~a object ~d, revision ~d*" (analysis-name analysis) number
                               (1+ revision))))
@@ -1385,30 +1424,34 @@ shown as text."
                                     :name buffer-name)))
       (if hex-at
           (funcall show-stream)
-          ;; the decoded stream begins after its line, an octet a character
-          (let* ((line (search "Its stream: " text))
-                 (start (and line at (search (format nil "~%~%") text :start2 line))))
-            (when (and start window)
+          ;; the decoded stream, an octet a character, from where OBJECT-TEXT said
+          (let ((start (and (equal (first place) "text") (second place))))
+            (when (and start at window)
               (setf (window-point window)
-                    (string-octet-length (subseq text 0 (min (length text) (+ start 2 at)))))))))))
+                    (string-octet-length (subseq text 0 (min (length text) (+ start at)))))))))))
 
 (defun number-at-point (buffer)
-  "The whole number written at point in BUFFER, or ending just before it, on
-point's line; NIL when there is none."
+  "The whole number written at point in BUFFER, else one ending just before
+it, on point's line; NIL when there is none."
   (let* ((point (buffer-point buffer))
          (start (buffer-line-start buffer point))
          (line (buffer-line-text buffer start))
-         (column (length (buffer-string buffer :start start :end point))))
-    (multiple-value-bind (s e) (cl-ppcre:scan "\\d+" line :start (max 0 (min (length line) (- column 6))))
-      (and s (<= s column (1+ e)) (parse-integer line :start s :end e)))))
+         (column (length (buffer-string buffer :start start :end point)))
+         (before nil))
+    (cl-ppcre:do-scans (s e rs re "\\d+" line nil :start (max 0 (min (length line) (- column 6))))
+      (declare (ignore rs re))
+      (cond ((> s column) (return))
+            ((< column e) (return-from number-at-point (parse-integer line :start s :end e)))
+            ((<= column (1+ e)) (setf before (cons s e)))))
+    (and before (parse-integer line :start (car before) :end (cdr before)))))
 
-(define-command palimpsest-show-object ()
-  "Show an object of the PDF the report is on, read only: its place in the
-file, its dictionary as written and its stream decoded (at most
+(define-command palimpsest-show-object (:cursors :once)
+  "Show an object of the PDF the report is on, read only: its place in the file,
+its dictionary as written and its stream decoded (at most
 *palimpsest-largest-shown*), as text, or in hex in a buffer of its own when it
-is not text or with \\[universal-argument]. Asks for its number, offering the object whose number is at
-point, and shows it as the latest revision has it (the revision at point, on
-an object named under a revision)."
+is not text or with \\[universal-argument]. Asks for its number, offering the
+object whose number is at point, and shows it as the latest revision has it (the
+revision at point, on an object named under a revision)."
   (let ((analysis (buffer-local (current-buffer) 'analysis)))
     (cond
       ((null analysis) (message "The report is not ready yet"))
@@ -1450,19 +1493,19 @@ PDF, or a PNG, JPEG or TIFF picture (*PICTURE-KINDS*), told by its first
 octets whatever its name."
   (or (pdf-file-p path) (picture-kind-of path)))
 
-(define-command palimpsest ()
-  "Examine a PDF, or a picture (PNG, JPEG or TIFF), for signs of editing,
-from its octets alone. For a PDF: every revision from the original to the
-latest, what each added, changed and freed and how its pages changed, and
-every sign of editing or forgery that examiners know, each with its
-evidence. A picture is examined as one scanned page, as a PDF's are, with
-what it says of itself (EXIF, XMP, its comments and text) and, for a JPEG,
-whether it was saved twice. The file the current buffer shows when it is
-one of these (a PDF's or picture's view, a visited file, a file on rimu's
-line), else, or with \\[universal-argument], one asked for. The report is made in the
-background. Nothing in the file is run and the file is never changed; each
-revision of a PDF is written, with a log of how to find its signs by hand,
-to a directory for you alone."
+(define-command palimpsest (:cursors :once)
+  "Examine a PDF, or a picture (PNG, JPEG or TIFF), for signs of editing, from
+its octets alone. For a PDF: every revision from the original to the latest,
+what each added, changed and freed and how its pages changed, and every sign of
+editing or forgery that examiners know, each with its evidence. A picture is
+examined as one scanned page, as a PDF's are, with what it says of itself (EXIF,
+XMP, its comments and text) and, for a JPEG, whether it was saved twice. The
+file the current buffer shows when it is one of these (a PDF's or picture's
+view, a visited file, a file on rimu's line), else, or with
+\\[universal-argument], one asked for. The report is made in the background.
+Nothing in the file is run and the file is never changed; each revision of a PDF
+is written, with a log of how to find its signs by hand, to a directory for you
+alone."
   (let* ((shown (and (not (prefix-argument)) (shown-file (current-buffer))))
          (path (if
                  (and shown (examinable-p (native (expand-path shown))))

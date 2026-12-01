@@ -41,14 +41,13 @@ SOF15, DRI, COM, or its number in hex."
         ((<= #xc0 marker #xcf) (format nil "SOF~d" (- marker #xc0)))
         (t (format nil "~2,'0x" marker))))
 
-(defun layout-words (layout tables)
-  "LAYOUT, a JPEG-LAYOUT, in words for the record, with TABLES, the JPEG's
-quantisation tables as JPEG-TABLES gives them in a list: its segments, its
-frame, its sampling, its Huffman tables and its steps, libjpeg's standard
-ones at a quality or its own."
-  (destructuring-bind (&optional octets quality table) tables
-    (declare (ignore octets))
-    (let ((standard (and table (standard-table-quality table))))
+(defun layout-words (layout)
+  "LAYOUT, a JPEG-LAYOUT, in words for the record: its segments, its frame,
+its sampling, its Huffman tables and its steps (JPEG-LAYOUT-TABLES),
+libjpeg's standard ones at a quality or its own."
+  (destructuring-bind (&optional octets quality table standard) (jpeg-layout-tables layout)
+    (declare (ignore octets table))
+    (let ((standard (and standard quality)))
       (format nil "segments ~{~a~^ ~}; ~a frame~@[, sampling ~{~{~dx~d~}~^ ~}~]~@[; ~a Huffman tables~]~@[; ~a~]"
               (mapcar #'marker-name (jpeg-layout-markers layout))
               (case (jpeg-layout-frame layout)
@@ -74,20 +73,20 @@ it as programs built on libjpeg do."
                                (case frame (#xc2 "progressive") (#xc1 "extended") (t "another kind"))
                                (marker-name frame)))))))
 
-(defun header-findings (layout tables fields name &key place)
-  "What the header of a JPEG, LAYOUT (a JPEG-LAYOUT) with TABLES (JPEG-TABLES'
-values in a list), says beside the device and programs FIELDS name (as
-PICTURE-FIELDS gives them); NAME is how the findings name the picture, and
-PLACE the keys and values of FOUND that place them. Nothing when FIELDS
-name no device. Worth a look, a device named while the header is a
-program's (LAYOUT-PROGRAM-SIGNS) and no picture editor named; for the
-record, the header beside the editor named, or a header as a device writes
-it, a JFIF segment before the EXIF said then."
+(defun header-findings (layout fields name &key place)
+  "What the header of a JPEG, LAYOUT (a JPEG-LAYOUT), says beside the
+device and programs FIELDS name (as PICTURE-FIELDS gives them); NAME is
+how the findings name the picture, and PLACE the keys and values of FOUND
+that place them. Nothing when FIELDS name no device. Worth a look, a
+device named while the header is a program's (LAYOUT-PROGRAM-SIGNS) and no
+picture editor named; for the record, the header beside the editor named,
+or a header as a device writes it, a JFIF segment before the EXIF said
+then."
   (let ((device (picture-device fields)))
     (when device
       (let* ((editors (mapcar #'second (remove :editor (picture-programs fields) :key #'third :test-not #'eq)))
              (signs (layout-program-signs layout))
-             (words (layout-words layout tables))
+             (words (layout-words layout))
              (opening (format nil "~a~a" (char-upcase (char name 0)) (subseq name 1)))
              (rule (concatenate 'string "A camera, phone or scanner writes its JPEGs baseline, its EXIF first "
                                         "and without Adobe's segment (the EXIF standard, CIPA DC-008); a "
@@ -118,37 +117,29 @@ it, a JFIF segment before the EXIF said then."
 
 ;;; The thumbnail
 
-(defun grey-reduced (grey width height across down)
-  "GREY, the grey levels of a picture WIDTH by HEIGHT a row after another,
-made ACROSS by DOWN pixels, each the mean of the pixels that fall in it, as
-double floats. ACROSS and DOWN are at most WIDTH and HEIGHT."
-  (declare (type (simple-array (unsigned-byte 8) (*)) grey) (type fixnum width height across down))
-  (let ((sums (make-array (* across down) :element-type 'fixnum :initial-element 0))
-        (counts (make-array (* across down) :element-type 'fixnum :initial-element 0))
-        (columns (make-array width :element-type 'fixnum))
-        (out (make-array (* across down) :element-type 'double-float)))
-    (dotimes (x width) (setf (aref columns x) (floor (* x across) width)))
-    (dotimes (y height)
-      (let ((row (* (floor (* y down) height) across)) (from (* y width)))
-        (declare (type fixnum row from))
-        (dotimes (x width)
-          (let ((at (+ row (aref columns x))))
-            (incf (aref sums at) (aref grey (+ from x)))
-            (incf (aref counts at))))))
-    (dotimes (k (length out) out)
-      (setf (aref out k) (/ (float (aref sums k) 1d0) (max 1 (aref counts k)))))))
-
-(defun levels-reduced (levels width height across down)
-  "LEVELS, double floats of a picture WIDTH by HEIGHT a row after another,
-made ACROSS by DOWN as GREY-REDUCED makes a picture's."
-  (declare (type (simple-array double-float (*)) levels) (type fixnum width height across down))
+(defun reduced-levels (levels width height across down)
+  "LEVELS, the grey levels of a picture WIDTH by HEIGHT a row after another
+(octets or double floats), made ACROSS by DOWN pixels, each the mean of the
+pixels that fall in it, as double floats. ACROSS and DOWN are at most WIDTH
+and HEIGHT."
+  (declare (type fixnum width height across down))
   (let ((sums (make-array (* across down) :element-type 'double-float :initial-element 0d0))
-        (counts (make-array (* across down) :element-type 'fixnum :initial-element 0)))
-    (dotimes (y height)
-      (dotimes (x width)
-        (let ((at (+ (the fixnum (* (floor (* y down) height) across)) (floor (* x across) width))))
-          (incf (aref sums at) (aref levels (+ (* y width) x)))
-          (incf (aref counts at)))))
+        (counts (make-array (* across down) :element-type 'fixnum :initial-element 0))
+        (columns (make-array width :element-type 'fixnum)))
+    (dotimes (x width) (setf (aref columns x) (floor (* x across) width)))
+    (macrolet ((summed (type)
+                 `(let ((levels levels))
+                    (declare (type ,type levels))
+                    (dotimes (y height)
+                      (let ((row (* (floor (* y down) height) across)) (from (* y width)))
+                        (declare (type fixnum row from))
+                        (dotimes (x width)
+                          (let ((at (+ row (aref columns x))))
+                            (incf (aref sums at) (aref levels (+ from x)))
+                            (incf (aref counts at)))))))))
+      (etypecase levels
+        ((simple-array (unsigned-byte 8) (*)) (summed (simple-array (unsigned-byte 8) (*))))
+        ((simple-array double-float (*)) (summed (simple-array double-float (*))))))
     (dotimes (k (length sums) sums)
       (setf (aref sums k) (/ (aref sums k) (max 1 (aref counts k)))))))
 
@@ -246,7 +237,7 @@ fitted, in words. NIL and why not, in words, when it cannot be judged."
   (let* ((long (* 4 (max across down)))
          (scale (min 1 (/ long (max width height))))
          (w (max 1 (round (* width scale)))) (h (max 1 (round (* height scale))))
-         (reduced (grey-reduced grey width height w h))
+         (reduced (reduced-levels grey width height w h))
          (best nil))
     (dotimes (quarter 4)
       (dolist (mirror '(nil t))
@@ -254,7 +245,7 @@ fitted, in words. NIL and why not, in words, when it cannot be judged."
           (loop for (x0 y0 x1 y1 kind) in (thumbnail-fits across down tw th)
                 for rw = (- x1 x0) for rh = (- y1 y0)
                 when (and (>= rw 16) (>= rh 16) (<= rw tw) (<= rh th))
-                  do (let* ((a (levels-blurred (levels-reduced turned tw th rw rh) rw rh))
+                  do (let* ((a (levels-blurred (reduced-levels turned tw th rw rh) rw rh))
                             (b (let ((cut (make-array (* rw rh) :element-type 'double-float)))
                                  (dotimes (j rh) (dotimes (i rw)
                                                    (setf (aref cut (+ (* j rw) i))
@@ -337,7 +328,7 @@ the picture at that size."
             (t
              (multiple-value-bind (image notes)
                  (decode-picture thumbnail :jpeg *thumbnail-most-pixels* *thumbnail-most-pixels*)
-               (if (null image)
+               (if (or (null image) (picture-damage notes))
                    (not-judged (decode-refusal notes "it could not be decoded"))
                    (multiple-value-bind (grey width height) (funcall pixels)
                      (if (null grey)
@@ -401,8 +392,7 @@ the picture at that size."
 the device it names (HEADER-FINDINGS, THUMBNAIL-FINDINGS)."
   (let ((layout (picture-file-layout file)))
     (when layout
-      (append (header-findings layout (picture-file-tables file) (picture-fields (picture-file-sections file))
-                               "the picture")
+      (append (header-findings layout (picture-fields (picture-file-sections file)) "the picture")
               (thumbnail-findings layout
                                   (lambda () (if (picture-file-grey file)
                                                  (values (picture-file-grey file) (picture-file-width file)
@@ -428,8 +418,7 @@ THUMBNAIL-FINDINGS)."
                                        :objects (list (mark-object m))
                                        :evidence (nth-value 0 (object-evidence pdf revision (mark-object m))))))
                      (setf out (append (reverse
-                                        (append (header-findings layout (jpeg-layout-tables layout)
-                                                                 fields name :place place)
+                                        (append (header-findings layout fields name :place place)
                                                 (thumbnail-findings
                                                  layout (lambda () (picture-grey pdf revision (mark-object m)))
                                                  name (format nil "the data of object ~d with the filters before ~

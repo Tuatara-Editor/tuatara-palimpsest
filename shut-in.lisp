@@ -67,16 +67,24 @@ null as NIL, so that it reads the same whether it came back as JSON or not."
 SETTINGS, the list SHUT-IN carries, in the same order."
   (progv (carried-symbols) settings (funcall function)))
 
+(defun shut-in-file-limit ()
+  "The largest file the work shut in may write: a revision of the largest
+file examined, or a copy of it with a save more (twice
+*PALIMPSEST-LARGEST-FILE*), or the pieces of a report (*PIECES-OCTETS-MOST*),
+whichever is larger, and 1 MB."
+  (+ (max (* 2 *palimpsest-largest-file*) *pieces-octets-most*) (* 1024 1024)))
+
 (defun shut-in (function paths directory label &key arguments progress)
-  "Run FUNCTION, a symbol naming work on a file, on PATHS (one file, or for
-work that reads none, none) and DIRECTORY, which it writes in, as (FUNCTION
-PATHS DIRECTORY :SETTINGS S . ARGUMENTS), S the values of *CARRIED-SETTINGS*.
-It runs in a Tuatara of its own shut in (SANDBOX-CALL), with SHUT-IN-MEMORY
-and *PALIMPSEST-SECONDS*; or, while *PALIMPSEST-SHUT-IN* is NIL, here.
-PROGRESS, a function of one value, is given what it tells of how far it has
-got. Returns what it returned (PLAIN-DATA). A CHECK-STOPPED, LABEL beginning
-its words, when it ran out of memory or time; the job stopped when it was
-asked to; any other failure an error saying why."
+  "Run FUNCTION, a symbol naming work on a file, on PATHS (one file, or for work
+that reads none, none) and DIRECTORY, which it writes in, as (FUNCTION PATHS
+DIRECTORY :SETTINGS S . ARGUMENTS), S the values of *CARRIED-SETTINGS*. It runs
+in a Tuatara of its own shut in (SANDBOX-CALL), with SHUT-IN-MEMORY and
+*PALIMPSEST-SECONDS*; or, while *PALIMPSEST-SHUT-IN* is NIL, here. PROGRESS, a
+function of one value, is given what it tells of how far it has got. It may
+write files as large as SHUT-IN-FILE-LIMIT. Returns what it returned
+\(PLAIN-DATA). A CHECK-STOPPED, LABEL beginning its words, when it ran out of
+memory or time; the job stopped when it was asked to; any other failure an error
+saying why."
   (let ((arguments (list* :settings (mapcar #'symbol-value (carried-symbols)) arguments)))
     (if (not *palimpsest-shut-in*)
         (let ((*shut-in-progress* (lambda (value) (when progress (funcall progress (plain-data value))))))
@@ -84,6 +92,7 @@ asked to; any other failure an error saying why."
         (multiple-value-bind (result failure outcome)
             (sandbox-call function paths directory
                           :arguments arguments :seconds *palimpsest-seconds* :memory (shut-in-memory) :label label
+                          :file-limit (shut-in-file-limit)
                           :progress (and progress (lambda (value) (funcall progress (plain-data value)))))
           (case outcome
             (:done (plain-data result))
@@ -159,11 +168,11 @@ not fit are left out and a last piece says so."
 
 (defun data-pieces (data directory action-function)
   "The pieces DATA and the file pieces.txt in DIRECTORY stand for (PIECES-DATA),
-as COLLECTING-PIECES makes them: each face one of *PIECE-FACES*, else none;
-each action what ACTION-FUNCTION, called with the action's words and
-numbers, its first the word naming it, makes of it, a function or NIL. What does not
-fit is let go; past the text written, nothing more. An error when the text is
-larger than *PIECES-OCTETS-MOST*."
+as COLLECTING-PIECES makes them: each face one of *PIECE-FACES*, else none; each
+action what ACTION-FUNCTION, called with the action's words and numbers, its
+first the word naming it, makes of it, a function or NIL. What does not fit is
+let go; past the text written, nothing more. An error when the text is larger
+than *PIECES-OCTETS-MOST*."
   (let ((octets (or (shut-in-octets directory "pieces.txt" *pieces-octets-most*) #())) (at 0) (pieces '()))
     (loop for entry in data
           for (count face action) = (and (listp entry) entry)

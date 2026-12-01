@@ -68,9 +68,17 @@ A page that cannot be compared is left out, and noted in PDF (NOTE)."
                     (shorten-string (princ-to-string e) 200 :one-line t)))))
         (setf (account-changes account) (nreverse (account-changes account))
               (account-gone account)
-              (let ((numbers (make-hash-table)))
-                (dolist (page (pages-of pdf revision)) (setf (gethash (page-number page) numbers) t))
-                (remove-if (lambda (old) (gethash (page-number old) numbers)) old-pages)))))
+              ;; by object number, and a page written inside its parent, of no number, by its place
+              (let ((numbers (make-hash-table)) (places (make-hash-table)))
+                (dolist (page (pages-of pdf revision))
+                  (if (page-number page)
+                      (setf (gethash (page-number page) numbers) t)
+                      (setf (gethash (page-index page) places) t)))
+                (remove-if (lambda (old)
+                             (if (page-number old)
+                                 (gethash (page-number old) numbers)
+                                 (gethash (page-index old) places)))
+                           old-pages)))))
     account))
 
 ;;; Structure
@@ -135,8 +143,9 @@ A page that cannot be compared is left out, and noted in PDF (NOTE)."
     out))
 
 (defun check-revision-problems (pdf)
-  "What does not make sense in each revision's cross-reference section, trailer and page tree, each PROBLEM a
-finding of its own strength by its own rule."
+  "What does not make sense in each revision's cross-reference section,
+trailer and page tree, each PROBLEM a finding of its own strength by its
+own rule."
   (loop for revision across (pdf-revisions pdf)
         append (loop for problem in (remove-duplicates (revision-problems revision) :test #'string=
                                                        :key #'problem-words)
@@ -168,9 +177,11 @@ finding of its own strength by its own rule."
                                     :method :structure-by-hand))))
 
 (defun check-offsets (pdf)
-  "Cross-reference entries that do not point at the object they name. Worth a look when a named object is
-written elsewhere in the file (an entry moved off it) or in a later save; for the record when, in the first save,
-every named object is written nowhere, as the empty slots some programs (cairo, Quartz) leave in their index."
+  "Cross-reference entries that do not point at the object they name. Worth a
+look when a named object is written elsewhere in the file (an entry moved off
+it) or in a later save; for the record when, in the first save, every named
+object is written nowhere, as the empty slots some programs (cairo, Quartz)
+leave in their index."
   (let ((out '()))
     (loop for revision across (pdf-revisions pdf)
           do (let ((wrong '()))
@@ -308,17 +319,17 @@ together: an object or cross-reference stream, a linearisation dictionary."
                                               (and object (hint-stream-p pdf object)))))
                             (live-numbers pdf last)))
          (listed (let ((h (make-hash-table :test 'equal)))
-                   (flet ((note (entries)
+                   (flet ((list-entries (entries)
                             (maphash
                               (lambda (n e)
                                 (when (eq (entry-kind e) :used) (setf (gethash (cons n (entry-place e)) h) t)))
                               entries)))
-                     (loop for r across (pdf-revisions pdf) do (note (revision-entries r)))
+                     (loop for r across (pdf-revisions pdf) do (list-entries (revision-entries r)))
                      ;; every section read lists what it lists, though a save's own may take another's place
                      (let ((sections (getf (pdf-cache pdf) :sections)))
                        (when sections
                          (maphash
-                           (lambda (at read) (declare (ignore at)) (when (first read) (note (first read))))
+                           (lambda (at read) (declare (ignore at)) (when (first read) (list-entries (first read))))
                            sections))))
                    h))
          (unlisted (unless (some (lambda (r) (eq (revision-xref-kind r) :none)) (pdf-revisions pdf))
@@ -366,13 +377,8 @@ together: an object or cross-reference stream, a linearisation dictionary."
         for revision across (pdf-revisions pdf)
         append (let ((seen (make-hash-table)) (twice '())
                      ;; the objects are in the order of their offsets: the first of this save's
-                     (first (let ((low 0) (high (length found)))
-                              (loop while (< low high)
-                                    do (let ((middle (floor (+ low high) 2)))
-                                         (if (< (pdf-indirect-get (aref found middle) :at) (revision-start revision))
-                                             (setf low (1+ middle))
-                                             (setf high middle))))
-                              low)))
+                     (first (bisect (middle 0 (length found))
+                              (< (pdf-indirect-get (aref found middle) :at) (revision-start revision)))))
                  (job-check-stop)
                  (loop for k from first below (length found)
                        for o = (aref found k)
@@ -561,7 +567,9 @@ leaves."
 follow a PDF's last %%EOF line, and why, as two values; NIL for nothing worth
 naming (doc/measures.org says what honest files hold there). The reasons,
 in the order they are tried:
-:PDF-WORDS, PDF objects or another file among them, strong;
+:PDF-FILE, another file among them (%PDF-), strong;
+:CUT-SAVE, PDF objects with no %%EOF after them, as a later save cut short
+leaves them as well as data hidden there, worth a look;
 :PADDING, one octet repeated (PADDING-TAIL-P), which can hold nothing, worth
 a look at any length;
 :BANNER and :PRINTER-JOB, the shapes of HONEST-TAIL-KIND, worth a look;
@@ -579,15 +587,17 @@ spaces, as a mail program adding a line end leaves; :LONG for 1 KB or more,
 more than Adobe's readers look past for %%EOF, strong; :WHITE for anything
 between, worth a look."
   (let* ((size (- (length octets) start))
-         (rest-count (count-if-not #'pdf-white-p octets :start start)))
+         (rest-count (count-if-not #'pdf-white-p octets :start start))
+         (honest (and (plusp rest-count) (honest-tail-kind octets start))))
     (cond ((zerop size) nil)
+          ((and (plusp rest-count) (octets-search (load-time-value (string-octets "%PDF-")) octets :start start))
+           (values :strong :pdf-file))
           ((and (plusp rest-count)
                 (some (lambda (word) (octets-search (string-octets word) octets :start start))
-                      '("obj" "%PDF" "xref" "stream" "trailer")))
-           (values :strong :pdf-words))
+                      '("obj" "xref" "stream" "trailer")))
+           (values :look :cut-save))
           ((padding-tail-p octets start) (values :look :padding))
-          ((and (plusp rest-count) (honest-tail-kind octets start))
-           (let ((kind (honest-tail-kind octets start))) (values (if (eq kind :banner) :record :look) kind)))
+          (honest (values (if (eq honest :banner) :record :look) honest))
           ((>= rest-count 16) (values :strong :data))
           ((and (>= (- size rest-count) 64) (mixed-white-p (tail-white-counts octets start) rest-count))
            (values :strong :mixed))
@@ -611,8 +621,9 @@ there is named by its kinds, and each kind counted in the details."
                        (format nil "~:d octet~:p~:[~; of white space~] follow~:[s~;~] the last %%EOF~?"
                                size (and white (zerop other)) (/= size 1)
                                (ecase why
-                                 (:pdf-words ", among them PDF objects or another file: data hidden after the end, ~
-                                              or a save cut short.")
+                                 (:pdf-file ", among them another file: data hidden after the end.")
+                                 (:cut-save ", among them PDF objects with no %%EOF after them: a later save cut ~
+                                             short, or data hidden after the end.")
                                  (:padding ": one octet repeated, padding from a copy made to a block's size or ~
                                             from a file carved out of a disk, which holds no data.")
                                  (:banner ": the instructions of a printing system's banner page, as CUPS writes ~
@@ -640,6 +651,15 @@ there is named by its kinds, and each kind counted in the details."
                    :evidence (octets-evidence "Before %PDF-" octets 0 (pdf-header pdf))
                    :steps (list "Read the file from offset 0 to where %PDF- begins.") :method :structure-by-hand)
             out))
+    (destructuring-bind (&optional saves most) (getf (pdf-cache pdf) :saves-folded)
+      (when saves
+        (push (found :look (format nil "The file was saved ~:d times; its last ~:d saves were read as one, the file ~
+                                        as it is now, so what each of them changed is not set apart."
+                                   saves (1+ (- saves most)))
+                     :rule (format nil "No more than ~:d saves of a file are taken apart (*palimpsest-most-revisions*)."
+                                   most)
+                     :revision (revision-index last))
+              out)))
     out))
 
 (defun stream-data-spans (pdf)
@@ -653,7 +673,7 @@ between that end and endstream is padding, not data."
           for start = (pdf-indirect-get object :stream-start)
           for end = (pdf-indirect-get object :stream-end)
           when start
-            collect (let ((length (deref pdf last (pdf-indirect-get object :length)))
+            collect (let ((length (stream-length pdf object last))
                           (octets (pdf-octets pdf)))
                       (cons start (if (and (integerp length) (<= 0 length) (<= (+ start length) end)
                                            (loop for i from (+ start length) below end
@@ -873,13 +893,20 @@ seems to end, and right."
              (and (< (1+ at) (length octets)) (= (aref octets at) 13) (= (aref octets (1+ at)) 10)
                   (octets-at-p octets "endstream" (+ at 2)))))))
 
+(defun stream-length (pdf object last)
+  "The /Length OBJECT's dictionary gives its stream, a reference followed in
+the revision the object was written in, else in LAST, so that a later save
+using the length object's number again changes nothing of it."
+  (let ((length (pdf-indirect-get object :length)) (written (revision-of-offset pdf (pdf-indirect-get object :at))))
+    (or (and written (deref pdf written length)) (deref pdf last length))))
+
 (defun check-lengths (pdf)
   "Streams whose /Length disagrees with where endstream is: one that does
 not reach endstream, nor a line end before it (LENGTH-REACHES-ENDSTREAM-P)."
   (let ((wrong '()) (last (last-revision pdf)) (octets (pdf-octets pdf)))
     (loop for o across (pdf-found pdf)
           when (pdf-indirect-get o :stream-start)
-            do (let ((length (deref pdf last (pdf-indirect-get o :length))))
+            do (let ((length (stream-length pdf o last)))
                  (when (and (integerp length)
                             (/= length (- (pdf-indirect-get o :stream-end) (pdf-indirect-get o :stream-start)))
                             (not (length-reaches-endstream-p octets (pdf-indirect-get o :stream-start) length)))

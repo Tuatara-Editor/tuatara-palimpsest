@@ -28,15 +28,15 @@ a scanner whose optics are softer than its pixels. See doc/measures.org.")
 
 (defparameter *edge-resolution-spread* 1.9
   "The widest middle width of the ink's edges, in pixels, of the honest pages
-scanned at the resolution of their pixels (1.9, on 206 of 209 pages scanned
-on flatbeds and office machines). A page whose edges are wider has the detail of a
-resolution from its pixels' times *EDGE-SHARPEST* over its edges' width to
-its pixels' times this over it. A page whose edges are narrower was scanned
-at the resolution of its pixels, or made larger from no less than its pixels'
-times *EDGE-SHARPEST* over its edges' width. On 257 honest pages made larger,
-smaller or larger again in the ways *EDGE-SCANNED-WIDEST* names, that held
-for the resolution they were made from on all but one, a page made twice as
-large by repeating its pixels, which REPEATED-PIXELS tells.")
+scanned at the resolution of their pixels (1.9, on 206 of 209 pages scanned on
+flatbeds and office machines). A page whose edges are wider has the detail of a
+resolution from its pixels' times *EDGE-SHARPEST* over its edges' width to its
+pixels' times this over it. A page whose edges are narrower was scanned at the
+resolution of its pixels, or made larger from no less than its pixels' times
+*EDGE-SHARPEST* over its edges' width. On 257 honest pages made larger, smaller
+or larger again in the ways *EDGE-SCANNED-WIDEST* names, that held for the
+resolution they were made from on all but one, a page made twice as large by
+repeating its pixels, which REPEATED-PIXELS tells.")
 
 (defparameter *edges-least* 1000
   "The fewest edges of ink a scanned page must have for the width of its edges
@@ -183,8 +183,8 @@ up and within 3 % of it, or NIL for none."
 
 (defun stated-density (pdf revision mark)
   "The pixels to the inch across and down that the JPEG picture MARK draws
-says it was made at (JPEG-DENSITY), as two values; NIL for a picture that
-is no JPEG or says none."
+says it was made at (JPEG-DENSITY), as three values: across, down and
+where it was read; NIL for a picture that is no JPEG or says none."
   (let ((layout (picture-head-layout pdf revision mark)))
     (and layout (values-list (jpeg-layout-density layout)))))
 
@@ -200,12 +200,11 @@ first is :fine, :coarse, :repeated, :drawn or :unknown, and lines saying how
 it was worked out. DPI below is the pixels to the inch it is drawn at,
 rounded (ROUND-RESOLUTION).
 
-- (:fine DPI LEAST PAPER): its edges are as sharp as a scan's at the
-  resolution of its pixels (*EDGE-SCANNED-WIDEST*), so it was scanned at DPI,
-  made smaller from a finer scan (which keeps its edges as sharp) or made
-  larger from no less than LEAST; PAPER is true when its page is of a paper
-  size (PAPER-SIZE), so that its pixels to the inch are the
-  paper's.
+- (:fine DPI LEAST PAPER): its edges are as sharp as a scan's at the resolution
+  of its pixels (*EDGE-SCANNED-WIDEST*), so it was scanned at DPI, made smaller
+  from a finer scan (which keeps its edges as sharp) or made larger from no less
+  than LEAST; PAPER is true when its page is of a paper size (PAPER-SIZE), so
+  that its pixels to the inch are the paper's.
 - (:coarse DPI ABOUT LEAST MOST): its detail is that of a lower resolution,
   about ABOUT, from LEAST to MOST.
 - (:repeated DPI K): it was made K times larger by repeating its pixels.
@@ -281,13 +280,12 @@ rounded (ROUND-RESOLUTION).
                   (:unplaced "drawn too small for its pixels to the inch to be told"))))))
 
 (defun resolution-findings (pdf revision scans)
-  "The findings, for the record, of the resolution the scanned pictures SCANS
-of REVISION of PDF were scanned at (SCAN-RESOLUTION): one for each conclusion, the
-pages it holds for named and how it was worked out for each. Never more than
-for the record: a page made larger, a page blurred, out of focus or
-printed soft, and a page from a scanner softer than its pixels cannot be
-told apart by their edges, and honest pages are
-made larger by the programs that put them in a PDF."
+  "The findings, for the record, of the resolution the scanned pictures SCANS of
+REVISION of PDF were scanned at (SCAN-RESOLUTION): one for each conclusion, the
+pages it holds for named and how it was worked out for each. Never more than for
+the record: a page made larger, a page blurred, out of focus or printed soft,
+and a page from a scanner softer than its pixels cannot be told apart by their
+edges, and honest pages are made larger by the programs that put them in a PDF."
   (let ((groups '()))
     (dolist (scan scans)
       (multiple-value-bind (said lines) (scan-resolution pdf revision scan)
@@ -313,9 +311,9 @@ made larger by the programs that put them in a PDF."
                                         (format nil "The ink's edges of the picture~:[~;s~] on ~a are as sharp as ~
                                                      a scan's at about ~d to the inch of the page as drawn: scanned ~
                                                      at that, made smaller from a finer scan, or made larger from a ~
-                                                     lower resolution. The page is of no paper size, so how large ~
-                                                     the paper was is not known."
-                                                (rest these) (pages-words pages) a)))
+                                                     lower resolution. The page~:[ is~;s are~] of no paper size, so ~
+                                                     how large the paper was is not known."
+                                                (rest these) (pages-words pages) a (rest these))))
                              (:coarse (format nil "The scanned picture~:[~;s~] on ~a hold~:[s~;~] the detail of a ~
                                                    lower resolution than ~:[its~;their~] pixels: made larger, ~
                                                    blurred (out of focus, smoothed or printed soft), or scanned by ~

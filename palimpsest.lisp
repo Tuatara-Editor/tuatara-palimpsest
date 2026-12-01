@@ -1,6 +1,6 @@
 ;;;; palimpsest.lisp --- The palimpsest package: a PDF's saves taken apart, and the signs of its editing found.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
-;;;; Needs: Tuatara 0.90.47
+;;;; Needs: Tuatara 0.90.52
 ;;;;
 ;;;; One line in the init file loads it: (load-package "palimpsest").
 
@@ -11,8 +11,14 @@ octets alone."))
 
 (in-package #:palimpsest)
 
-(dolist (file '("groups" "pdf" "shut-in" "content" "covers" "findings" "metadata" "producers" "structure" "page-checks"
-                "objects" "signatures" "widths" "pixels" "marks" "unlike" "copies" "pieces" "local" "resolution" "methods"
-                "jpeg" "credentials" "generated" "copied" "layers" "chat" "figures" "reference" "picture" "dates"
-                "header" "report" "draw" "shapes" "repeats" "checks" "install"))
+(declare-package-needs
+ '("bwrap" "shuts in the examination of each file and the programs that read its pictures" :required t
+   :install "install bubblewrap")
+ '(("magick" "convert") "turns the pictures of scanned pages into pixels" :install "install ImageMagick")
+ '("pdftoppm" "reads fax (CCITT) and JBIG2 pictures" :install "install poppler-utils (poppler)"))
+
+(dolist (file '("groups" "pdf" "shut-in" "content" "covers" "findings" "metadata" "producers" "structure"
+                "page-checks" "objects" "signatures" "widths" "pixels" "marks" "unlike" "copies" "pieces" "local"
+                "resolution" "methods" "jpeg" "credentials" "generated" "copied" "layers" "chat" "figures"
+                "reference" "picture" "dates" "header" "report" "draw" "shapes" "repeats" "checks" "install"))
   (load-package-file (format nil "~a.lisp" file)))

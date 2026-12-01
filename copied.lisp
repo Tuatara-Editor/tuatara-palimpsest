@@ -141,12 +141,14 @@ matches of one shift are joined where they lie within 4 pixels, a region needs
 *COPIED-PAPER-BLOCKS-LEAST* blocks, and the regions of one shift side by side
 are named as one (MERGED-REGIONS). Paper pieced together from many places, as a
 content-aware fill builds it, is named too (PATCHED-REGIONS). :TOO-MANY instead
-when more than *COPIED-PAPER-BLOCKS-MOST* blocks are to be searched. As more
+when more than *COPIED-PAPER-BLOCKS-MOST* blocks are to be searched, and
+:TOO-LARGE for a picture of 2^27 pixels or more, whose places the search
+cannot number. Each region's distance is the mean of its own blocks'. As more
 values, how many blocks were searched (0 for a page not searched) and the
 page's grain (NIL when no paper was found to measure it on)."
   (declare (type grey-pixels grey) (type fixnum width height level))
   (when (or (< width 16) (< height 16) (>= (* width height) (expt 2 27)))
-    (return-from copied-paper (values (if (or (< width 16) (< height 16)) nil :too-many) 0 nil)))
+    (return-from copied-paper (values (if (or (< width 16) (< height 16)) nil :too-large) 0 nil)))
   (let* ((bands (word-bands words tilt width height))
          (sums (make-array width :element-type 'fixnum :initial-element 0))
          (squares (make-array width :element-type 'fixnum :initial-element 0))
@@ -327,25 +329,27 @@ its index in GREY's 27 lowest bits, GRAIN the page's grain."
                                              (when (<= d limit)
                                                (let ((entry (or (gethash (+ (* dy 2 width) dx width) votes)
                                                                 (setf (gethash (+ (* dy 2 width) dx width) votes)
-                                                                      (list (cons dx dy) 0.0)))))
-                                                 (incf (second entry) (/ (sqrt (max 0 d)) 64))
-                                                 (push pb (cddr entry))))))))))
+                                                                      (list (cons dx dy))))))
+                                                 (push (cons pb (/ (sqrt (max 0 d)) 64)) (cdr entry))))))))))
                    (setf i j)))))
     (let ((regions '()))
       (maphash (lambda (shift entry)
                  (declare (ignore shift))
-                 (destructuring-bind ((dx . dy) total &rest matched) entry
+                 (destructuring-bind ((dx . dy) &rest matched) entry
                    (when (>= (length matched) *copied-paper-blocks-least*)
-                     (dolist (members (joined-blocks matched width))
-                       (when (>= (length members) *copied-paper-blocks-least*)
-                         (let ((xs (mapcar (lambda (p) (mod p width)) members))
-                               (ys (mapcar (lambda (p) (floor p width)) members)))
-                           (push (make-copied-region :dx dx :dy dy :blocks (length members)
-                                                     :x0 (reduce #'min xs) :y0 (reduce #'min ys)
-                                                     :x1 (min width (+ 8 (reduce #'max xs)))
-                                                     :y1 (min height (+ 8 (reduce #'max ys)))
-                                                     :distance (/ total (length matched)))
-                                 regions)))))))
+                     (let ((apart (make-hash-table)))
+                       (loop for (p . d) in matched do (setf (gethash p apart) d))
+                       (dolist (members (joined-blocks (mapcar #'car matched) width))
+                         (when (>= (length members) *copied-paper-blocks-least*)
+                           (let ((xs (mapcar (lambda (p) (mod p width)) members))
+                                 (ys (mapcar (lambda (p) (floor p width)) members)))
+                             (push (make-copied-region :dx dx :dy dy :blocks (length members)
+                                                       :x0 (reduce #'min xs) :y0 (reduce #'min ys)
+                                                       :x1 (min width (+ 8 (reduce #'max xs)))
+                                                       :y1 (min height (+ 8 (reduce #'max ys)))
+                                                       :distance (/ (loop for p in members sum (gethash p apart))
+                                                                    (length members)))
+                                   regions))))))))
                votes)
       (let* ((shifts (mapcar (lambda (r) (cons (copied-region-dx r) (copied-region-dy r))) regions))
              (sorted (sort (append (merged-regions regions)
@@ -460,6 +464,15 @@ strong: a form's printed pattern repeating at one shift can match too."
             (m (scan-picture-mark scan)) (width (scan-picture-width scan)) (height (scan-picture-height scan)))
         (cond ((typep found 'condition)
                (push (unfinished (format nil "the copied paper of page ~d" page) found) out))
+              ((eq found :too-large)
+               (push (found :record (format nil "Page ~d was not searched for paper copied from elsewhere on it: ~
+                                                 its picture of ~:d by ~:d pixels is too large to search."
+                                            page width height)
+                            :rule (concatenate 'string "The search numbers every place of a picture in 27 bits; a "
+                                               "picture of more places is left unsearched rather than searched in "
+                                               "part.")
+                            :revision (revision-index revision) :page page)
+                     out))
               ((eq found :too-many)
                (push (found :record (format nil "Page ~d was not searched for paper copied from elsewhere on it: ~
                                                  its paper near the words holds more than ~:d blocks to set ~

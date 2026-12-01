@@ -55,7 +55,8 @@ saves that each name a section of a million entries read no further than this.")
 
 (define-package-setting *palimpsest-most-revisions* 500
   "The most saves (revisions) of a PDF taken apart.
-A file saved more often has the rest listed as not read.
+A file saved more often has its last saves read as one, the file as it is
+now, and that is said.
 - a whole number, 1 or more: the revisions, 500 by default."
   :values (integer 1 *))
 
@@ -78,6 +79,12 @@ stream shared by many revisions is decoded once.")
 (defun name-p (value name)
   "True when VALUE is the name NAME (written with its /)."
   (and (stringp value) (string= value name)))
+
+(defun name-text (value)
+  "The text of VALUE, a name as read (a string beginning with /), without its
+/; NIL for any other value, a string written as text among them, the empty
+one too."
+  (and (stringp value) (plusp (length value)) (char= (char value 0) #\/) (subseq value 1)))
 
 (defun pdf-true-p (value)
   "True when VALUE is the PDF boolean true, as written in a dictionary or an
@@ -176,6 +183,12 @@ revision of it alone, kept once for each revision."
                (first ,cell)
                (first (setf (getf (pdf-cache ,file) ,key) (list (progn ,@body)))))))))
 
+(defun kept-already (pdf key revision)
+  "What KEPT-FOR-PDF keeps for PDF under KEY for REVISION, NIL while nothing
+is kept there; nothing is worked out."
+  (let ((table (first (getf (pdf-cache pdf) key))))
+    (and table (first (gethash revision table)))))
+
 (defun note (pdf format &rest arguments)
   "Note in PDF what could not be read of it (FORMAT with ARGUMENTS), once."
   (let ((words (apply #'format nil format arguments)))
@@ -236,6 +249,17 @@ blocks or waves of its own: a JPEG (JPEG-FILTER-P) or a JPEG 2000
 \(/JPXDecode)."
   (or (jpeg-filter-p name) (equal name "/JPXDecode")))
 
+(defun stream-prefix (pdf object count)
+  "The first COUNT octets of OBJECT's stream (a PDF-INDIRECT) decoded, or as
+many as it has; NIL when it has none, is encrypted or cannot be decoded.
+Only so much is decoded, and it is neither kept nor counted against
+*PALIMPSEST-MOST-DECODED*: what a caller needs to tell a stream by how it
+begins."
+  (when (and (pdf-indirect-get object :stream-start) (not (pdf-encrypted pdf)))
+    (multiple-value-bind (data why)
+        (pdf-stream-octets (pdf-indirect-get object :value) (raw-stream pdf object) :limit count :prefix t)
+      (and data (null why) (subseq data 0 (min count (length data)))))))
+
 (defun stream-data (pdf object &key (limit *palimpsest-largest-stream*))
   "The decoded octets of OBJECT's stream (a PDF-INDIRECT), as two values: the octets
 \(the picture data itself for a picture, undecoded), and NIL, the name of
@@ -244,11 +268,14 @@ object with no stream. Kept, so that a stream is decoded once, and one that
 cannot be decoded tried once. A stream that fails is counted against
 *PALIMPSEST-MOST-DECODED* for as much as it may have decoded to before it
 failed: 4,096 octets for each of its own, the most one octet of LZW or Flate
-unpacks to, within LIMIT."
+unpacks to, within LIMIT. A stream kept from a caller allowing more is given
+only when it is within LIMIT too."
   (when (pdf-indirect-get object :stream-start)
     (let ((kept (gethash object (pdf-decoded pdf))))
       (if (and kept (or (first kept) (<= limit (third kept))))
-          (values (first kept) (second kept))
+          (if (and (first kept) (null (second kept)) (> (length (first kept)) limit))
+              (values nil (format nil "it decodes to more than ~:d octets" limit))
+              (values (first kept) (second kept)))
           (let ((raw (raw-stream pdf object))
                 (dict (pdf-indirect-get object :value)))
             (multiple-value-bind (data why)
@@ -264,6 +291,13 @@ unpacks to, within LIMIT."
                 (incf (pdf-decoded-size pdf) (length data))
                 (setf (gethash object (pdf-decoded pdf)) (list data why limit)))
               (values data why)))))))
+
+(defun decoded-data (pdf object &key (limit *palimpsest-largest-stream*))
+  "The decoded octets of OBJECT's stream (a PDF-INDIRECT) within LIMIT, as
+STREAM-DATA gives them; NIL when it has none, could not be decoded, is
+encrypted, or is a picture's data, which is kept undecoded."
+  (multiple-value-bind (data why) (stream-data pdf object :limit limit)
+    (and (null why) data)))
 
 (defun forget-workings (pdf)
   "Let go of what PDF keeps while it is examined so as not to work it out
@@ -300,7 +334,7 @@ octets, and those octets; NIL when it cannot be read."
   (let ((kept (gethash stream (pdf-packed pdf))))
     (if kept
         (values (car kept) (cdr kept))
-        (let* ((data (stream-data pdf stream))
+        (let* ((data (decoded-data pdf stream))
                (pairs (and data (pdf-object-stream-offsets (pdf-indirect-get stream :value) data))))
           (when pairs
             (setf (gethash stream (pdf-packed pdf)) (cons pairs data))
@@ -338,10 +372,7 @@ NIL when none does."
         (index (revision-index revision)))
     (when saves
       ;; the last save at or before INDEX naming NUMBER
-      (let ((low 0) (high (length saves)))
-        (loop while (< low high)
-              do (let ((middle (floor (+ low high) 2)))
-                   (if (<= (svref saves middle) index) (setf low (1+ middle)) (setf high middle))))
+      (let ((low (bisect (middle 0 (length saves)) (<= (svref saves middle) index))))
         (when (plusp low)
           (let ((r (aref (pdf-revisions pdf) (svref saves (1- low)))))
             (values (gethash number (revision-entries r)) r)))))))
@@ -356,10 +387,32 @@ NIL when none does."
     ;; each number's objects, the last written first
     (find-if (lambda (object) (< (pdf-indirect-get object :at) limit)) (gethash number index))))
 
+(defvar *objects-read* nil
+  "While a reading kept for the objects it follows is made (FONT-OF), a cons
+whose car is a list REVISION-OBJECT pushes each object it gives onto, as
+\(NUMBER . PDF-INDIRECT).")
+
+(defun same-object-p (a b)
+  "True when A and B, objects as REVISION-OBJECT gives them (or NIL), are one
+object: the same one read from the file, or of one number and one value in an
+object stream."
+  (or (eq a b)
+      (and a b (pdf-indirect-get a :packed-in) (pdf-indirect-get b :packed-in)
+           (eql (pdf-indirect-get a :number) (pdf-indirect-get b :number))
+           (equal (pdf-indirect-get a :value) (pdf-indirect-get b :value)))))
+
 (defun revision-object (pdf revision number)
   "The object NUMBER as REVISION has it (a PDF-INDIRECT): where its cross-reference
 says, else, when that holds no such object, the last of that number written
-before REVISION ends; NIL when it has none, or it is free."
+before REVISION ends; NIL when it has none, or it is free. Noted in
+*OBJECTS-READ* while a reading is kept for the objects it follows."
+  (let ((object (revision-object-at pdf revision number)))
+    (when (and *objects-read* (integerp number))
+      (push (cons number object) (car *objects-read*)))
+    object))
+
+(defun revision-object-at (pdf revision number)
+  "The object NUMBER as REVISION has it (REVISION-OBJECT), not noted."
   (when (and (integerp number) (< *depth* 64))
     (let ((*depth* (1+ *depth*)))
       (multiple-value-bind (entry) (lookup pdf revision number)
@@ -528,28 +581,34 @@ to the end of that save, END; no object number in use in both the first
 page's section (FIRST-ENTRIES, at FIRST-AT) and the rest's (REST-ENTRIES);
 and the startxref before the save's last %%EOF naming the first page's
 section (NAMED). Parts that disagree can show readers another document than
-the two read together."
+the two read together. The second value is true when an object is in use in
+both sections, so that readers can show two documents; REST-ENTRIES NIL, the
+rest's section unread, is a reason of its own."
   (let ((length (pdf-get (linearisation pdf) "/L")) (both '()))
-    (maphash (lambda (number entry)
-               (let ((other (gethash number rest-entries)))
-                 (when (and (plusp number)
-                            (not (eq (entry-kind entry) :free))
-                            other
-                            (not (eq (entry-kind other) :free)))
-                   (push number both))))
-             first-entries)
+    (when rest-entries
+      (maphash (lambda (number entry)
+                 (let ((other (gethash number rest-entries)))
+                   (when (and (plusp number)
+                              (not (eq (entry-kind entry) :free))
+                              other
+                              (not (eq (entry-kind other) :free)))
+                     (push number both))))
+               first-entries))
     (setf both (sort both #'<))
-    (remove nil (list (unless (eql (and (integerp length) (+ length (pdf-base pdf))) end)
-                        (format nil "its linearisation dictionary's /L says ~:[nothing that can be read~;~:*~:d ~
-                                     octets~], but the save ends at ~:d"
-                                (and (integerp length) length) end))
-                      (when both
-                        (format nil "object~p ~{~d~^, ~} ~:*~:*~[~;is~:;are~]~* in use in the sections of both"
-                                (length both) (subseq both 0 (min 20 (length both)))))
-                      (unless (eql named first-at)
-                        (format nil "the startxref before its last %%EOF names ~:[nothing that can be read~;~:*~a~], ~
-                                     not the first page's section at ~a"
-                                (and named (hex-offset named)) (hex-offset first-at)))))))
+    (values
+     (remove nil (list (unless rest-entries "the rest's cross-reference section cannot be read")
+                       (unless (eql (and (integerp length) (+ length (pdf-base pdf))) end)
+                         (format nil "its linearisation dictionary's /L says ~:[nothing that can be read~;~:*~:d ~
+                                      octets~], but the save ends at ~:d"
+                                 (and (integerp length) length) end))
+                       (when both
+                         (format nil "object~p ~{~d~^, ~} ~:*~:*~[~;is~:;are~]~* in use in the sections of both"
+                                 (length both) (subseq both 0 (min 20 (length both)))))
+                       (unless (eql named first-at)
+                         (format nil "the startxref before its last %%EOF names ~:[nothing that can be read~;~:*~a~], ~
+                                      not the first page's section at ~a"
+                                 (and named (hex-offset named)) (hex-offset first-at)))))
+     (and both t))))
 
 (defparameter *web-parts-rule*
   #.(concatenate 'string "A file prepared for the web (linearised) is saved once in two parts: the first page's "
@@ -560,10 +619,14 @@ the two read together."
                          "than the two read together: one part's object in place of the other's.")
   "The rule a save prepared for the web whose two parts disagree breaks.")
 
-(defun web-disagreement (reasons)
+(defun web-disagreement (reasons two-documents)
   "The PROBLEM of a save prepared for the web whose parts disagree for
-REASONS (WEB-PARTS-DISAGREE): strong, by *WEB-PARTS-RULE*."
-  (make-problem :strong (format nil "the two parts of a save prepared for the web disagree: ~{~a~^; ~}" reasons)
+REASONS (WEB-PARTS-DISAGREE), by *WEB-PARTS-RULE*: strong when TWO-DOCUMENTS,
+an object in use in both parts, lets readers show two documents; worth a
+look for a length or a startxref alone, which a careless program or a file
+damaged in a transfer leaves too."
+  (make-problem (if two-documents :strong :look)
+                (format nil "the two parts of a save prepared for the web disagree: ~{~a~^; ~}" reasons)
                 *web-parts-rule*))
 
 (defun section-revision (pdf index start eof end &key first-page after-first-page)
@@ -599,7 +662,7 @@ first, as readers do; it is LINEARISED, and when its two parts disagree
           (push (if rest-of-file
                     (problem :look "the first page's trailer names ~a by /Prev, but this save's cross-reference ~
                                     section is at ~a" (hex-offset sought) (hex-offset place))
-                    (problem :strong "its startxref names ~a, but its cross-reference section is at ~a"
+                    (problem :look "its startxref names ~a, but its cross-reference section is at ~a"
                              (hex-offset named) (hex-offset place)))
                 problems))
         (unless entries
@@ -631,17 +694,24 @@ first, as readers do; it is LINEARISED, and when its two parts disagree
                            (let ((prev (pdf-get trailer "/Prev")))
                              (and (integerp prev) (>= (+ prev (pdf-base pdf)) end)))))
             (push (if entries
-                      (problem :strong "~:[it has no startxref~;~:*its startxref names ~a, where no ~
-                                        cross-reference section is~]; the one at ~a was read"
+                      (problem :look "~:[it has no startxref~;~:*its startxref names ~a, where no ~
+                                      cross-reference section is~]; the one at ~a was read"
                                (and named (hex-offset named)) (hex-offset place))
-                      (problem :strong "~:[it has no startxref~;~:*its startxref names ~a, where no ~
-                                        cross-reference section is~], and no section was found: its objects were ~
-                                        found by scanning"
+                      (problem :look "~:[it has no startxref~;~:*its startxref names ~a, where no ~
+                                      cross-reference section is~], and no section was found: its objects were ~
+                                      found by scanning"
                                (and named (hex-offset named))))
                   problems)))
-        (when outside
-          (push (problem :strong "its startxref names ~a, a cross-reference section outside this save (~a to ~a)~
-                                  ~@[; the one at ~a was read~]"
+        ;; one in a later save was named after that save was written, the save changed where it lay; one
+        ;; before it a careless program's appended save names as well. Readers pass over a first page's
+        ;; startxref: naming the rest's section, the one its /Prev names, it says nothing, else worth a look
+        (when (and outside
+                   (not (and first-page
+                             (eql outside (let ((prev (pdf-get trailer "/Prev")))
+                                            (and (integerp prev) (+ prev (pdf-base pdf))))))))
+          (push (problem (if (and (> outside eof) (not first-page)) :strong :look)
+                         "its startxref names ~a, a cross-reference section outside this save (~a to ~a)~
+                          ~@[; the one at ~a was read~]"
                          (hex-offset outside) (hex-offset start) (hex-offset eof) (and place (hex-offset place)))
                 problems))
         ;; the rest of a file prepared for the web whose last startxref names the first page's section: that
@@ -658,14 +728,14 @@ first, as readers do; it is LINEARISED, and when its two parts disagree
           (when (and (integerp prev) (< place prev) (< prev eof))
             (let ((rest (nth-value 0 (read-section pdf prev))))
               (when rest
-                (let ((reasons (web-parts-disagree pdf entries place rest end named))
-                      (both (make-hash-table :size (+ (hash-table-count entries) (hash-table-count rest)))))
+                (multiple-value-bind (reasons two-documents) (web-parts-disagree pdf entries place rest end named)
+                 (let ((both (make-hash-table :size (+ (hash-table-count entries) (hash-table-count rest)))))
                   (setf (getf (pdf-cache pdf) :first-page-entries) entries)
                   (maphash (lambda (number entry) (setf (gethash number both) entry)) rest)
                   (maphash (lambda (number entry) (setf (gethash number both) entry)) entries)
                   (setf entries both
                         (revision-linearised revision) t)
-                  (when reasons (push (web-disagreement reasons) problems)))))))
+                  (when reasons (push (web-disagreement reasons two-documents) problems))))))))
         (unless trailer
           (let ((at (octets-search (load-time-value (string-octets "trailer")) octets :start start :end eof
                                    :from-end t)))
@@ -717,6 +787,27 @@ entries may be shared with another save (READ-SECTION)."
                                                     (revision-trailer second)))
         (revision-problems first) (append (revision-problems first) (revision-problems second)))
   first)
+
+(defun fold-revision (earlier later)
+  "EARLIER with LATER, the save after it, read into it as one save: LATER's
+entries over EARLIER's, its end, section, trailer and startxref, and both
+saves' problems. EARLIER's entries may be shared with another save
+\(READ-SECTION), so they are copied first."
+  (let ((entries (make-hash-table :size (hash-table-count (revision-entries earlier)))))
+    (maphash (lambda (number entry) (setf (gethash number entries) entry)) (revision-entries earlier))
+    (maphash (lambda (number entry) (setf (gethash number entries) entry)) (revision-entries later))
+    (setf (revision-entries earlier) entries))
+  (setf (revision-end earlier) (revision-end later)
+        (revision-eof earlier) (revision-eof later)
+        (revision-xref-at earlier) (revision-xref-at later)
+        (revision-xref-kind earlier) (revision-xref-kind later)
+        (revision-trailer earlier) (revision-trailer later)
+        (revision-trailer-at earlier) (revision-trailer-at later)
+        (revision-prev earlier) (revision-prev later)
+        (revision-startxref-at earlier) (revision-startxref-at later)
+        (revision-startxref earlier) (revision-startxref later)
+        (revision-problems earlier) (append (revision-problems earlier) (revision-problems later)))
+  earlier)
 
 (defun objects-alike-p (pdf a b)
   "True when the objects A and B (each a PDF-INDIRECT) are written alike: their
@@ -783,15 +874,20 @@ PDF read from within another, counted against the same limits."
                      lines))
              (revisions '()) (start 0))
         (when (> (length ends) *palimpsest-most-revisions*)
-          (note pdf "It was saved ~:d times; only the first ~:d saves were taken apart (*palimpsest-most-revisions*)"
-                (length ends) *palimpsest-most-revisions*)
-          (setf ends (subseq ends 0 *palimpsest-most-revisions*)))
-        (loop with web = (linearisation pdf)
+          (setf (getf (pdf-cache pdf) :saves-folded) (list (length ends) *palimpsest-most-revisions*))
+          (note pdf "It was saved ~:d times; its last ~:d saves were read as one, the file as it is now ~
+                     (*palimpsest-most-revisions*)"
+                (length ends) (1+ (- (length ends) *palimpsest-most-revisions*))))
+        ;; past the most taken apart, each save is read into the last one kept, so the last is the file as it is
+        (loop with web = (linearisation pdf) and most = *palimpsest-most-revisions*
               for (eof . end) in ends for k from 0
               do (job-check-stop)
-                 (push (section-revision pdf k start eof end :first-page (and web (= k 0))
-                                                             :after-first-page (and web (= k 1) (first revisions)))
-                       revisions)
+                 (let ((revision (section-revision pdf (min k (1- most)) start eof end
+                                                   :first-page (and web (= k 0))
+                                                   :after-first-page (and web (= k 1) (first revisions)))))
+                   (if (>= k most)
+                       (fold-revision (first revisions) revision)
+                       (push revision revisions)))
                  (setf start end)
                  (funcall progress (+ 0.6 (* 0.2 (/ (1+ k) (length ends))))))
         (setf revisions (nreverse revisions))
@@ -800,16 +896,18 @@ PDF read from within another, counted against the same limits."
           (setf revisions (list (section-revision pdf 0 0 (length octets) (length octets)))))
         ;; a file prepared for the web: its first two sections are one save, when its two parts agree
         (when (and (linearisation pdf) (rest revisions)
+                   (integerp (revision-prev (first revisions)))
                    (eql (revision-prev (first revisions)) (revision-xref-at (second revisions))))
-          (let* ((first (first revisions)) (second (second revisions))
-                 (reasons (web-parts-disagree pdf (revision-entries first) (revision-xref-at first)
-                                              (nth-value 0 (read-section pdf (revision-prev first)))
-                                              (revision-end second) (revision-startxref second))))
+          (let ((first (first revisions)) (second (second revisions)))
+           (multiple-value-bind (reasons two-documents)
+               (web-parts-disagree pdf (revision-entries first) (revision-xref-at first)
+                                   (nth-value 0 (read-section pdf (revision-prev first)))
+                                   (revision-end second) (revision-startxref second))
             (if reasons
-                (push (web-disagreement reasons) (revision-problems first))
+                (push (web-disagreement reasons two-documents) (revision-problems first))
                 (progn
                   (setf (getf (pdf-cache pdf) :first-page-entries) (revision-entries first))
-                  (setf revisions (cons (merge-revisions first second) (cddr revisions)))))))
+                  (setf revisions (cons (merge-revisions first second) (cddr revisions))))))))
         (setf (pdf-revisions pdf) (coerce revisions 'vector))
         (loop for revision across (pdf-revisions pdf) for k from 0
               do (setf (revision-index revision) k
@@ -865,21 +963,26 @@ the one whose octets hold it, or its object stream; NIL when there is none."
       (walk value 0))
     found))
 
-(defun reachable (pdf revision &key (from nil from-p) skip)
+(defun reachable (pdf revision &key (from nil from-p) skip seen limit (until (constantly nil)) (stop (constantly nil)))
   "The numbers of the objects REVISION's trailer leads to (or the values
 FROM leads to), following every reference but those under the keys SKIP
-names, as a hash table."
-  (let ((seen (make-hash-table)) (queue (references-in (if from-p
-                                                           from
-                                                           (remove "/Prev"
-                                                                   (revision-trailer revision)
-                                                                   :key #'car
-                                                                   :test #'string=)))))
+names and those in an object STOP, a function of a number, is true for, as
+a hash table: SEEN, when given, with them added. At most LIMIT of them (NIL
+for no limit); it stops at the first number UNTIL, a function of a number,
+is true for. The second value is true when it stopped so or at LIMIT, what
+lies further not looked at."
+  (let ((seen (or seen (make-hash-table)))
+        (queue (references-in (if from-p
+                                  from
+                                  (remove "/Prev" (revision-trailer revision) :key #'car :test #'string=)))))
     (loop while queue
-          do (let ((number (pop queue)))
+          do (when (and limit (>= (hash-table-count seen) limit))
+               (return-from reachable (values seen t)))
+             (let ((number (pop queue)))
                (unless (gethash number seen)
                  (setf (gethash number seen) t)
-                 (let ((object (revision-object pdf revision number)))
+                 (when (funcall until number) (return-from reachable (values seen t)))
+                 (let ((object (and (not (funcall stop number)) (revision-object pdf revision number))))
                    (when object
                      (let ((value (pdf-indirect-get object :value)))
                        (dolist (n (references-in (if (and skip (pdf-dictionary-p value))
@@ -887,4 +990,4 @@ names, as a hash table."
                                                                 value)
                                                      value)))
                          (unless (gethash n seen) (push n queue)))))))))
-    seen))
+    (values seen nil)))

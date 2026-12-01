@@ -7,7 +7,7 @@ Setting a directory of PDFs beside each other, grouping files into cases, and
 setting a questioned file beside known-genuine files of its issuer.
 
 Forgery rarely stands alone. The same signature picture turns up in several
-contracts, one stamp on many pages, one editor in a pile of invoices. Two
+contracts, one stamp on many pages, one editor in a pile of invoices. Three
 commands look across files. =palimpsest-compare-files= reads a directory of PDFs
 and finds what is the same in two of them. =palimpsest-group-cases= reads the
 fingerprints of reports you saved and groups the files that look made by one
@@ -45,11 +45,11 @@ editing found, the editing programs, how cross-references are kept and the JPEG
 tables of the file's pictures. It is plain text, with one =KIND: VALUE= on a
 line after =palimpsest fingerprint 1=, the PDF's name and its SHA-256.
 
-~C-c c~ in a report asks for a directory, reads every =NAME-fingerprint.txt=
-in it and in the directories under it, in the background, and shows
-=*Palimpsest: cases*=. The command works anywhere with ~M-x~ as well. Save the
-reports of the files of one matter, each to a directory under one directory,
-then use ~C-c c~ on that directory.
+~C-c c~ in a report asks for a directory, reads every =NAME-fingerprint.txt= in
+it and in the directories under it, in the background, and shows
+=*Palimpsest: cases*=. It reads at most 2,000 fingerprints. The command runs
+only in a report. Save the reports of the files of one matter, each to a
+directory under one directory, then use ~C-c c~ on that directory.
 
 #+table: commands palimpsest-group-cases
 
@@ -77,13 +77,13 @@ the same quality and the same ways. It is for you to judge, with the rest of
 each case. It is not proof.
 
 #+begin_try Try it, grouping reports
-1. Examine two or three PDFs of your own, one after the other, with =M-x
-   palimpsest=.
+1. Examine two or three PDFs of your own, one after the other, with
+   ~M-x palimpsest~.
 2. In each report press ~C-c s~ and give a directory of its own under one new
    directory, for example =cases/one/=, =cases/two/=.
 3. Press ~C-c c~ and give =cases/=. =*Palimpsest: cases*= lists the groups,
    and the files that stand alone last.
-4. Run =M-x palimpsest-compare-files= and give a directory of PDFs to see the
+4. Run ~M-x palimpsest-compare-files~ and give a directory of PDFs to see the
    pictures and marks the same in more than one.
 #+end_try
 
@@ -153,9 +153,9 @@ genuine files differ among themselves in a habit, that habit says nothing.
   files, stands apart in the same way as a changed one. Beside one genuine file,
   or when the producer names no version (a scanner that calls itself by its name
   alone), the finding says why less can be told: an update would then not show,
-  and cannot be ruled out. An archive or a portal that writes every file again does
-  this honestly, so the finding tells you to ask how the file reached you. It
-  says the file was written again; it does not say what was changed.
+  and cannot be ruled out. An archive or a portal that writes every file again
+  does this honestly, so the finding tells you to ask how the file reached you.
+  It says the file was written again; it does not say what was changed.
 - *What the file says of itself differs*, the program being the same: worth a
   look, the fields and forms named in one finding.
 - *The look differs*: a later save, another page size, a font or a size of text
@@ -165,8 +165,8 @@ genuine files differ among themselves in a habit, that habit says nothing.
   run of a genuine file begins nor ends where one ends, within three quarters of
   a point. How far the genuine files stray from each other's grid is measured
   first, and the examined file is named when it strays more than twice as far.
-  With one genuine file there is no such measure, and only a page with more than
-  half its runs off the grid is named.
+  With one genuine file there is no such measure, and the file is named only
+  when more than half the runs of its first three pages are off the grid.
 
 Give genuine files of the same kind of document from the same issuer: invoices
 beside an invoice. Documents of another template differ honestly in fonts, sizes
@@ -177,9 +177,8 @@ file lacked; beside several, never. A scan can be set beside scans from the same
 machine: the JPEG tables and the scanner's way of writing the PDF are habits
 too. The examined file's pixels are not set beside the genuine files' pixels.
 
-Measured on 81 forged files made by another hand, each beside genuine
-documents of its issuer: the comparison names 60 of them. It names
-none of 143 genuine documents set beside others of their issuer and template,
-and after a software update at the issuer it says only that the version
-differs, for the record. Chapter 9 has the figures and what stays unseen.
-
+Measured on 81 forged files made by another hand, each beside genuine documents
+of its issuer: the comparison names 60 of them. It names none of 143 genuine
+documents set beside others of their issuer and template, and after a software
+update at the issuer it says only that the version differs, for the record.
+Chapter 9 has the figures and what stays unseen.

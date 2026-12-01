@@ -216,10 +216,14 @@ not named."
   (check-lengths pdf))
 
 (define-check :comments "Comments between the objects"
-  "Lines beginning with % between a PDF's objects are comments, which no
-reader shows. Some editing tools write their name there, and some people
-hide notes in them. The check lists the comments and the programs they
-name. Several honest writers leave a comment of their own as well."
+  "Lines beginning with % between a PDF's objects are comments, which no reader
+shows. Some editing tools write their name there, and some people hide notes
+in them. The check lists the comments and the programs they name. Several
+honest writers leave a comment of their own as well. Two are named as editors:
+ExifTool, which marks each change it makes to what a file says of itself with
+a pair of comments, and the QDF form of qpdf, a way of writing a file out so
+that its pages can be changed by hand in a text editor. A finished document
+left in that form was opened for that."
   (:on (:pdf))
   (check-comments pdf))
 
@@ -235,6 +239,16 @@ with a new date, so these are worth a look at most unless they cannot be
 true."
   ()
   (if file (check-picture-metadata file) (check-metadata pdf)))
+
+(define-check :making "Content credentials and generator marks"
+  "Some programs record how a picture or a document was made: content
+credentials (C2PA), the digital source type in XMP, and the marks image
+generators write. The check reads them, as data and nothing more, and
+names a picture an image generator says it made, or a later edit the
+credentials record. Credentials can be stripped, so their absence says
+nothing."
+  ()
+  (if file (check-picture-making file) (check-made-by-generator pdf last)))
 
 (define-check :page-content "What the pages draw"
   "A page is drawn by a list of instructions. Editing text in a PDF often
@@ -386,28 +400,33 @@ saved lacks the blocks the rest carries. The check measures each region's
 blocks against the page's grid. A region is strong only when another sign
 agrees on it, since honest software that lays a logo or a stamp on a scan
 leaves the same; one lacking the page's blocks that no other sign meets is
-for the record."
+for the record. A word turned as a stamp is, or in a stamp's other ink, is no
+such sign: a stamp laid by software explains its sharp edges, its turn and the
+blocks alike."
   (:unless (scanned-reason pdf last))
   (check-scan-pieces pdf last))
 
 (define-check :jpeg-traces "Regions without the JPEG's traces"
-  "Every part of a page saved as a JPEG carries the traces of that save.
-Paint laid over the page afterwards, or a region pasted from a picture
-never saved so, lacks them; a page joined from strips can have one strip
-saved with other tables than the rest. The check measures the traces tile
-by tile and names regions that lack them or were painted flat. Very smooth
-paper, or a scanner that sets its quality strip by strip, can look the
-same, so these are worth a look at most."
+  "Every part of a page saved as a JPEG carries the traces of that save. Paint
+laid over the page afterwards, or a region pasted from a picture never saved
+so, lacks them; a page joined from strips can have one strip saved with other
+tables than the rest. The check measures the traces tile by tile and names
+regions that lack them or were painted flat. Very smooth paper, or a scanner
+that sets its quality strip by strip, can look the same, so these are worth a
+look, and a strong sign only where a copy or a character off its line backs
+them (below)."
   (:unless (scanned-reason pdf last))
   (check-local-traces pdf last))
 
 (define-check :copied-paper "Paper copied over paper"
   "A clone stamp or a content-aware fill removes a word by copying paper from
-elsewhere on the page over it. The paper brings its grain along, and no
-two patches of a scanner's paper are ever alike pixel for pixel. The check
-searches pictures kept without loss for patches of paper near the words
-that match other paper of the page exactly at one shift. A form's printed
-pattern repeating at one shift matches too, so this is worth a look."
+elsewhere on the page over it. The paper brings its grain along, and no two
+patches of a scanner's paper are ever alike pixel for pixel. The check
+searches pictures kept without loss for patches of paper near the words that
+match other paper of the page exactly at one shift, or that are pieced
+together from many small pieces each matching paper elsewhere, as a
+content-aware fill builds them. A form's printed pattern repeating at one
+shift matches too, so this is worth a look."
   (:unless (scanned-reason pdf last))
   (check-copied-paper pdf last))
 
@@ -473,16 +492,6 @@ EXIF names and the thumbnail beside the picture. A picture turned with its
 old thumbnail kept, or a device unknown here, can differ honestly."
   (:unless (jpeg-reason pdf last file))
   (if file (check-jpeg-header-file file) (check-jpeg-headers pdf last)))
-
-(define-check :making "Content credentials and generator marks"
-  "Some programs record how a picture or a document was made: content
-credentials (C2PA), the digital source type in XMP, and the marks image
-generators write. The check reads them, as data and nothing more, and
-names a picture an image generator says it made, or a later edit the
-credentials record. Credentials can be stripped, so their absence says
-nothing."
-  ()
-  (if file (check-picture-making file) (check-made-by-generator pdf last)))
 
 (define-check :annotations "Annotations"
   "Annotations are laid over a page rather than drawn in it: notes,
@@ -561,7 +570,7 @@ finding says what they do and what it does instead. An issuer updates its
 software, and another office may use another system: those change the
 program's name or version, and are worth a look at most. A file that names
 the very program of the genuine files and is put together otherwise was
-written again by another program, which is strong when two genuine files
-or more agree and the program names its version."
+written again by another program: worth a look, as a file only rewritten by
+such a program, nothing changed, shows the same."
   (:on (:pdf) :unless (and (null *references*) "no known-genuine files given"))
   (check-references pdf))

@@ -66,9 +66,7 @@ must hold an octet for each part of each of its colours."
                             (every (lambda (c) (< (char-code c) 256)) lookup)
                             (map '(simple-array (unsigned-byte 8) (*)) #'char-code lookup)))
                       ((and (pdf-ref-p (fourth items)) (revision-object pdf revision (second (fourth items))))
-                       (multiple-value-bind (data why)
-                           (stream-data pdf (revision-object pdf revision (second (fourth items))))
-                         (and (null why) data))))))
+                       (decoded-data pdf (revision-object pdf revision (second (fourth items))))))))
     (if table
         (values :indexed (list base highest table))
         (values nil nil "its palette cannot be read"))))
@@ -93,6 +91,12 @@ or :cmyk) whose parts, each 0 to 255, are A to D, as three values."
     (:cmyk (let ((k (- 255 d)))
              (values (round (* (- 255 a) k) 255) (round (* (- 255 b) k) 255) (round (* (- 255 c) k) 255))))))
 
+(defun raw-length (width height bits kind)
+  "How many octets the samples of a picture WIDTH by HEIGHT take, BITS to a
+sample, its colours of KIND (as RAW-GREY reads them), each row starting on
+an octet."
+  (* height (ceiling (* width (ecase kind ((:grey :indexed) 1) (:rgb 3) (:cmyk 4)) bits) 8)))
+
 (defun raw-grey (data width height bits kind table invert &optional colours)
   "The grey levels of a picture's samples DATA, WIDTH by HEIGHT, BITS to a
 sample, its colours of KIND (:grey, :rgb, :cmyk, or :indexed with TABLE as
@@ -101,13 +105,13 @@ Decode array reversing them. NIL when DATA is too short. COLOURS, when
 given, an array of three octets a pixel, is filled with each pixel's red,
 green and blue."
   (declare (type (simple-array (unsigned-byte 8) (*)) data) (type fixnum width height bits))
+  (when (< (length data) (raw-length width height bits kind))
+    (return-from raw-grey nil))
   (let* ((parts (ecase kind (:grey 1) (:rgb 3) (:cmyk 4) (:indexed 1)))
          (row (ceiling (* width parts bits) 8))
          (grey (make-array (* width height) :element-type '(unsigned-byte 8)))
          (most (1- (ash 1 bits))))
     (declare (type fixnum parts row most))
-    (when (< (length data) (* row height))
-      (return-from raw-grey nil))
     (flet ((sample (y index)
              (declare (type fixnum y index))
              ;; the INDEX-th sample of row Y, as a level 0 to 255 (an index as it is)
@@ -241,12 +245,14 @@ from a PDF of the picture alone (BILEVEL-PDF), never in the editor itself."
     (multiple-value-bind (globals named) (jbig2-globals pdf revision parameters)
       (when (and named (null globals))
         (return-from bilevel-samples (values nil (format nil "the symbols its ~a shares cannot be read" name))))
-    ;; the PDF is shown to the program as a file of its own, its octets kept whole through a string
+    ;; the PDF is shown to the program as a file of its own, from a file in memory
     (multiple-value-bind (output outcome said)
-        (sandbox-run "pdftoppm" '("-gray" "-r" "72" "-aa" "no" "-aaVector" "no" "/tmp/picture.pdf")
-                                :files (list (cons "/tmp/picture.pdf"
-                                                   (octets-string (bilevel-pdf width height filter kept data globals))))
-                                :output-limit (+ 64 (* width height)) :cancel *sandbox-cancel*)
+        (call-with-memory-file "palimpsest-picture" (bilevel-pdf width height filter kept data globals)
+                               (lambda (fd)
+                                 (sandbox-run "pdftoppm" '("-gray" "-r" "72" "-aa" "no" "-aaVector" "no"
+                                                           "/tmp/picture.pdf")
+                                              :files (list (cons "/tmp/picture.pdf" fd))
+                                              :output-limit (+ 64 (* width height)) :cancel *sandbox-cancel*)))
       (let* ((header (and (eq outcome :done) (format nil "P5~%~d ~d~%255~%" width height)))
              (start (and header (length header))))
         (if (and header (= (length output) (+ start (* width height)))
@@ -276,7 +282,7 @@ stream its filter's PARAMETERS name as /JBIG2Globals, as two values: the
 octets or NIL, and true when PARAMETERS name such a stream at all."
   (let* ((ref (pdf-get parameters "/JBIG2Globals"))
          (object (and (pdf-ref-p ref) (revision-object pdf revision (second ref)))))
-    (values (and object (stream-data pdf object)) (pdf-ref-p ref))))
+    (values (and object (decoded-data pdf object)) (pdf-ref-p ref))))
 
 (defparameter *jbig2-segments-most* 100000
   "The most segment headers of one JBIG2 stream read (JBIG2-SEGMENTS); a
@@ -341,9 +347,9 @@ generic regions alone."
   "The bits each pixel of the picture whose dictionary is DICT takes in its
 samples, as its depth and colour space give them: 64, four colours of 16
 bits, when they do not say."
-  (if (pdf-true-p (pdf-get dict "/ImageMask"))
+  (if (pdf-true-p (dref pdf revision dict "/ImageMask"))
       1
-      (let ((bits (pdf-get dict "/BitsPerComponent")))
+      (let ((bits (dref pdf revision dict "/BitsPerComponent")))
         (* (if (member bits '(1 2 4 8 16)) bits 16)
            (case (colour-space-of pdf revision (pdf-get dict "/ColorSpace"))
              ((:grey :indexed) 1) (:rgb 3) (t 4))))))
@@ -376,13 +382,38 @@ as (OCTETS . CHANNELS) as PICTURE-GREY gives them (NIL for one in greys).
 REFUSAL is why its pixels were not read, in words, or NIL. SECTIONS is what
 it says of itself, the sections of a note (OCTETS-METADATA). TABLES is, for
 a JPEG, the octets of its quantisation tables, the quality its first stands
-for and that table (JPEG-TABLES). CREDENTIALS is its content credentials,
+for, that table and whether it is libjpeg's own (JPEG-TABLES). DAMAGE is
+the decoder's words when it said the file is damaged and filled in what it
+could not read, or NIL. CREDENTIALS is its content credentials,
 each manifest a CREDENTIAL (PICTURE-CREDENTIALS). JPEG-TIFF is true for a
 TIFF that keeps its pixels as JPEG data (TIFF-JPEG-P), which the measure of
 an image generator's pattern does not read (PICTURE-LOSSY-P). LAYOUT is,
 for a JPEG, how it is laid out before its picture data, with its EXIF
 thumbnail (JPEG-LAYOUT)."
-  kind (width 0) (height 0) grey colours refusal (sections '()) tables (credentials '()) jpeg-tiff layout)
+  kind (width 0) (height 0) grey colours refusal (sections '()) tables (credentials '()) jpeg-tiff layout damage)
+
+(defparameter *largest-picture-side* 16384
+  "The most pixels across or down a picture is turned into pixels at: the
+decoder makes a larger one smaller, so such a picture is refused, as its
+pixels would not be its own.")
+
+(defun picture-damage (notes)
+  "The decoder's words in NOTES (as DECODE-PICTURE gives them) when it said
+the picture is damaged, what it drew only part of it; NIL else."
+  (let ((note (find-if (lambda (n) (search "damaged" (car n))) notes)))
+    (and note (string-trim ", " (car note)))))
+
+(defun picture-size-refusal (width height &optional decoded-width decoded-height)
+  "Why a picture of WIDTH by HEIGHT pixels, decoded to DECODED-WIDTH by
+DECODED-HEIGHT when given, is not read, in words; NIL when it is read: a
+side over *LARGEST-PICTURE-SIDE*, or pixels decoded to another size than it
+gives, as a decoder sizing it to fit leaves them."
+  (cond ((> (max width height) *largest-picture-side*)
+         (format nil "it is ~:d by ~:d pixels, more than ~:d across or down can be read as they are"
+                 width height *largest-picture-side*))
+        ((and decoded-width (or (/= decoded-width width) (/= decoded-height height)))
+         (format nil "it decodes to ~:d by ~:d pixels, not the ~:d by ~:d it gives"
+                 decoded-width decoded-height width height))))
 
 (defun decode-refusal (notes otherwise)
   "Why a picture could not be turned into pixels, in words: the first of
@@ -391,17 +422,19 @@ it; OTHERWISE when there is none."
   (string-trim ", " (or (car (first notes)) otherwise)))
 
 (defun picture-grey (pdf revision number)
-  "The grey levels of the picture object NUMBER of REVISION, as four values:
-the levels, a row after another from the top, its width and its height,
-and for a picture in colours its colours as (OCTETS . CHANNELS), each
-pixel's red, green and blue first of its CHANNELS octets (NIL for one in
-greys); or NIL and why not, in words. Raw samples are read here; a JPEG or
-a JPEG 2000 is turned into pixels by Tuatara, in the sandbox
-\(DECODE-PICTURE), and a fax (CCITT) or JBIG2 picture by Poppler, in the
-sandbox too (BILEVEL-SAMPLES). For a picture file examined as a page, those of the
-picture file, read once (*PICTURE-FILE*)."
+  "The grey levels of the picture object NUMBER of REVISION, as four values: the
+levels, a row after another from the top, its width and its height, and for a
+picture in colours its colours as (OCTETS . CHANNELS), each pixel's red, green
+and blue first of its CHANNELS octets (NIL for one in greys); or NIL and why
+not, in words. Raw samples are read here; a JPEG or a JPEG 2000 is turned into
+pixels by Tuatara, in the sandbox (DECODE-PICTURE), and a fax (CCITT) or JBIG2
+picture by Poppler, in the sandbox too (BILEVEL-SAMPLES). For a picture file
+examined as a page, those of the picture file, read once (*PICTURE-FILE*)."
   (let ((file *picture-file*))
     (when file
+      (when (and (picture-file-grey file) (picture-file-damage file))
+        (note pdf "The picture was decoded with damage, what the decoder filled in examined as its pixels: ~a"
+              (picture-file-damage file)))
       (return-from picture-grey
         (if (picture-file-grey file)
             (values (picture-file-grey file) (picture-file-width file) (picture-file-height file)
@@ -409,11 +442,13 @@ picture file, read once (*PICTURE-FILE*)."
             (values nil (picture-file-refusal file))))))
   (let* ((object (revision-object pdf revision number))
          (dict (and object (pdf-indirect-get object :value)))
-         (width (and dict (pdf-get dict "/Width"))) (height (and dict (pdf-get dict "/Height"))))
+         (width (and dict (dref pdf revision dict "/Width"))) (height (and dict (dref pdf revision dict "/Height"))))
     (unless (and (integerp width) (integerp height) (plusp width) (plusp height))
       (return-from picture-grey (values nil "it gives no size")))
     (when (> (* width height) *palimpsest-scan-pixels*)
       (return-from picture-grey (values nil (too-many-pixels-words (* width height)))))
+    (let ((refusal (picture-size-refusal width height)))
+      (when refusal (return-from picture-grey (values nil refusal))))
     ;; no more octets than the picture's samples take, by its depth and colours as it gives them (four
     ;; colours of 16 bits when it does not say), and a PNG predictor's octet before each row: a stream
     ;; that inflates further is not read on
@@ -425,6 +460,12 @@ picture file, read once (*PICTURE-FILE*)."
              ;; a JPEG 2000 kept in a PDF is a bare codestream or a JP2 file: either is read as :j2k
              (multiple-value-bind (image notes)
                  (decode-picture data (if (equal why "/JPXDecode") :j2k :jpeg) width height)
+               (let ((refusal (and image (picture-size-refusal width height (image-width image) (image-height image))))
+                     (damage (picture-damage notes)))
+                 (when refusal (return-from picture-grey (values nil refusal)))
+                 (when (and image damage)
+                   (note pdf "In revision ~d, the picture of object ~d was decoded with damage, what the decoder ~
+                              filled in examined as its pixels: ~a" (1+ (revision-index revision)) number damage)))
                (if image
                    (values (image-grey image) (image-width image) (image-height image)
                            (and (>= (image-channels image) 3)
@@ -441,12 +482,14 @@ picture file, read once (*PICTURE-FILE*)."
                  (unless samples
                    (return-from picture-grey (values nil refused)))
                  (setf data samples)))
-             (let ((mask (pdf-true-p (pdf-get dict "/ImageMask")))
-                   (bits (let ((b (pdf-get dict "/BitsPerComponent"))) (if (and (integerp b) (not why)) b 1)))
+             (let ((mask (pdf-true-p (dref pdf revision dict "/ImageMask")))
+                   (bits (let ((b (dref pdf revision dict "/BitsPerComponent")))
+                           (cond (why 1) ((integerp b) b))))
                    (decode (deref pdf revision (pdf-get dict "/Decode"))))
                (multiple-value-bind (kind table refused)
                    (if mask :grey (colour-space-of pdf revision (pdf-get dict "/ColorSpace")))
-                 (if (and kind (member (if mask 1 bits) '(1 2 4 8 16)))
+                 (if (and kind (member (if mask 1 bits) '(1 2 4 8 16))
+                          (>= (length data) (raw-length width height (if mask 1 bits) kind)))
                      (let* ((colours (and (not mask)
                                           (not (eq kind :grey))
                                           (not (and (eq kind :indexed) (eq (first table) :grey)))
@@ -459,7 +502,12 @@ picture file, read once (*PICTURE-FILE*)."
                        (if grey
                            (values grey width height (and colours (cons colours 3)))
                            (values nil "its data is shorter than its size")))
-                     (values nil (or refused "its colours are none of grey, RGB, CMYK or a palette of them"))))))))))
+                     (values nil (cond (refused)
+                                       ((not kind) "its colours are none of grey, RGB, CMYK or a palette of them")
+                                       ((not (or mask bits)) "it gives no depth")
+                                       ((not (member (if mask 1 bits) '(1 2 4 8 16)))
+                                        "its depth is none of 1, 2, 4, 8 or 16 bits")
+                                       (t "its data is shorter than its size")))))))))))
 
 ;;; Black and white, lines and words
 
@@ -625,33 +673,14 @@ own core strays (GLYPH-CORE-SPREAD, NIL for too small a core). ALIKE is how
 alike its picture's characters of the same shape typically are, NIL when its
 picture's grain is too faint for them to be set beside others (COPIED-GLYPHS).
 COLOUR is the colour of its ink, (RED GREEN BLUE) each 0 to 255, on a picture in
-colours, else NIL (GLYPH-INK-COLOUR). CHANNELS is, on a picture in colours
-whose red, green and blue differ there, those of the places of PIXELS, a
-list of three cuts laid as PIXELS is, else NIL (CHANNEL-CUTS). BLOCKS is how flat its blocks are at each
-way a JPEG's block can sit, kept once worked out (GLYPH-BLOCK-SCORES). JPEG-CUT is, on a picture kept as a
-JPEG, the 8-by-8 blocks of that JPEG round it with the JPEG's steps (JPEG-CUT-OF), else NIL."
-  pixels
-  width
-  x0
-  y0
-  x1
-  y1
-  (ink 0)
-  word
-  picture
-  page
-  inks
-  darker
-  (clipped -1)
-  bare
-  split
-  (typical 0)
-  spread
-  alike
-  colour
-  channels
-  blocks
-  jpeg-cut)
+colours, else NIL (GLYPH-INK-COLOUR). CHANNELS is, on a picture in colours whose
+red, green and blue differ there, those of the places of PIXELS, a list of three
+cuts laid as PIXELS is, else NIL (CHANNEL-CUTS). BLOCKS is how flat its blocks
+are at each way a JPEG's block can sit, kept once worked out
+\(GLYPH-BLOCK-SCORES). JPEG-CUT is, on a picture kept as a JPEG, the 8-by-8
+blocks of that JPEG round it with the JPEG's steps (JPEG-CUT-OF), else NIL."
+  pixels width x0 y0 x1 y1 (ink 0) word picture page inks darker (clipped -1) bare split (typical 0) spread alike
+  colour channels blocks jpeg-cut)
 
 (declaim (inline glyph-box-width glyph-box-height))
 
@@ -920,10 +949,7 @@ column itself is in no piece's box, but in the paper about each."
                            (cut 0 w))
                          (if (cdr pieces)
                              (loop for (from . to) in (nreverse pieces)
-                                   for piece = (glyph-piece g
-                                                            from
-                                                            to
-                                                            level
+                                   for piece = (glyph-piece g from to level
                                                             (if (> (- to from) (* 3/2 typical)) :unsure :sure))
                                    when piece collect piece)
                              (progn (setf (glyph-split g) :unsure) (list g))))
@@ -931,11 +957,12 @@ column itself is in no piece's box, but in the paper about each."
 
 (defun page-tilt (grey width height level &optional (inked (count-if (lambda (g) (< g level)) grey)))
   "How far the lines of the scanned picture GREY (WIDTH by HEIGHT, ink darker
-than LEVEL, INKED pixels of it) fall for each pixel across. It is the slope at which its ink,
-summed along rows of that slope, is heaped most sharply into lines. Slopes
-are tried from -3 to 3 degrees by quarters and then by fiftieths of a degree
-about the best. Of slopes alike, the levellest is taken, for rows heaped
-alike at slopes too slight to move a line a whole row across the picture."
+than LEVEL, INKED pixels of it) fall for each pixel across. It is the slope at
+which its ink, summed along rows of that slope, is heaped most sharply into
+lines. Slopes are tried from -3 to 3 degrees by quarters and then by fiftieths
+of a degree about the best. Of slopes alike, the levellest is taken, for rows
+heaped alike at slopes too slight to move a line a whole row across the
+picture."
   (declare (type grey-pixels grey) (type fixnum width height level inked))
   (let* ((step (max 1 (floor inked 200000)))
          (n (floor inked step))
@@ -1140,9 +1167,12 @@ Or it is one inked along nine tenths of it, as no row through letters is, though
 figures set close in a cell touch it on both sides. A rule down the page need
 not be thin, figures in narrow cells touching it on both sides, but it must be
 inked along nine tenths of its length: letters standing one over another in
-lines set close leave more paper between them than that. With SLANTED, the
-default, rules traced at a slant are taken out too (WITHOUT-SLANTED-RULES). GREY
-is not changed."
+lines set close leave more paper between them than that. A run unbroken
+across is taken out whatever lies beside it, so a filled box or a bar over
+words wider than a rule goes too, its rows then read as paper; a band of
+colour or a thick border would otherwise run the lines round it together.
+With SLANTED, the default, rules traced at a slant are taken out too
+\(WITHOUT-SLANTED-RULES). GREY is not changed."
   (declare (type grey-pixels grey) (type fixnum width height level))
   (let ((out (copy-seq grey)) (longest (max 80 (floor height 20))) (taken 0))
     (declare (type grey-pixels out) (type fixnum longest taken))
@@ -1183,7 +1213,8 @@ is not changed."
                                        (setf last k))
                                 (progn
                                   (when start
-                                    (when (> (- k start) longest) (take start k across horizontal))
+                                    (when (> (- k start) longest)
+                                      (take start k across horizontal))
                                     (setf start nil))
                                   ;; a run broken by gaps of 6 pixels or less goes on
                                   (when (and bridged (or (>= k length) (> (- k last) 6)))
@@ -1319,12 +1350,9 @@ than *RULE-BREADTH*) it is left, so that letters set on a rule stay whole."
 level and sorted, the first pixel at PLACE or after it lies (the length of
 CHANGED when none does)."
   (declare (type (simple-array fixnum (*)) changed) (type fixnum place))
-  (let ((low 0) (high (length changed)) (key (* place 256)))
-    (declare (type fixnum low high key))
-    (loop while (< low high)
-          do (let ((middle (ash (+ low high) -1)))
-               (if (< (aref changed middle) key) (setf low (1+ middle)) (setf high middle))))
-    low))
+  (let ((key (* place 256)))
+    (declare (type fixnum key))
+    (bisect (middle 0 (length changed)) (< (aref changed middle) key))))
 
 (defparameter *scan-words-most* 20000
   "The most words a scanned picture may hold to be read as a page of text,
@@ -1499,17 +1527,8 @@ more than *SCAN-WORDS-MOST* words and marks standing alone are found."
                                   (dolist (w here best)
                                     (let ((over (- (min (cdr run) (word-box-x1 w)) (max (car run) (word-box-x0 w)))))
                                       (when (> over most) (setf best w most over)))))))
-                      (dolist (glyph (word-glyphs original
-                                                  unruled
-                                                  level
-                                                  slope
-                                                  measured
-                                                  width
-                                                  height
-                                                  (car run)
-                                                  top
-                                                  (cdr run)
-                                                  bottom))
+                      (dolist (glyph (word-glyphs original unruled level slope measured width height
+                                                  (car run) top (cdr run) bottom))
                         (setf (glyph-word glyph) word)
                         (incf glyph-count)
                         (push glyph glyphs))))
@@ -1801,11 +1820,11 @@ paper (lighter than three quarters of the way from ink to paper)."
           (cond ((< low g high) (incf half n))
                 ((>= g high) (incf paper n) (incf paper-sum (* n g)) (incf paper-squares (* n g g))))))
       (let ((baseline (word-baseline grey width x0 y0 x1 y1 paper-grey ink-grey)))
-       (make-word-box :x0 x0 :y0 y0 :x1 x1 :y1 y1
-                     :baseline (or baseline y1)
-                     :slope (word-slope grey width level x0 y0 x1 y1 baseline)
-                     :ink (float core) :edges (if (plusp ink) (float (/ half ink)) 0.0)
-                     :paper (if (plusp paper) (float (/ paper-sum paper)) 255.0)
-                     :noise (if (plusp paper)
-                                (float (sqrt (max 0 (- (/ paper-squares paper) (expt (/ paper-sum paper) 2)))))
-                                0.0))))))
+        (make-word-box :x0 x0 :y0 y0 :x1 x1 :y1 y1
+                       :baseline (or baseline y1)
+                       :slope (word-slope grey width level x0 y0 x1 y1 baseline)
+                       :ink (float core) :edges (if (plusp ink) (float (/ half ink)) 0.0)
+                       :paper (if (plusp paper) (float (/ paper-sum paper)) 255.0)
+                       :noise (if (plusp paper)
+                                  (float (sqrt (max 0 (- (/ paper-squares paper) (expt (/ paper-sum paper) 2)))))
+                                  0.0))))))

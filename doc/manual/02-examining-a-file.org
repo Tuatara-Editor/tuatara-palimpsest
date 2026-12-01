@@ -5,7 +5,7 @@
 
 Running palimpsest on a PDF or a picture, and reading the report it makes.
 
-=M-x palimpsest= examines one file and shows the result in a buffer of its own.
+~M-x palimpsest~ examines one file and shows the result in a buffer of its own.
 The report is long on purpose: it says what was found, where, and how to see it
 again by hand. This chapter covers how to start an examination and what each
 part of the report holds. Chapter 3 goes on to the revisions and objects the
@@ -13,14 +13,14 @@ report links to.
 
 ** Starting an examination
 
-=palimpsest= examines the file the current buffer shows, when its octets are a
-PDF: a PDF's page view, a PDF visited as text, the PDF on a line of rimu or of
-the directory editor. When the buffer is not one of those, or always with ~C-u~,
-it asks =PDF to examine:=. A picture file (PNG, JPEG or TIFF) is examined too,
-as one scanned page.
+~M-x palimpsest~ examines the file the current buffer shows, when its first
+octets say it is a PDF or a PNG, JPEG or TIFF picture: a page view, a visited
+file, the file on a line of rimu or of the directory editor. A picture is
+examined as one scanned page. When the buffer is not one of those, or always
+with ~C-u~, it asks =PDF or picture to examine:=.
 
-It refuses what is not a file, and what does not begin as a PDF does (the file
-does not begin with =%PDF-=).
+It refuses what is no file, and a file that is neither a PDF nor one of those
+pictures (a PDF begins with =%PDF-=).
 
 The work runs in the background, as a job, and the editor never waits. The
 letter =P= is lit in the report's mode line meanwhile. ~C-x j~ lists the job,
@@ -60,8 +60,8 @@ file was not changed, and then these parts:
 | =* Revisions=   | One part for each save, from the original to the latest. |
 | =* Saved=       | Added once you have saved the work: where each copy is.  |
 
-A picture file has no =* Revisions= part. =TAB= goes to the next link in the
-report and =S-TAB= to the one before. =RET= on a link follows it.
+A picture file has no =* Revisions= part. ~TAB~ goes to the next link in the
+report and ~S-TAB~ to the one before. ~RET~ on a link follows it.
 
 *** The summary
 
@@ -91,10 +91,9 @@ report and =S-TAB= to the one before. =RET= on a link follows it.
 | =Not read=        | What palimpsest could not read, a line for each.         |
 
 The verdict weighs only the strengths of the findings. It reads =Strong signs
-that the file was edited after it was made.= when any finding is strong,
-=Signs worth a look, none of them strong.= when the strongest are worth a look,
-and =No sign of editing found.= otherwise. Read the findings before you rely on
-it.
+that the file was edited after it was made.= when any finding is strong, =Signs
+worth a look, none of them strong.= when the strongest are worth a look, and =No
+sign of editing found.= otherwise. Read the findings before you rely on it.
 
 =Not read= lines keep a report from seeming more complete than it is. They say
 that the file does not begin with =%PDF-= in its first 1,024 octets; that it has
@@ -114,7 +113,7 @@ sections still are.
 *** The checks
 
 =* Checks= has a row for each check that runs on this kind of file. The row's
-name is a link: =RET= on it opens, in a help buffer, what the check looks for,
+name is a link: ~RET~ on it opens, in a help buffer, what the check looks for,
 how it finds it and what honest files can show alike. The rest of the row says
 how the check went:
 
@@ -122,9 +121,9 @@ how the check went:
   patches, else findings) and the pages;
 - =none=, when it ran and found nothing;
 - =not run=, with the reason (=no scanned pages=, =no text layer=, =no
-  pictures=, =not a JPEG=, =no pages=, =no known-genuine files given=), when
-  the file has nothing for the check to read. Such a check says nothing either
-  way;
+  pictures=, =no JPEG pictures=, =not a JPEG=, =no pages=, =no known-genuine
+  files given=), when the file has nothing for the check to read. Such a check
+  says nothing either way;
 - =could not finish=, when it failed on what the file holds. A finding for the
   record says why.
 
@@ -150,7 +149,7 @@ means in one sentence. A strong one is shown in the colour of warnings. Under it
 come:
 
 - where: the revision, the page when the finding is about one, and the objects
-  it concerns. Each number is a link, and =RET= on it shows the object as that
+  it concerns. Each number is a link, and ~RET~ on it shows the object as that
   revision has it (chapter 3). Past 20 of them it says =and N more=;
 - its details when it has any: the text before and after, what is drawn, the
   programs named, each on a line of its own.
@@ -203,9 +202,9 @@ would take, and that an honest file can show as much.
 group files into cases.
 
 #+begin_try Try it, reading a report
-1. Examine a PDF of your own with =M-x palimpsest=.
+1. Examine a PDF of your own with ~M-x palimpsest~.
 2. Read the =* Summary=. Note the verdict and the line =Findings=.
-3. Press =TAB= until the cursor is on a name in =* Checks=, and press =RET=. The
+3. Press ~TAB~ until the cursor is on a name in =* Checks=, and press ~RET~. The
    help buffer says what that check looks for. Press ~q~ to close it.
 4. Search for a finding with ~C-s~ and read its revision, page and objects.
 5. Press ~C-x k~ to close the report. If you have not saved its copies it asks

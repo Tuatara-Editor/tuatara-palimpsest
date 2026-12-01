@@ -227,13 +227,12 @@ of a longer word."
 
 (defun check-numbers-in (text &optional below)
   "The numbers carrying a check digit in TEXT, a page's line as FIGURE-LINE
-makes it, each (KIND NUMBER VALID START BELOW-P): KIND of
-*CHECK-NUMBER-LABELS*, NUMBER as CHECK-NUMBER-AT gives it, VALID true when
-its check holds, START where its label begins, and BELOW-P true when the
-number was read from the next line. BELOW, given the place of a label that
-ends TEXT, gives the next line and where in it the number may begin
-\(TEXT-BELOW), or NIL. A Swedish VAT number (SE, the ten digits of an organisation number,
-01) is taken without a label."
+makes it, each (KIND NUMBER VALID START BELOW-P): KIND of *CHECK-NUMBER-LABELS*,
+NUMBER as CHECK-NUMBER-AT gives it, VALID true when its check holds, START where
+its label begins, and BELOW-P true when the number was read from the next line.
+BELOW, given the place of a label that ends TEXT, gives the next line and where
+in it the number may begin (TEXT-BELOW), or NIL. A Swedish VAT number (SE, the
+ten digits of an organisation number, 01) is taken without a label."
   (let ((lower (string-downcase text)) (out '()))
     (loop for (kind . labels) in *check-number-labels*
           do (dolist (label labels)
@@ -398,14 +397,14 @@ the index of its line."
                                         value written index))))))
 
 (defun unbalanced-sums (amounts)
-  "The net, VAT and totals of AMOUNTS (PAGE-AMOUNTS) when they do not add
-up, as (NET VAT TOTALS), each an entry of AMOUNTS (TOTALS a list); NIL when
-they add up or cannot be told. They are told only on a page stating one
-net and one VAT (each perhaps more than once alike), of one sign, the VAT
-no more than 27 % of the net, and a total or more, no other amount (a fee,
-a sum paid) standing between the net and VAT and the last total. They add up when some
-total is the net and VAT together within 51 öre (öre rounded to whole
-kronor, or a hundredth lost rounding the VAT line by line)."
+  "The net, VAT and totals of AMOUNTS (PAGE-AMOUNTS) when they do not add up, as
+\(NET VAT TOTALS), each an entry of AMOUNTS (TOTALS a list); NIL when they add
+up or cannot be told. They are told only on a page stating one net and one VAT
+\(each perhaps more than once alike), of one sign, the VAT no more than 27 % of
+the net, and a total or more, no other amount (a fee, a sum paid) standing
+between the net and VAT and the last total. They add up when some total is the
+net and VAT together within 51 öre (öre rounded to whole kronor, or a hundredth
+lost rounding the VAT line by line)."
   (flet ((one (role)
            (let ((these (remove role amounts :key #'first :test-not #'eq)))
              (and these (every (lambda (a) (= (second a) (second (first these)))) these) (first these)))))
@@ -469,13 +468,13 @@ over the line."
                    (* (mark-width run) (/ (- at first 1) (max 1 (length (mark-text run))))))))))))
 
 (defun text-below (runs next next-runs)
-  "A function that, given AT, where a label begins in a line whose
-characters' runs are RUNS, gives NEXT, the next line (NEXT-RUNS its runs,
-FIGURE-LINE), and where in it the number or date of that label may begin,
-as two values: past its spaces when NEXT is one word, else the first word
-that begins under the label or after it; NIL for none. The places of both lines' characters
-and NEXT's words are worked out once, at the first call, so that each
-call takes a few steps however long the lines."
+  "A function that, given AT, where a label begins in a line whose characters'
+runs are RUNS, gives NEXT, the next line (NEXT-RUNS its runs, FIGURE-LINE), and
+where in it the number or date of that label may begin, as two values: past its
+spaces when NEXT is one word, else the first word that begins under the label or
+after it; NIL for none. The places of both lines' characters and NEXT's words
+are worked out once, at the first call, so that each call takes a few steps
+however long the lines."
   (let ((xs nil) (one-word nil) (starts nil) (most nil))
     (flet ((prepare ()
              (setf xs (line-xs runs))
@@ -496,12 +495,9 @@ call takes a few steps however long the lines."
         (unless xs (prepare))
         (let ((x (aref xs at)))
           (cond (one-word (values next one-word))
-                (x (let ((least (- x (* 0.5 (max 1 (mark-size (aref runs at))))))
-                         (low 0) (high (length most)))
-                     ;; the first word whose furthest up to it reaches LEAST is the first that does
-                     (loop while (< low high)
-                           do (let ((middle (floor (+ low high) 2)))
-                                (if (>= (aref most middle) least) (setf high middle) (setf low (1+ middle)))))
+                (x (let* ((least (- x (* 0.5 (max 1 (mark-size (aref runs at))))))
+                          ;; the first word whose furthest up to it reaches LEAST is the first that does
+                          (low (bisect (middle 0 (length most)) (< (aref most middle) least))))
                      (and (< low (length starts)) (values next (aref starts low)))))))))))
 
 (defun recognised-line-p (check line)
@@ -676,12 +672,12 @@ so given, the empty string when the cell ends in an amount."
       (values (nreverse out) (words-so-far)))))
 
 (defun labelled-amounts (cells)
-  "The amounts among CELLS, a line's cells (LINE-CELLS), each (LABEL VALUE
-MARK LAST-P): VALUE in hundredths, MARK the run its cell ends in, LAST-P
-true for the amount ending the line, and LABEL what names it, in lower
-case: the words before it in its own cell, back to the amount before
-\(\"Closing balance: 933.60\"), else the nearest words before it that no
-amount follows in their cell, else the empty string."
+  "The amounts among CELLS, a line's cells (LINE-CELLS), each (LABEL VALUE MARK
+LAST-P). VALUE is in hundredths, MARK the run its cell ends in, LAST-P true for
+the amount ending the line, and LABEL what names it, in lower case: the words
+before it in its own cell, back to the amount before (\"Closing balance:
+933.60\"), else the nearest words before it that no amount follows in their
+cell, else the empty string."
   (let ((label "") (out '()))
     (loop for (cell . rest) on cells
           do (multiple-value-bind (amounts after) (cell-amounts (first cell))
@@ -895,10 +891,17 @@ the day's number as WEEKDAY gives it, 0 for Sunday.")
   "The day of the week whose name (*WEEKDAY-WORDS*, case not counting) is
 written whole at START of TEXT, as two values: its number, 0 for Sunday,
 and where the name ends, past a full stop after a short name; NIL when none
-is there."
-  (let* ((end (or (position-if-not #'alpha-char-p text :start start) (length text)))
+is there. A short name of five letters or fewer is taken only when written
+with a capital, followed by a full stop or a comma, or in brackets, as
+\"wed\", \"sat\" and \"mån\" are words of their own too."
+  (let* ((n (length text))
+         (end (or (position-if-not #'alpha-char-p text :start start) n))
          (entry (and (< start end (+ start 10))
                      (or (zerop start) (not (alpha-char-p (char text (1- start)))))
+                     (or (> (- end start) 5)
+                         (upper-case-p (char text start))
+                         (and (< end n) (find (char text end) ".,"))
+                         (and (plusp start) (char= (char text (1- start)) #\() (< end n) (char= (char text end) #\))))
                      (find-if (lambda (e) (member-if (lambda (name) (string-equal name text :start2 start :end2 end))
                                                      (rest e)))
                               *weekday-words*))))
@@ -941,10 +944,6 @@ taken: one whose day and month could be swapped is passed over."
                                    (when (and after (/= after (weekday day)))
                                      (push (list after day at after-end) out))))))))))))
       (remove-duplicates (nreverse out) :key #'third))))
-
-(defun weekday-name (number)
-  "The day of the week NUMBER, 0 for Sunday, in English."
-  (aref *weekday-names* number))
 
 ;;; The check
 
@@ -1135,7 +1134,7 @@ LINES their runs."
                  do (figure-finding check (recognised-line-p check line)
                                     (format nil "Page ~d writes ~s: ~a was a ~a, not a ~a."
                                             (page-check-number check) (subseq text start end) (day-words day)
-                                            (weekday-name (weekday day)) (weekday-name written))
+                                            (aref *weekday-names* (weekday day)) (aref *weekday-names* written))
                                     " A date changed without the weekday beside it, or a slip where it was written."
                                     #.(concatenate 'string "A weekday written right beside a date is that date's day "
                                                            "of the week. Only a date whose day and month cannot be "
@@ -1229,19 +1228,18 @@ holding a letter."
 
 (defun check-document-figures (pdf revision)
   "The findings of figures of REVISION that disagree from one place of the
-document to another: a total carried to the next page (*CARRIED-LABELS*)
-unlike the one brought from the page before (*BROUGHT-LABELS*); a running
-balance that breaks where the balance before stands on the page before
-\(BROKEN-BALANCES over the pages together, less what each page shows
-alone); a figure
-the document states as its one result (*SINGLE-FIGURE-LABELS*) stated with
-two amounts; and a sentence naming the sum to be paid (*PAYMENT-PHRASES*)
-with an amount that no other line of the document states, while the
-document labels what is to pay. A sentence is a line of running text: no
-gap between columns in it, more than *PROSE-WORDS-LEAST* words, no amount
-ending it, so that a statement's row naming a direct debit is none. Each names the lines and where they are. Worth a
-look for text the pages draw; for the record where every line it rests on
-is a scan's text recognition."
+document to another: a total carried to the next page (*CARRIED-LABELS*) unlike
+the one brought from the page before (*BROUGHT-LABELS*); a running balance that
+breaks where the balance before stands on the page before (BROKEN-BALANCES over
+the pages together, less what each page shows alone); a figure the document
+states as its one result (*SINGLE-FIGURE-LABELS*) stated with two amounts; and a
+sentence naming the sum to be paid (*PAYMENT-PHRASES*) with an amount that no
+other line of the document states, while the document labels what is to pay. A
+sentence is a line of running text: no gap between columns in it, at least
+*PROSE-WORDS-LEAST* words, no amount ending it, so that a statement's row naming
+a direct debit is none. Each names the lines and where they are. Worth a look
+for text the pages draw; for the record where every line it rests on is a scan's
+text recognition."
   (let* ((pages (pages-of pdf revision))
          (figures (document-figures pdf revision))
          (out '()))

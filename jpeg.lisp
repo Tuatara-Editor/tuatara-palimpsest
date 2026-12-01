@@ -84,12 +84,34 @@ thumbnail is not a JPEG lying wholly within the EXIF in at most
           ((not (octets-at-p octets '(#xff #xd8) (+ start offset))) (values nil "it does not begin as a JPEG does"))
           (t (values (subseq octets (+ start offset) (+ start offset length)) (+ start offset))))))
 
+(defun standard-table (quality)
+  "The luminance table libjpeg, the library most programs save JPEGs with,
+makes for QUALITY from 1 to 100 by scaling the standard's: 64 steps in the
+order a JPEG keeps them, as a list."
+  (let ((scale (if (< quality 50) (floor 5000 quality) (- 200 (* 2 quality)))))
+    (map 'list (lambda (base) (max 1 (min 255 (floor (+ (* base scale) 50) 100)))) *jpeg-luminance-table*)))
+
+(defun standard-table-quality (table)
+  "The quality from 1 to 100 at which libjpeg makes TABLE (64 steps in the
+order a JPEG keeps them) from the standard's luminance table
+\(STANDARD-TABLE); NIL when TABLE is none of those, a table of a camera's or
+scanner's own."
+  (loop for quality from 1 to 100
+        when (every #'= table (standard-table quality))
+          return quality))
+
 (defun tables-quality (table)
   "The quality from 1 to 100 the luminance TABLE, its 64 steps in the order
-a JPEG keeps them, stands for when made by scaling the standard's
-\(*JPEG-LUMINANCE-TABLE*)."
-  (let ((scale (/ (loop for q in table for s across *jpeg-luminance-table* sum (/ (* 100 q) s)) 64)))
-    (max 1 (min 100 (round (if (<= scale 100) (/ (- 200 scale) 2) (/ 5000 scale)))))))
+a JPEG keeps them, stands for, and whether it is libjpeg's own table at that
+quality, as two values: the quality at which libjpeg makes it
+\(STANDARD-TABLE-QUALITY) and true; else about the quality whose standard
+table its steps are, on the whole, as near as (by their mean ratio to
+*JPEG-LUMINANCE-TABLE*), and NIL."
+  (let ((standard (standard-table-quality table)))
+    (if standard
+        (values standard t)
+        (let ((scale (/ (loop for q in table for s across *jpeg-luminance-table* sum (/ (* 100 q) s)) 64)))
+          (values (max 1 (min 100 (round (if (<= scale 100) (/ (- 200 scale) 2) (/ 5000 scale))))) nil)))))
 
 (defun jpeg-layout (octets)
   "How the JPEG in OCTETS is laid out before its picture data, as a
@@ -98,12 +120,15 @@ quantisation tables, Adobe's and JFIF's segments, the resolution it says it
 was made at, its EXIF's tags and thumbnail. Read in one walk of its
 segments, as data, every length checked against the octets (JPEG-SEGMENTS).
 The luminance table is the one its frame's first component uses, whatever
-its number and wherever it lies among the others; with no frame read, the
-first table. A DQT segment that says it is longer than the octets hold is
-read as far as they go; a table cut short is not read."
+its number and wherever it lies among the others, before the frame or after
+it; with no frame read, the first table. A table numbered 4 or more, which
+no frame can use, is not read. A DQT segment that says it is longer than
+the octets hold is read as far as they go, its tables cut short not read,
+and its octets are left out of the tables' octets, which would otherwise
+name tables cut short as no whole set is named."
   (let ((layout (make-jpeg-layout)) (exif-seen nil) (huffman '()) (jfif nil) (exif-density nil)
         (tables (make-array 0 :element-type '(unsigned-byte 8) :adjustable t :fill-pointer 0))
-        (numbered (make-array 4 :initial-element nil)) (first-read nil) (luminance nil))
+        (numbered (make-array 4 :initial-element nil)) (first-read nil) (luminance-number nil))
     (jpeg-segments
      octets
      (lambda (marker start end)
@@ -130,19 +155,21 @@ read as far as they go; a table cut short is not read."
              ((= marker #xc4)
               (push (huffman-standard-p octets start end) huffman))
              ((= marker #xdb)
-              (loop for k from start below end do (vector-push-extend (aref octets k) tables))
+              ;; a segment cut short by the octets' end is not named among the tables' octets
+              (when (<= (+ start (- (octets-integer octets (- start 2) 2 :big-endian t) 2)) (length octets))
+                (loop for k from start below end do (vector-push-extend (aref octets k) tables)))
               ;; a segment may hold several tables, each its precision and number, then its steps
               (loop with at = start
                     while (< at end)
                     do (let* ((wide (plusp (ldb (byte 4 4) (aref octets at))))
-                              (number (ldb (byte 2 0) (aref octets at)))
+                              (number (ldb (byte 4 0) (aref octets at)))
                               (size (if wide 128 64)))
                          (when (> (+ at 1 size) end) (loop-finish))
                          (let ((table (loop for k below 64
                                             collect (if wide
                                                         (octets-integer octets (+ at 1 (* 2 k)) 2 :big-endian t)
                                                         (aref octets (+ at 1 k))))))
-                           (setf (svref numbered number) table)
+                           (when (< number 4) (setf (svref numbered number) table))
                            (unless first-read (setf first-read table)))
                          (incf at (1+ size)))))
              ((start-of-frame-p marker)
@@ -157,28 +184,31 @@ read as far as they go; a table cut short is not read."
                             collect (let ((factors (aref octets (1+ at))))
                                       (list (ldb (byte 4 4) factors) (ldb (byte 4 0) factors))))))
               ;; the frame's first component's table number is its ninth octet
-              (when (and (null luminance) (<= (+ start 9) end))
-                (setf luminance (or (svref numbered (ldb (byte 2 0) (aref octets (+ start 8)))) first-read)))))
+              (when (and (null luminance-number) (<= (+ start 9) end))
+                (setf luminance-number (ldb (byte 4 0) (aref octets (+ start 8)))))))
        nil))
-    (let ((first-table (or luminance first-read)))
+    ;; the frame's table, read wherever it lies; one it names that is not there leaves the first read
+    (let ((first-table (or (and luminance-number (< luminance-number 4) (svref numbered luminance-number))
+                           first-read)))
       (setf (jpeg-layout-markers layout) (nreverse (jpeg-layout-markers layout))
             (jpeg-layout-huffman layout) (cond ((null huffman) nil) ((every #'identity huffman) :standard) (t :own))
-            (jpeg-layout-tables layout) (list (and (plusp (length tables))
-                                                   (coerce tables '(simple-array (unsigned-byte 8) (*))))
-                                              (and first-table (tables-quality first-table))
-                                              first-table)
+            (jpeg-layout-tables layout) (multiple-value-bind (quality standard)
+                                            (and first-table (tables-quality first-table))
+                                          (list (and (plusp (length tables))
+                                                     (coerce tables '(simple-array (unsigned-byte 8) (*))))
+                                                quality first-table standard))
             (jpeg-layout-density layout) (cond (jfif (list (first jfif) (second jfif) "JFIF"))
                                                (exif-density (list (first exif-density) (second exif-density) "EXIF"))
                                                (t nil))))
     layout))
 
 (defun jpeg-tables (octets)
-  "The quantisation tables a JPEG's OCTETS hold (its DQT segments), as three
+  "The quantisation tables a JPEG's OCTETS hold (its DQT segments), as four
 values: their octets together; the quality from 1 to 100 its luminance
-table stands for when made by scaling the standard's (NIL for none); and
-that table, its 64 steps in the order the JPEG keeps them (JPEG-LAYOUT says
-which table that is). One who has the JPEG's layout reads them from it
-\(JPEG-LAYOUT-TABLES) instead."
+table stands for (TABLES-QUALITY, NIL for none); that table, its 64 steps
+in the order the JPEG keeps them (JPEG-LAYOUT says which table that is);
+and true when it is libjpeg's own table at that quality. One who has the
+JPEG's layout reads them from it (JPEG-LAYOUT-TABLES) instead."
   (values-list (jpeg-layout-tables (jpeg-layout octets))))
 
 (defun jpeg-density (octets)
@@ -193,17 +223,19 @@ giving only how its pixels are shaped says none). A third value says which,
 (defun jpeg-tables-words (tables)
   "TABLES, a JPEG's quantisation tables as JPEG-LAYOUT-TABLES gives them, in
 words for a fingerprint: a short name for their octets (FNV-HEX) and the
-quality they stand for; NIL when there are none."
-  (destructuring-bind (&optional octets quality table) tables
+quality they stand for, \"about\" when they are not libjpeg's own at it; NIL
+when there are none."
+  (destructuring-bind (&optional octets quality table standard) tables
     (declare (ignore table))
-    (and octets (format nil "tables ~a~@[, about quality ~d~]" (fnv-hex octets) quality))))
+    (and octets (format nil "tables ~a~@[, ~a~]" (fnv-hex octets)
+                        (and quality (format nil "~:[about ~;~]quality ~d" standard quality))))))
 
 (defun picture-head-layout (pdf revision mark)
   "The layout (JPEG-LAYOUT) of the JPEG picture MARK of REVISION of PDF
-draws when it is kept with that filter alone, read from the first 64 KB of
-its stream, which hold its segments before the picture data; NIL for any
-other picture, or one whose layout cannot be read."
+draws, its last filter a JPEG's, read from its segments however far they
+reach (JPEG-PICTURE-HEAD); NIL for any other picture, or one whose layout
+cannot be read."
   (let ((filters (mapcar #'car (pdf-stream-filters (mark-actual mark)))))
-    (when (and (= 1 (length filters)) (jpeg-filter-p (first filters)))
-      (let ((object (revision-object pdf revision (mark-object mark))))
-        (and object (handler-case (jpeg-layout (raw-stream pdf object 65536)) (error () nil)))))))
+    (when (and filters (jpeg-filter-p (car (last filters))))
+      (let ((head (jpeg-picture-head pdf revision mark)))
+        (and head (handler-case (jpeg-layout head) (error () nil)))))))

@@ -465,7 +465,7 @@ the groups made."
             (palimpsest-cases-job-shown job)
             (and groups (multiple-value-list (pieces-text (cases-pieces directory groups left))))))))
 
-(define-command palimpsest-group-cases ()
+(define-command palimpsest-group-cases (:cursors :once)
   "Group the PDFs examined so far as cases. The fingerprints palimpsest saved
 with their reports (\\<palimpsest-mode>\\[palimpsest-save]), in a directory
 asked for and the directories under it, are set beside one another. The files

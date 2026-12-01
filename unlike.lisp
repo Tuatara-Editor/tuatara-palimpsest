@@ -60,18 +60,17 @@ none."
     (:edges word-box-edges 0.25 6 "~a edges" "sharper" "softer")
     (:noise word-box-noise 4 6 "~a paper" "cleaner" "noisier")
     (:character glyph-foot 0.25 26.0 "a character set ~a" "higher" "lower"))
-  "What is measured of each word of a scan, and how it is judged
-\(UNLIKE-WORDS). It holds its key, and what is measured (its baseline, set
-beside its neighbours' to tell how far it sits off its line; its slope, set
-beside its line's to tell how far it is turned; its ink, edges and paper;
-and the foot of each of its characters, set beside its neighbours' on its
-line by CHARACTERS-UNLIKE). It holds the least difference from what its neighbours
-say that counts, in grey levels, pixels or degrees. It holds how many times
-as far from it as the page's words (or characters) typically are from
-theirs a word must be. And it holds its words: how a word unlike the rest
-is said to be, ~a standing for what a word with less, and with more, of it
-is. :OFFSET, :TURN and :CHARACTER tell where a word sits, the others how it
-looks (*SCAN-LOOKS*). See doc/measures.org.")
+  "What is measured of each word of a scan, and how it is judged (UNLIKE-WORDS).
+It holds its key, and what is measured (its baseline, set beside its neighbours'
+to tell how far it sits off its line; its slope, set beside its line's to tell
+how far it is turned; its ink, edges and paper; and the foot of each of its
+characters, set beside its neighbours' on its line by CHARACTERS-UNLIKE). It
+holds the least difference from what its neighbours say that counts, in grey
+levels, pixels or degrees. It holds how many times as far from it as the page's
+words (or characters) typically are from theirs a word must be. And it holds its
+words: how a word unlike the rest is said to be, ~a standing for what a word
+with less, and with more, of it is. :OFFSET, :TURN and :CHARACTER tell where a
+word sits, the others how it looks (*SCAN-LOOKS*). See doc/measures.org.")
 
 (defparameter *scan-neighbours* 3
   "How many words on each side of a word, the nearest first, it is set
@@ -266,8 +265,7 @@ together (COLUMNS-UNLIKE).")
 MEDIAN-OF finds it with EVEN :mean (halfway between the two middle ones),
 as a vector: the values sorted once, each one's left out by its place."
   (let* ((n (length values))
-         (order (sort (let ((v (make-array n))) (dotimes (i n v) (setf (svref v i) i)))
-                      #'<
+         (order (sort (let ((v (make-array n))) (dotimes (i n v) (setf (svref v i) i))) #'<
                       :key (lambda (i) (elt values i))))
          (sorted (map 'vector (lambda (i) (elt values i)) order))
          (out (make-array n)))
@@ -537,8 +535,8 @@ table is so: the page itself is turned or curled. Those words are given, each
 
 (defun regions-unlike (lines measure bar &optional (aside (constantly nil)))
   "The blocks of words of LINES (from SCAN-LINES) set apart together by MEASURE
-\(a function of a word, how it looks), each a list of (WORD . HOW-FAR), a word in
-one block at most. A block is a number of lines next to each other,
+\(a function of a word, how it looks), each a list of (WORD . HOW-FAR), a word
+in one block at most. A block is a number of lines next to each other,
 *SCAN-REGION-LINES* at most, over the same columns, whose words all stand apart
 the same way, by more than BAR. They stand apart both from the words over the
 block (in the three lines above it) and from those under it (in the three lines
@@ -1496,11 +1494,10 @@ USUAL what it is set beside. NIL for a page of fewer than 12 words."
 
 (defun with-columns (found lines tilt trend)
   "FOUND, the words UNLIKE-WORDS found unlike, each (WORD WAY...), with the
-words of LINES (from SCAN-LINES, the page's lines falling TILT for each
-pixel across and rising or falling together by TREND, PAGE-TREND) in
-columns set off their lines together (COLUMNS-UNLIKE)
-given a lower or a higher baseline too, as the measure :OFFSET of
-*SCAN-MEASURES* says."
+words of LINES (from SCAN-LINES, the page's lines falling TILT for each pixel
+across and rising or falling together by TREND, PAGE-TREND) in columns set off
+their lines together (COLUMNS-UNLIKE) given a lower or a higher baseline too, as
+the measure :OFFSET of *SCAN-MEASURES* says."
   (destructuring-bind (key measure least times words fewer more) (assoc :offset *scan-measures*)
     (declare (ignore measure words))
     (dolist (pair (columns-unlike lines (lambda (w) (- (word-box-baseline w) (* tilt (word-centre w))))
@@ -1718,41 +1715,45 @@ aside (CHARACTER-OFFSETS)."
 it draws it. WIDTH and HEIGHT are its pixels. TILT is how far its lines fall for
 each pixel across. ODD is its words unlike the rest (UNLIKE-WORDS), each (WORD
 \(KEY OWN USUAL WORDS)...), and the words holding a character off its line
-\(CHARACTERS-JUDGED). GLYPHS is its characters (WORD-GLYPHS). PAPER is how
-far its blank paper strays and PAPER-GRAIN how far it strays pixel by pixel
-\(BLANK-PAPER-NOISE); RULED is true when it was drawn on a grid
-\(RULED-GRID-P). RULES is how many pixels of
-rules were taken out of it (WITHOUT-RULES) and INK how many of ink were left.
-TALL-BANDS is how many bands of rows too tall to be lines were left unread
-\(PICTURE-WORDS). CHARACTERS is about how many characters its ink holds, its ink
-once the rules are taken out over its characters' middle ink (NIL when none is
-found). UNREAD is true when no words could be read from it at all. JUDGED is
-true when its grain was judged (SCANS-READ), that is, its characters differ as
-prints do, and it was not drawn by a program. TWIN is the SCAN-PICTURE read
-before it whose picture is kept in the file the same octet for octet and drawn
-alike (SCAN-PICTURES), its characters left to that one's. DRAWN is :FLAT or
-:RULED when it was drawn by a program, not scanned (SCANS-READ): flat
-\(DRAWN-FLAT-P) or on a grid (DRAWN-RULED-P); NIL else. BANDS is its bands of
-rows whose paper stands apart from the paper above and below them (PAPER-BANDS).
-DETAIL is how much detail its pixels hold (PICTURE-DETAIL). RENDERED is true
-when the whole page is this one picture, drawn by a program from a page whose
-text it would have kept as text (RENDERED-PAGE-P). ONCE-JPEG is the corner
-its grid of JPEG blocks begins at, (COLUMN ROW), when it is kept without loss
-but was once saved as a JPEG (JPEG-HISTORY), else NIL. TRACES is its local
-traces by kind (LOCAL-TRACES): its regions whose traces of a JPEG save fall
-short of the rest of it and its regions of paper painted over, each list or
-the condition measuring it failed with. GRID is how strongly its flat parts
-carry the pattern an image generator leaves (SCAN-GENERATOR-GRID), NIL for a
-picture kept as a JPEG or one that cannot be measured. COPIED is its regions
-of paper alike with paper elsewhere on it (SCAN-COPIED-PAPER), NIL for a
-picture not searched. LAYER is its page's invisible text layer set against
-its pixels (SCAN-LAYER), NIL for a page with none. MARKS is its marks as
-large as a signature or a stamp (SCAN-INK-MARKS), the condition finding
-them failed with, or :LET-GO when they were let go to keep the pixels of
-the file's marks bounded (MARKS-KEPT)."
+\(CHARACTERS-JUDGED). GLYPHS is its characters (WORD-GLYPHS). PAPER is how far
+its blank paper strays and PAPER-GRAIN how far it strays pixel by pixel
+\(BLANK-PAPER-NOISE); RULED is true when it was drawn on a grid (RULED-GRID-P).
+RULES is how many pixels of rules were taken out of it (WITHOUT-RULES) and INK
+how many of ink were left. TALL-BANDS is how many bands of rows too tall to be
+lines were left unread (PICTURE-WORDS). CHARACTERS is about how many characters
+its ink holds, its ink once the rules are taken out over its characters' middle
+ink (NIL when none is found). UNREAD is true when no words could be read from it
+at all. JUDGED is true when its grain was judged (SCANS-READ), that is, its
+characters differ as prints do, and it was not drawn by a program. TWIN is the
+SCAN-PICTURE read before it whose picture is kept in the file the same octet for
+octet and drawn alike, decodes to the same pixels, or shows the same page again
+with its pixels a little changed (SCAN-PICTURES), its characters left to that
+one's. NEAR is, for a TWIN that shows its page again a little changed
+\(NEAR-TWIN), how many of its characters were set beside the twin's and the
+boxes (X0 Y0 X1 Y1) of those unlike the twin's at their place; NIL else. DRAWN is :FLAT or :RULED when it was drawn by a
+program, not scanned (SCANS-READ): flat (DRAWN-FLAT-P) or on a grid
+\(DRAWN-RULED-P); NIL else. BANDS is its bands of rows whose paper stands apart
+from the paper above and below them (PAPER-BANDS). DETAIL is how much detail its
+pixels hold (PICTURE-DETAIL). RENDERED is true when the whole page is this one
+picture, drawn by a program from a page whose text it would have kept as text
+\(RENDERED-PAGE-P). ONCE-JPEG is the corner its grid of JPEG blocks begins at,
+\(COLUMN ROW), when it is kept without loss but was once saved as a JPEG
+\(JPEG-HISTORY), else NIL. TRACES is its local traces by kind (LOCAL-TRACES):
+its regions whose traces of a JPEG save fall short of the rest of it and its
+regions of paper painted over, each list or the condition measuring it failed
+with. GRID is how strongly its flat parts carry the pattern an image generator
+leaves (SCAN-GENERATOR-GRID), NIL for a picture kept as a JPEG or one that
+cannot be measured. COPIED is its regions of paper alike with paper elsewhere on
+it (SCAN-COPIED-PAPER), NIL for a picture not searched. LAYER is its page's
+invisible text layer set against its pixels (SCAN-LAYER), NIL for a page with
+none. MARKS is its marks as large as a signature or a stamp (SCAN-INK-MARKS),
+the condition finding them failed with, or :LET-GO when they were let go to keep
+the pixels of the file's marks bounded (MARKS-KEPT). PIXELS-KEY is its size and
+the hashes of its grey levels and colours, the same for two pictures that decode
+to the same pixels (SCAN-PICTURES)."
   page mark width height tilt odd glyphs paper paper-grain ruled (rules 0) (ink 0)
-  (tall-bands 0) characters unread judged twin drawn bands detail rendered once-jpeg traces grid copied layer
-  (marks '()))
+  (tall-bands 0) characters unread judged twin near drawn bands detail rendered once-jpeg traces grid copied layer
+  (marks '()) pixels-key)
 
 (defun bands-lifted (grey width height tilt bands)
   "A copy of the scanned picture GREY (WIDTH by HEIGHT, its lines
@@ -1787,17 +1788,17 @@ green and blue lie (each 0 to 255) for it to be read as coloured ink by
 its darkest colour (COLOURED-INK-DARKENED). See doc/measures.org.")
 
 (defun coloured-ink-darkened (grey colours level counts)
-  "GREY, the grey levels of a scanned picture in COLOURS (OCTETS .
-CHANNELS), with its ink read by its darkest colour, as a new grey picture;
-NIL when it holds no faint coloured ink. Ink is what is darker than halfway
-from LEVEL, the grey parting ink from paper, to the middle grey of its
-pixels, its paper (COUNTS, the pixels counted by grey level); every pixel of
-it is read so, that a character's greys keep to one rule. Faint coloured ink
-lies *COLOURED-INK-LEAST* apart or more in its colours and reads in grey no
-darker than a faint mark, halfway from the picture's darkest fiftieth of ink
-to LEVEL (as PICTURE-WORDS reads marks too faint to be letters), though its
-darkest colour is darker than that: a red or blue ink of a light shade,
-whose green or red is as dark as type. A picture needs 20 such pixels. A pale ground, a
+  "GREY, the grey levels of a scanned picture in COLOURS (OCTETS . CHANNELS),
+with its ink read by its darkest colour, as a new grey picture; NIL when it
+holds no faint coloured ink. Ink is what is darker than halfway from LEVEL, the
+grey parting ink from paper, to the middle grey of its pixels, its paper
+\(COUNTS, the pixels counted by grey level); every pixel of it is read so, that
+a character's greys keep to one rule. Faint coloured ink lies
+*COLOURED-INK-LEAST* apart or more in its colours and reads in grey no darker
+than a faint mark, halfway from the picture's darkest fiftieth of ink to LEVEL
+\(as PICTURE-WORDS reads marks too faint to be letters), though its darkest
+colour is darker than that: a red or blue ink of a light shade, whose green or
+red is as dark as type. A picture needs 20 such pixels. A pale ground, a
 highlighter's yellow or a form's tint, is lighter than the halfway grey and
 keeps its grey."
   (declare (type grey-pixels grey) (type fixnum level))
@@ -1823,12 +1824,11 @@ keeps its grey."
 
 (defun coloured-glyphs (grey colours width height level skipped counts glyphs)
   "The characters of faint coloured ink of a scanned picture GREY (WIDTH by
-HEIGHT) in COLOURS that reading it in grey left out: those read from it
-with its coloured ink by its darkest colour (COLOURED-INK-DARKENED) not
-among GLYPHS, its characters read in grey (GLYPHS-OUTSIDE). LEVEL, SKIPPED
-and COUNTS are as PAGE-LEVEL gives them for GREY. Each
-keeps its pixels as so read, so that copies among them are found alike. The
-rest of the page is read as it is."
+HEIGHT) in COLOURS that reading it in grey left out: those read from it with its
+coloured ink by its darkest colour (COLOURED-INK-DARKENED) not among GLYPHS, its
+characters read in grey (GLYPHS-OUTSIDE). LEVEL, SKIPPED and COUNTS are as
+PAGE-LEVEL gives them for GREY. Each keeps its pixels as so read, so that copies
+among them are found alike. The rest of the page is read as it is."
   (let ((darkened (coloured-ink-darkened grey colours level counts)))
     (when darkened
       (let ((reading (picture-words darkened width height level skipped
@@ -1852,7 +1852,15 @@ the word it is in."
 large as a signature or a stamp found: NIL while a picture kept twice, whose
 marks would be let go, is read.")
 
-(defun scan-picture-read (pdf revision mark page)
+(defun pixels-key (grey width height colours)
+  "A key for the pixels of a picture of WIDTH by HEIGHT whose grey levels are
+GREY and colours COLOURS (their octets, or (OCTETS . CHANNELS), or NIL): its
+size and the 64-bit FNV-1a hashes of both, the same for two pictures that
+decode to the same pixels."
+  (list width height (octets-hash grey)
+        (and colours (octets-hash (if (consp colours) (car colours) colours)))))
+
+(defun scan-picture-read (pdf revision mark page &key characters-only)
   "The scanned picture MARK draws on PAGE of REVISION (MARK-GREY), read
 \(PICTURE-WORDS) as a SCAN-PICTURE, its characters each told its picture
 and page; UNREAD, with no characters, when no words could be read from it;
@@ -1866,7 +1874,9 @@ copies on one scale. But how far the blank paper strays, which the lifting
 would stretch, is kept from the picture as it is. A picture in colours
 gains the characters of its faint coloured ink (COLOURED-GLYPHS). On a picture
 kept as a JPEG decoded as it was saved, each character keeps the JPEG's
-blocks round it (JPEG-CUT-OF)."
+blocks round it (JPEG-CUT-OF). With CHARACTERS-ONLY, its characters alone are
+read, for one who sets them side by side: its size, tilt, characters and how
+many its ink holds, none of the measures of the page."
   (multiple-value-bind (grey width height colours) (mark-grey pdf revision mark)
     (if (null grey)
         ;; the second value says why it was not read
@@ -1916,6 +1926,12 @@ blocks round it (JPEG-CUT-OF)."
                                                              level)
                                                          colours g)
                             (glyph-channels g) (channel-cuts colours width g))))
+                  (when characters-only
+                    (let ((middle (median-of (mapcar #'glyph-ink glyphs))))
+                      (return-from scan-picture-read
+                        (make-scan-picture :page page :mark mark :width width :height height :tilt tilt
+                                           :glyphs glyphs :ink ink :rules rules
+                                           :characters (and middle (plusp middle) (round ink middle))))))
                   ;; on a picture kept as a JPEG, each character keeps the blocks round it, to be set beside what
                   ;; a save with the JPEG's steps makes of another laid over it
                   (let ((steps (and (null (mark-strips mark)) (picture-jpeg-p pdf revision (mark-object mark))
@@ -1930,6 +1946,7 @@ blocks round it (JPEG-CUT-OF)."
                     (marks-placed
                      (characters-judged
                       (make-scan-picture :page page :mark mark :width width :height height :tilt tilt
+                                        :pixels-key (pixels-key grey width height colours)
                                         :odd (looks-kept (unlike-words words bands) detail)
                                         :glyphs glyphs :paper paper
                                         :paper-grain paper-grain :ruled ruled :rules rules
@@ -1954,14 +1971,18 @@ blocks round it (JPEG-CUT-OF)."
                                                                                             pdf revision mark))))
                                                  ((or error storage-condition) (condition) condition)))))))
                 ;; a picture of a page from which no words could be read: said so, not passed over
-                (let ((once (picture-once-jpeg pdf revision mark grey width height colours)))
-                  (make-scan-picture :page page :mark mark :width width :height height :unread t
-                                     :rules (or rules 0) :ink (or ink 0) :tall-bands (or tall-bands 0)
-                                     :detail (picture-detail grey width height '()
-                                                             :one-bit (picture-one-bit-p pdf revision
-                                                                                         (mark-object mark)))
-                                     :once-jpeg once
-                                     :grid (scan-generator-grid pdf revision mark grey width height once)))))))))
+                (if characters-only
+                    (make-scan-picture :page page :mark mark :width width :height height :unread t)
+                    (let ((once (picture-once-jpeg pdf revision mark grey width height colours)))
+                      (make-scan-picture :page page :mark mark :width width :height height :unread t
+                                         :pixels-key (pixels-key grey width height colours)
+                                         :rules (or rules 0) :ink (or ink 0) :tall-bands (or tall-bands 0)
+                                         :detail (picture-detail grey width height '()
+                                                                 :one-bit (picture-one-bit-p pdf revision
+                                                                                             (mark-object mark)))
+                                         :once-jpeg once
+                                         :grid (scan-generator-grid pdf revision mark grey width height
+                                                                    once))))))))))
 
 (defun picture-once-jpeg (pdf revision mark grey width height colours)
   "For the picture MARK draws in REVISION of PDF, kept without loss but once
@@ -2052,10 +2073,10 @@ on SCAN."
   scan)
 
 (defparameter *picture-drawn-by*
-  '("/Width" "/Height" "/BitsPerComponent" "/ColorSpace" "/Filter" "/DecodeParms" "/Decode"
-    "/ImageMask" "/Mask" "/SMask" "/Intent")
-  "The keys of a picture's dictionary that, with its octets, make what it
-draws: two pictures alike in these and in their octets draw the same.")
+  '("/Width" "/Height" "/BitsPerComponent" "/ColorSpace" "/Filter" "/DecodeParms" "/Decode" "/ImageMask")
+  "The keys of a picture's dictionary that, with its octets, make the pixels
+it is read as (PICTURE-GREY): two pictures alike in these and in their
+octets are read the same.")
 
 (defparameter *drawn-by-most-parts* 10000
   "The most parts (numbers, names, strings and the pairs holding them) the
@@ -2110,19 +2131,82 @@ or decoding are told apart. It is NIL for none."
                 (list* (octets-hash (pdf-octets pdf) :start start :end end) (- end start)
                        (and drawn (drawn-by pdf revision number (pdf-indirect-get object :value)))))))))
 
+(defparameter *near-twin-share* 0.8
+  "The share of a scanned picture's characters that must lie where the
+characters of a picture read before it lie, their pixels nearly the same
+\(NEAR-TWIN), for it to be taken as that page shown again.")
+
+(defun glyphs-nearly-same-p (a b)
+  "True when the characters A and B, of two pictures of one size, lie at
+the same place within a pixel and their pixels there are nearly the same:
+over where their cuts meet, three pixels in four or more are within a grey
+level of each other and at most one in twenty differs by more than 12. A
+page decoded by another program, or kept again without loss, keeps its
+characters so; two scans of a page set them apart in the grain of their ink,
+which moves most pixels by more than a level, and where the scanner's pixels
+fall."
+  (and (<= (abs (- (glyph-x0 a) (glyph-x0 b))) 1) (<= (abs (- (glyph-y0 a) (glyph-y0 b))) 1)
+       (<= (abs (- (glyph-x1 a) (glyph-x1 b))) 1) (<= (abs (- (glyph-y1 a) (glyph-y1 b))) 1)
+       (let* ((ax (- (glyph-x0 a) 2)) (ay (- (glyph-y0 a) 2)) (bx (- (glyph-x0 b) 2)) (by (- (glyph-y0 b) 2))
+              (aw (glyph-width a)) (bw (glyph-width b))
+              (pa (glyph-pixels a)) (pb (glyph-pixels b))
+              (x0 (max ax bx)) (y0 (max ay by))
+              (x1 (min (+ ax aw) (+ bx bw)))
+              (y1 (min (+ ay (floor (length pa) aw)) (+ by (floor (length pb) bw))))
+              (n 0) (far 0) (near 0))
+         (declare (type fixnum n far near))
+         (loop for y from y0 below y1
+               do (loop for x from x0 below x1
+                        do (let ((d (abs (- (aref pa (+ (* (- y ay) aw) (- x ax)))
+                                            (aref pb (+ (* (- y by) bw) (- x bx)))))))
+                             (incf n) (when (<= d 1) (incf near)) (when (> d 12) (incf far)))))
+         (and (plusp n) (>= (* 4 near) (* 3 n)) (<= (* 20 far) n)))))
+
+(defun near-twin (scan earlier places)
+  "Whether SCAN shows the page of EARLIER, a scanned picture of its size read
+before it, again with its pixels a little changed (decoded by another
+program, saved again, a mark added in a margin), as two values: true when
+*NEAR-TWIN-SHARE* of SCAN's characters or more lie where one of EARLIER's
+lies, their pixels nearly the same (GLYPHS-NEARLY-SAME-P), and then the
+boxes (X0 Y0 X1 Y1) of the rest. PLACES is EARLIER's characters by the
+place of their box's corner. A picture of fewer than 20 characters is no
+twin, and the first 50 tell most pictures apart, so that a page is not set
+beside every other at length."
+  (let ((glyphs (scan-picture-glyphs scan)) (same 0) (differs '()) (tried 0))
+    (declare (type fixnum same tried))
+    (when (and (>= (length glyphs) 20)
+               (= (scan-picture-width scan) (scan-picture-width earlier))
+               (= (scan-picture-height scan) (scan-picture-height earlier)))
+      (dolist (g glyphs)
+        (incf tried)
+        (if (loop for dy from -1 to 1
+                    thereis (loop for dx from -1 to 1
+                                  thereis (some (lambda (e) (glyphs-nearly-same-p g e))
+                                                (gethash (cons (+ (glyph-x0 g) dx) (+ (glyph-y0 g) dy)) places))))
+            (incf same)
+            (push (list (glyph-x0 g) (glyph-y0 g) (glyph-x1 g) (glyph-y1 g)) differs))
+        (when (and (= tried 50) (< same 25)) (return)))
+      (when (>= same (* *near-twin-share* tried))
+        (values t (nreverse differs))))))
+
 (defun scan-pictures (pdf revision)
-  "The scanned pictures of the pages of REVISION (SCAN-MARKS), each read
-once however many pages draw it, as SCAN-PICTUREs (SCAN-PICTURE-READS). A picture
+  "The scanned pictures of the pages of REVISION (SCAN-MARKS), each read once
+however many pages draw it, as SCAN-PICTUREs (SCAN-PICTURE-READS). A picture
 kept twice in the file, its stream the same octet for octet as one read already
-and drawn alike (its size, colours, palette, decoding and masks the same,
-PICTURE-OCTETS), is read with its characters and marks left out, its TWIN
-that one; a picture joined from strips is so when each of its strips is. A document
-showing one picture twice would otherwise make every character of it a
-copy. One that cannot be read is left out, and given as a second value, each
-\(PAGE MARK WHY), WHY in words. The characters of those past
+and drawn alike (its size, colours, palette and decoding the same,
+PICTURE-OCTETS), is read with its characters and marks left out, its TWIN that
+one; a picture joined from strips is so when each of its strips is. So is a
+picture kept otherwise (packed by another filter, say) that decodes to the same
+pixels as one read already (PIXELS-KEY), and so is one that shows the page of
+one read already again with its pixels a little changed (NEAR-TWIN), its
+characters unlike that one's at their place told in its NEAR. A document
+showing one picture twice would otherwise make every character of it a copy,
+and leave its prints too alike to be judged. One that cannot be read is left out, and given as a second
+value, each (PAGE MARK WHY), WHY in words. The characters of those past
 *SCAN-CHARACTERS-IN-ALL* are not kept, nor the marks of those past
 *MARKS-PIXELS-IN-ALL* (MARKS-KEPT)."
   (let ((out '()) (not-read '()) (characters 0) (pixels 0) (kept (make-hash-table :test 'equal))
+        (decoded (make-hash-table :test 'equal)) (corners (make-hash-table :test 'eq))
         (octets (pdf-octets pdf))
         (*trace-scratch* (list nil)))
     (flet ((seen (m)
@@ -2139,17 +2223,40 @@ copy. One that cannot be read is left out, and given as a second value, each
                                                    (car seen) places))
                                           (gethash key kept))))))))
       (loop for (picture page) in (scan-marks pdf revision)
+            for picture-seen = (multiple-value-list (seen picture))
             do (job-check-stop)
-               (loop for (scan m why) in (let ((*scan-marks-wanted* (not (nth-value 2 (seen picture)))))
+               (loop for (scan m why) in (let ((*scan-marks-wanted* (not (third picture-seen))))
                                            (scan-picture-reads pdf revision picture page))
                      do (if (null scan)
                             (push (list page m why) not-read)
-                            (multiple-value-bind (places key twin) (seen m)
+                            ;; the picture's own octets hashed once, when it is read as one piece
+                            (multiple-value-bind (places key twin)
+                                (if (eq m picture) (values-list picture-seen) (seen m))
+                              (unless twin
+                                (setf twin (gethash (scan-picture-pixels-key scan) decoded)))
+                              (unless twin
+                                (dolist (earlier out)
+                                  (unless (scan-picture-twin earlier)
+                                    (multiple-value-bind (near differs)
+                                        (near-twin scan earlier
+                                                   (or (gethash earlier corners)
+                                                       (setf (gethash earlier corners)
+                                                             (let ((table (make-hash-table :test 'equal)))
+                                                               (dolist (g (scan-picture-glyphs earlier) table)
+                                                                 (push g (gethash (cons (glyph-x0 g) (glyph-y0 g))
+                                                                                  table)))))))
+                                      (when near
+                                        (setf twin earlier
+                                              (scan-picture-near scan) (list (length (scan-picture-glyphs scan))
+                                                                             differs))
+                                        (return))))))
                               (if twin
                                   (setf (scan-picture-twin scan) twin (scan-picture-glyphs scan) '()
                                         (scan-picture-marks scan) '())
-                                  (when (every #'identity places)
-                                    (push (cons places scan) (gethash key kept))))
+                                  (progn
+                                    (setf (gethash (scan-picture-pixels-key scan) decoded) scan)
+                                    (when (every #'identity places)
+                                      (push (cons places scan) (gethash key kept)))))
                               (setf characters (characters-kept scan characters)
                                     pixels (marks-kept scan pixels))
                               (push scan out))))))
@@ -2176,12 +2283,12 @@ another (JOINED-STRIPS); a run of strips with more at its foot is not joined.")
 turned into pixels in the sandbox on its own; a run of more is not joined.")
 
 (defun strip-kind (pdf revision mark)
-  "What the picture MARK draws must share with another for the two to be
-strips of one scan (JOINED-STRIPS), as two values: a list of its width in
-pixels, its depth, whether it is a stencil, its colour space and palette,
-its filters, its decoding (/Decode), whether it has a soft mask, its mask,
-and whether it is drawn flipped across and down; and its height in pixels.
-NIL for a picture whose dictionary gives no size, or drawn turned."
+  "What the picture MARK draws must share with another for the two to be strips
+of one scan (JOINED-STRIPS), as two values: a list of its width in pixels, its
+depth, whether it is a stencil, its colour space and palette, its filters, its
+decoding (/Decode), whether it has a soft mask, its mask, and whether it is
+drawn flipped across and down; and its height in pixels. NIL for a picture whose
+dictionary gives no size, or drawn turned."
   (let* ((object (revision-object pdf revision (mark-object mark)))
          (dict (and object (pdf-indirect-get object :value)))
          (width (and (pdf-dictionary-p dict) (deref pdf revision (pdf-get dict "/Width"))))
@@ -2203,20 +2310,20 @@ NIL for a picture whose dictionary gives no size, or drawn turned."
                   height))))))
 
 (defun strip-run (sorted shapes used doubled top)
-  "The run of strips that begins at the picture TOP, as two values: their
-marks, top first on the page; and why they are not to be joined, in words,
-or NIL. SORTED is the pictures of TOP's kind, highest tops first, SHAPES
-each picture's (KIND . HEIGHT), USED the pictures in a run already, DOUBLED
-those drawn in the box of another of their kind with other octets. Each
-strip's top lies at the foot of the strip above within half a pixel, the
-gaps and overlaps of the run so far adding up to no more than that, its
-sides where TOP's are within half a pixel, and its rows as high on the page
-as the run's so far within 1%. A picture of the kind within four rows of
-where the next strip should be, that meets it no closer, is taken into the
-run all the same, and the run is not to be joined: so a page whose strips
-do not line up is named, not passed over. So is a run holding a picture of
-DOUBLED or a strip clipped in part, or one at whose foot two pictures meet, one drawn over the other,
-or more than *STRIP-WINDOW-MOST* pictures stand."
+  "The run of strips that begins at the picture TOP, as two values: their marks,
+top first on the page; and why they are not to be joined, in words, or NIL.
+SORTED is the pictures of TOP's kind, highest tops first, SHAPES each picture's
+\(KIND . HEIGHT), USED the pictures in a run already, DOUBLED those drawn in the
+box of another of their kind with other octets. Each strip's top lies at the
+foot of the strip above within half a pixel, the gaps and overlaps of the run so
+far adding up to no more than that, its sides where TOP's are within half a
+pixel, and its rows as high on the page as the run's so far within 1%. A picture
+of the kind within four rows of where the next strip should be, that meets it no
+closer, is taken into the run all the same, and the run is not to be joined: so
+a page whose strips do not line up is named, not passed over. So is a run
+holding a picture of DOUBLED or a strip clipped in part, or one at whose foot
+two pictures meet, one drawn over the other, or more than *STRIP-WINDOW-MOST*
+pictures stand."
   (destructuring-bind (kind . height) (gethash top shapes)
     (let* ((column (/ (mark-width top) (first kind)))
            (rows height) (drift 0) (upper top) (run (list top)) (in-run (make-hash-table :test 'eq))
@@ -2230,13 +2337,7 @@ or more than *STRIP-WINDOW-MOST* pictures stand."
         (job-check-stop)
         (let* ((row (/ (- (mark-y1 top) (mark-y0 upper) drift) rows))
                (foot (mark-y0 upper))
-               (start (let ((low 0) (high (length sorted)))
-                        (loop while (< low high)
-                              do (let ((middle (floor (+ low high) 2)))
-                                   (if (> (mark-y1 (aref sorted middle)) (+ foot (* 4 row)))
-                                       (setf low (1+ middle))
-                                       (setf high middle))))
-                        low))
+               (start (bisect (middle 0 (length sorted)) (> (mark-y1 (aref sorted middle)) (+ foot (* 4 row)))))
                (meeting '()) (near nil))
           (loop for k from start below (length sorted)
                 for lower = (aref sorted k)
@@ -2313,16 +2414,16 @@ in the file: the same object, or streams the same octet for octet
 
 (defun joined-strips (pdf revision pictures)
   "PICTURES, the marks of the pictures a page draws in the order drawn, with
-each run of strips joined into one picture: pictures of one kind
-\(STRIP-KIND) drawn one under the next (STRIP-RUN), none hidden in a layer
-that is off, clipped away wholly or drawn wholly transparent. Of pictures of
-one kind drawn in the same box, the last drawn, the one the page shows, is
-the one taken; when any of their octets differ, the run is not to be joined,
-nor is a run holding a strip clipped in part. The picture made of a run is a mark covering all of its strips, its
-STRIPS those strips in the order of its rows: bottom first on the page for
-strips drawn flipped down, so that it reads as one picture drawn so would.
-A run that is not to be joined (STRIP-RUN, STRIPS-REFUSAL) is made so too,
-with REFUSED saying why. Such a mark stands where its first strip drawn
+each run of strips joined into one picture: pictures of one kind (STRIP-KIND)
+drawn one under the next (STRIP-RUN), none hidden in a layer that is off,
+clipped away wholly or drawn wholly transparent. Of pictures of one kind drawn
+in the same box, the last drawn, the one the page shows, is the one taken; when
+any of their octets differ, the run is not to be joined, nor is a run holding a
+strip clipped in part. The picture made of a run is a mark covering all of its
+strips, its STRIPS those strips in the order of its rows: bottom first on the
+page for strips drawn flipped down, so that it reads as one picture drawn so
+would. A run that is not to be joined (STRIP-RUN, STRIPS-REFUSAL) is made so
+too, with REFUSED saying why. Such a mark stands where its first strip drawn
 stood among PICTURES; a picture of a run of one stays as it was."
   (let ((shapes (make-hash-table :test 'eq)) (boxes (make-hash-table :test 'equalp))
         (kinds (make-hash-table :test 'equalp)) (used (make-hash-table :test 'eq))
@@ -2406,23 +2507,25 @@ is in colours where the others are not."
                    (replace (car colours) (car own) :start1 (* row width (cdr own))))))
       (values grey width total colours))))
 
-(defun scan-picture-reads (pdf revision mark page)
+(defun scan-picture-reads (pdf revision mark page &key characters-only)
   "The scanned picture MARK draws on PAGE of REVISION read (SCAN-PICTURE-READ),
 as a list of (SCAN MARK WHY), SCAN NIL and WHY in words for one not read. A
 picture joined from strips that is not to be joined (MARK-REFUSED) or cannot
 be read as one is read strip by strip instead, as pictures of their own: the
 strips that each cover 30% of the page or more (SCAN-PICTURE-P). When none
-does, the run is named as not read, and why."
+does, the run is named as not read, and why. CHARACTERS-ONLY as
+SCAN-PICTURE-READ takes it."
   (let ((why (mark-refused mark)))
     (when (or (null (mark-strips mark)) (null why))
-      (multiple-value-bind (scan reason) (scan-picture-read pdf revision mark page)
+      (multiple-value-bind (scan reason) (scan-picture-read pdf revision mark page :characters-only characters-only)
         (when (or scan (null (mark-strips mark)))
           (return-from scan-picture-reads (list (list scan mark reason))))
         (setf why reason)))
     (let ((alone (remove-if-not (lambda (s) (scan-picture-p page (first s))) (mark-strips mark))))
       (if alone
           (loop for (s) in alone
-                collect (multiple-value-bind (scan reason) (scan-picture-read pdf revision s page)
+                collect (multiple-value-bind (scan reason)
+                            (scan-picture-read pdf revision s page :characters-only characters-only)
                           (list scan s reason)))
           (list (list nil mark (format nil "its ~d strips were not joined, none covering 30% of the page alone: ~a"
                                        (length (mark-strips mark)) why)))))))

@@ -179,7 +179,7 @@ three dots: \"Total\" or \"Tot ... 0\"."
 outline kept (at least 0.9 opaque) and its colour known, or what a shading
 paints, whose colour may not be known."
   (and (eq (mark-kind mark) :fill) (mark-outline mark) (>= (mark-alpha mark) 0.9)
-       (or (mark-colour mark) (equal (mark-text mark) "shading"))))
+       (or (mark-colour mark) (shading-mark-p mark))))
 
 (defun cover-class (colour)
   "The kind of cover COLOUR makes, shapes of one kind hiding text together:
@@ -246,8 +246,9 @@ middle (RUN-MIDDLE) it covers, drawn before or after it."
         (when shapes
           (dolist (shape shapes)
             (dolist (run (runs-near table large (mark-x0 shape) (mark-y0 shape) (mark-x1 shape) (mark-y1 shape)))
-              (when (< (mark-order run) (mark-order shape))
-                (pushnew shape (gethash run under) :test #'eq))))
+              ;; a run met twice for one shape (in two squares of the index) has it first already
+              (when (and (< (mark-order run) (mark-order shape)) (not (eq (first (gethash run under)) shape)))
+                (push shape (gethash run under)))))
           (dolist (run runs)
             (let ((over (reverse (gethash run under))) (classes '()))
               (dolist (shape over)
@@ -285,12 +286,8 @@ middle (RUN-MIDDLE) it covers, drawn before or after it."
                   (let ((c (list (coverage shape))))
                     (remove-duplicates
                      (remove-if-not (lambda (run) (multiple-value-bind (x y) (run-middle run) (covered-point-p c x y)))
-                                    (runs-near table
-                                               large
-                                               (mark-x0 shape)
-                                               (mark-y0 shape)
-                                               (mark-x1 shape)
-                                               (mark-y1 shape)))))))))))
+                                    (runs-near table large (mark-x0 shape) (mark-y0 shape)
+                                               (mark-x1 shape) (mark-y1 shape)))))))))))
 
 ;;; Honest causes of text under a shape
 
@@ -344,20 +341,19 @@ it, but dark and drawn among the text, not light under all of it.")
 
 (defun background-run-p (run runs angle size &optional (counts (text-counts runs)))
   "How RUN, a run of text among RUNS (a page's), is a watermark or background
-word, or NIL when it is none. It is :LIGHT when it is light (LIGHT-P),
-drawn before every text of the page that is not light, so under all of it,
-and one of these holds. It is turned from the page's text (ANGLE,
-PAGE-TEXT-USUAL) by *BACKGROUND-TURN* degrees or more. It is set at
-*BACKGROUND-SIZE* times its usual SIZE or more. It is written on the page
-three times or more (COUNTS, TEXT-COUNTS of RUNS). It is :TURNED when, of any colour, it is drawn before
-every other text of the page and turned by *BACKGROUND-TURN* degrees or
-more. The second value is how far it is turned, in degrees."
+word, or NIL when it is none. It is :LIGHT when it is light (LIGHT-P), drawn
+before every text of the page that is not light, so under all of it, and one
+of these holds. It is turned from the page's text (ANGLE, PAGE-TEXT-USUAL) by
+*BACKGROUND-TURN* degrees or more. It is set at *BACKGROUND-SIZE* times its
+usual SIZE or more. It is written on the page three times or more (COUNTS,
+TEXT-COUNTS of RUNS). It is :TURNED when, of any colour, it is drawn before
+every other text of the page and turned by *BACKGROUND-TURN* degrees or more.
+The second value is how far it is turned, in degrees."
   (let ((turn (and angle (mark-frame run) (turn-between (run-angle run) angle))))
     (values (and (mark-frame run)
                  (cond ((and (light-p (mark-colour run))
-                             (every
-                               (lambda (m) (or (light-p (mark-colour m)) (> (mark-order m) (mark-order run))))
-                               runs)
+                             (every (lambda (m) (or (light-p (mark-colour m)) (> (mark-order m) (mark-order run))))
+                                    runs)
                              (or (and turn (>= turn *background-turn*))
                                  (and size (plusp size) (>= (mark-size run) (* *background-size* size)))
                                  (>= (gethash (mark-text run) counts 0) 3)))
