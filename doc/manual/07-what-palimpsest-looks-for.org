@@ -102,11 +102,20 @@ generation is not what writers do. Objects that no reference reaches are
 leftovers of earlier content, or objects kept to be used later (see shadow
 attacks under Signatures). Objects written but listed by no section are hidden
 from every reader, or left by an edit. An object written twice in one save was
-written by hand or by a careless program.
+written by hand or by a careless program. One case is a program's habit: pdftk
+writes each bookmark of the files it joins before it knows the bookmark after
+it, then again. When the object is an item of the outline, and its later copy
+keeps every key of the earlier with the same value and adds only links to the
+bookmarks around it (=/Next=, =/Prev=, =/First=, =/Last=, =/Count=, =/Parent=),
+the earlier copy hides nothing. That is for the record, and the earlier copy is
+not counted among the objects no section lists. A page, an annotation or any
+other object written twice, and a bookmark given any other key, are worth a
+look: a later copy can add a rotation or lay an annotation over a page.
 
 Strength: Worth a look for objects no section lists, objects written twice and
 numbers used again without a higher generation. For the record for unused
-objects, which writers leave as often as editors do, and freed objects.
+objects, which writers leave as often as editors do, for freed objects, and for
+a bookmark written twice whose later copy only adds its links.
 
 Runs on: a PDF.
 
@@ -615,6 +624,9 @@ one embedding written with two encodings (small capitals, old-style figures),
 two embeddings written in one save (a font split by cairo or Skia, OpenType
 alternates, two documents merged) and figures alone differing (tabular and
 proportional figures).
+
+A font put in later is named with the text set in it: the first six runs, each
+with its page and its place, and how many more there are.
 
 Strength: Worth a look for a font kept in the file that was last changed after
 the document was made (a creation date written wrong gives it too), plain text
@@ -1543,9 +1555,18 @@ come before it, as signing programs differ there. A =/ByteRange= of only zeros
 is the value written before signing: the signature was never completed. A usage rights signature (=/UR3=), which a form's
 publisher writes so that a reader's program may save the form filled in, vouches
 for nothing the form shows: the publisher's later saves change forms so
-honestly, and changes after it are for the record. A shadow attack is an object
-in the signed octets that the signed document does not use, brought into use by
-a later save (hide, replace, hide and replace).
+honestly, and changes after it are for the record. A program that writes such a
+form anew (pdftk filling it in, qpdf, a file joined to another) moves every
+object and keeps the =/ByteRange= as it was, so the range fits nothing in the
+file: it leaves out no =/Contents= and ends where no save ends. That is for the
+record too, for the signature the catalogue's =/Perms= names as its usage rights
+(=/UR3= or =/UR=) and no form field holds. A signature that only says of itself
+that it is usage rights is judged as an approval signature here: a forger can
+write that into any signature. A usage rights range that leaves out its own
+=/Contents= and stops short was made over the file as it lies, and stays
+strong. A shadow attack is
+an object in the signed octets that the signed document does not use, brought
+into use by a later save (hide, replace, hide and replace).
 
 Strength: Strong for a =/ByteRange= that is unreadable, leaves out more than the
 signature's value, stops short or covers another save, for a later save that
@@ -1553,8 +1574,9 @@ changes what a page draws or makes changes its permissions do not allow, and for
 a shadow attack. Worth a look for changes after a signature that its permissions
 allow, for a signature reaching past the end of a file cut short, and for one
 never completed. For the
-record for the signatures themselves, and for changes after a usage rights
-signature.
+record for the signatures themselves, for changes after a usage rights
+signature, and for a usage rights signature made over another layout of the
+file.
 
 Runs on: a PDF.
 
@@ -1564,11 +1586,31 @@ Pages can be put in, taken out or put in another order in a later save, and page
 labels changed to hide it. A page brought in from another document often differs
 in size or make from the rest. The check sets each save's pages against the save
 before, and the pages against each other. Documents joined honestly from several
-files mix their pages too.
+files mix their pages too. A page whose operators were taken apart and written
+again by qpdf, as its QDF form and the programs built on it do, spells its
+strings by qpdf's rule and not its maker's: the check names such pages.
 
 A page of another size, rotation or fonts than all the others was put in from
 another document. Page labels changed means the page numbers a reader shows were
 changed.
+
+A page whose operators were taken apart and written again leaves no trace in
+any picture of it. It leaves one in how its strings are spelled. Each program
+that makes PDFs spells the strings its pages show its own way: LibreOffice
+writes every one in hex with capital letters, pdfTeX writes a backslash as
+three octal digits. qpdf spells every string of a content stream it writes
+again by one rule: hex with small letters when an octet is under 24 or more
+than a fifth are not printable, else a literal with its short escapes. Its QDF
+form, made for changing a file in a text editor, does so, and so do the programs
+built on qpdf when they parse a page's operators and write them back (pikepdf is
+one). A file only saved again by qpdf, linearised, joined or compressed keeps
+its content streams octet for octet. The check names a page when every string
+it shows follows qpdf's rule, eight at least of a kind its maker spells
+otherwise. The maker's way is read from the pages that share a font with it,
+or, in a file naming LibreOffice or OpenOffice whose font subsets the page
+uses, from that program's known way. It says the page was open to change, not
+what was changed: a page looked through in the QDF form and written back shows
+the same.
 
 Strength: Worth a look.
 

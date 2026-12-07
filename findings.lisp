@@ -129,6 +129,8 @@ the check can say it could not finish (UNFINISHED) and the rest stands."
      "a form filled in, notes or a signature added and saved, a publisher correcting pages")
     (:page-made-picture 2 "a page drawn as one picture by a program" "a page printed to a picture, a screenshot")
     (:page-size 7 "a page of another size" "an attachment or a form of another paper size joined in")
+    (:content-anew 0 "a page's content written again by qpdf's rule"
+     "a page looked through in qpdf's QDF form and written back, a program built on qpdf taking a mark off a page")
     (:picture-added 1 "a picture added in a later save" "a signature or a stamp added honestly and saved")
     (:picture-rewritten 0 "a page's picture changed in places by a later save"
      #.(concatenate 'string "a page number, a Bates number or a filing stamp burnt into the page, a blanking, a "

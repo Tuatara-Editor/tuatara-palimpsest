@@ -161,6 +161,16 @@ ends, else the one under which it ends where a save ends, else 0."
         (find-if (lambda (b) (signed-revision pdf (+ b end))) bases)
         0)))
 
+(defun permitted-rights-p (pdf revision number field)
+  "True when the signature in the object NUMBER of REVISION is the document's
+usage rights signature as a form's publisher writes one: the value of /UR3
+or /UR in the catalogue's /Perms, and of no form field (FIELD, the name of
+the field holding it, is NIL). A signature that only says of itself that
+it is usage rights is not one."
+  (let ((perms (dref pdf revision (catalogue pdf revision) "/Perms")))
+    (and (null field) (pdf-dictionary-p perms)
+         (or (eql (pdf-ref-p (pdf-get perms "/UR3")) number) (eql (pdf-ref-p (pdf-get perms "/UR")) number)))))
+
 (defun check-signatures (pdf)
   "Each signature: what it claims, whether its bytes cover its whole save,
 what later saves change, and objects hidden in the signed part brought into
@@ -221,6 +231,25 @@ use later."
                                                    for nothing." number)
                                 :rule (concatenate 'string "A signing program writes /ByteRange [0 0 0 0] as a "
                                                            "placeholder and sets the octets it signs once it signs.")
+                                :revision (revision-index last)
+                                :objects (list number)
+                                :evidence evidence
+                                :steps steps)
+                         out))
+                  ((and rights (permitted-rights-p pdf last number field)
+                        (not (signed-gap-p octets range base)) (null covered))
+                   (push (found :record (format nil "The usage rights signature in object ~d was made over another ~
+                                                     layout of the file: its /ByteRange leaves out no /Contents here ~
+                                                     and ends where no save ends. A program wrote the file again ~
+                                                     after its publisher signed it, as one that saves a filled form ~
+                                                     or joins files does; usage rights vouch for nothing shown."
+                                                number)
+                                :rule (concatenate 'string "A program that writes a file anew moves every object and "
+                                                           "keeps a signature's /ByteRange as it was: the range then "
+                                                           "fits nothing in the file. A range that leaves out its own "
+                                                           "/Contents and stops short, or ends at a save and leaves "
+                                                           "out "
+                                                           "more, was made over this layout.")
                                 :revision (revision-index last)
                                 :objects (list number)
                                 :evidence evidence

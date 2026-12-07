@@ -538,9 +538,13 @@ honestly."
 and page labels changed to hide it. A page brought in from another
 document often differs in size or make from the rest. The check sets each
 save's pages against the save before, and the pages against each other.
-Documents joined honestly from several files mix their pages too."
+Documents joined honestly from several files mix their pages too. A page
+whose operators were taken apart and written again by qpdf, as its QDF
+form and the programs built on it do, spells its strings by qpdf's rule
+and not its maker's: the check names such pages."
   (:on (:pdf))
-  (check-pages pdf))
+  (check-pages pdf)
+  (check-pages-written-anew pdf last))
 
 (define-check :actions "Actions and embedded files"
   "A PDF can carry JavaScript, actions run on opening, programs to launch,

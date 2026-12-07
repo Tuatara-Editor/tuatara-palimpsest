@@ -454,7 +454,8 @@ and its text under a point tall."
 
 (defparameter *appended-marks-listed* 6
   "How many of the things a content stream appended in a later save draws are
-listed with their places in its finding (CHECK-CONTENT-STREAMS).")
+listed with their places in its finding (CHECK-CONTENT-STREAMS), and of the
+runs of text set in a font put in later (RUNS-OF-FONT-FILE).")
 
 (defun check-content-streams (check)
   "Add to CHECK, when its page draws from more than one content stream, a
@@ -1020,6 +1021,35 @@ were embedded apart. NIL for none."
                                                line)
                                       collect (list (1+ (page-index page)) (mark-words page m)))))))
 
+(defun shown-runs (pdf revision page font-p)
+  "The runs of text PAGE of REVISION shows, in the order drawn, in a font
+FONT-P is true of: visible, and more than spaces."
+  (loop for m across (marks-of pdf revision page)
+        when (and (eq (mark-kind m) :text) (mark-font m) (not (invisible-text-p m))
+                  (funcall font-p (mark-font m))
+                  (plusp (length (string-trim " " (mark-text m)))))
+          collect m))
+
+(defun runs-of-font-file (pdf revision file)
+  "Lines for a finding's details naming the runs of text REVISION's pages
+show in a font whose file kept in the PDF is FILE (a reference), each with
+its page and place (MARK-WORDS): the first *APPENDED-MARKS-LISTED*, then how
+many more; and as a second value the pages that show any, numbers from 1."
+  (let ((lines '()) (pages '()) (count 0))
+    (dolist (page (pages-of pdf revision))
+      (job-check-stop)
+      (when (some (lambda (entry) (equal (font-file (font-of pdf revision (cdr entry))) file))
+                  (page-font-entries pdf revision page))
+        (let ((runs (shown-runs pdf revision page (lambda (font) (equal (font-file font) file)))))
+          (when runs (push (1+ (page-index page)) pages))
+          (dolist (m runs)
+            (when (<= (incf count) *appended-marks-listed*)
+              (push (format nil "page ~d, set in it: ~a" (1+ (page-index page)) (mark-words page m)) lines))))))
+    (values (append (nreverse lines)
+                    (and (> count *appended-marks-listed*)
+                         (list (format nil "and ~:d more" (- count *appended-marks-listed*)))))
+            (nreverse pages))))
+
 (defun runs-of-least-font (pdf revision page bases &optional (most 8))
   "Lines for a finding's details naming the runs of text PAGE of REVISION
 shows in the fonts named BASES (names without subset tags) but the one that
@@ -1027,11 +1057,8 @@ sets the most characters there, each with its place (MARK-WORDS), MOST of
 them at most: the text the other program set. NIL when none of them shows
 text, or two set the most alike."
   (let ((runs (make-hash-table :test 'equal)))
-    (loop for m across (marks-of pdf revision page)
-          when (and (eq (mark-kind m) :text) (mark-font m) (not (invisible-text-p m))
-                    (member (font-base (mark-font m)) bases :test #'string=)
-                    (plusp (length (string-trim " " (mark-text m)))))
-            do (push m (gethash (font-base (mark-font m)) runs)))
+    (dolist (m (shown-runs pdf revision page (lambda (font) (member (font-base font) bases :test #'string=))))
+      (push m (gethash (font-base (mark-font m)) runs)))
     (let ((counts (sort (loop for base in (remove-duplicates bases :test #'string=)
                               collect (cons (reduce #'+ (gethash base runs) :key #'mark-characters) base))
                         #'> :key #'car)))
@@ -1176,26 +1203,32 @@ time zone than the document is not named."
                        (setf (gethash (font-file font) seen) t)
                        (let ((changed (nth-value 1 (font-file-dates pdf revision font))))
                          (when (and changed (> changed (+ made 86400)))
-                           (push (found :look (format nil "The font ~a kept in the file was last changed ~a, after ~
-                                                             the document was made (~a): it was put in later."
-                                                        (font-base font) (utc-time-words changed) (utc-time-words made))
-                                        :rule (concatenate 'string "A program embeds a font as it writes the document, "
-                                                                   "and many date the subset they make then; a font "
-                                                                   "changed after the document's creation date was "
-                                                                   "embedded by a later edit, or that date was set "
-                                                                   "back.")
-                                        :revision (revision-index revision) :page (1+ (page-index page))
-                                        :objects (list (second (font-file font)))
-                                        :evidence (append (let ((number (nth-value 1 (info-of pdf revision))))
-                                                            (and number
-                                                                 (key-evidence pdf revision number "/CreationDate")))
-                                                          (nth-value 0
-                                                                     (object-evidence
-                                                                       pdf
-                                                                       revision
-                                                                       (second (font-file font)))))
-                                        :method :font-added)
-                                 out)))))))))
+                           (multiple-value-bind (runs shown) (runs-of-font-file pdf revision (font-file font))
+                             (push (found :look (format nil "The font ~a kept in the file was last changed ~a, after ~
+                                                               the document was made (~a): it was put in later."
+                                                          (font-base font) (utc-time-words changed)
+                                                          (utc-time-words made))
+                                          :rule (concatenate 'string "A program embeds a font as it writes the "
+                                                                     "document, and many date the subset they make "
+                                                                     "then; a font changed after the document's "
+                                                                     "creation date was "
+                                                                     "embedded by a later edit, or that date was set "
+                                                                     "back.")
+                                          :revision (revision-index revision)
+                                          :page (or (first shown) (1+ (page-index page)))
+                                          :tally (and shown (list nil nil shown))
+                                          :details runs
+                                          :objects (list (second (font-file font)))
+                                          :evidence (append (let ((number (nth-value 1 (info-of pdf revision))))
+                                                              (and number
+                                                                   (key-evidence pdf revision number "/CreationDate")))
+                                                            (nth-value 0
+                                                                       (object-evidence
+                                                                         pdf
+                                                                         revision
+                                                                         (second (font-file font)))))
+                                          :method :font-added)
+                                   out))))))))))
     (dolist (page (pages-of pdf revision))
       (loop for (name . value) in (page-font-entries pdf revision page)
             do (let ((font (font-of pdf revision value)))

@@ -1863,6 +1863,111 @@ total over a page) is listed too, each thing named by the form that draws it.
 Things one object draws alike are listed once with how many times, so a form
 that draws itself fills one line, not six.
 
+** A font put in later: the text set in it
+
+The finding of a font kept in the file that was changed after the document was
+made gave a page and the font's object. It now lists the runs of text set in
+that font, each with its page and place (RUNS-OF-FONT-FILE), the first
+*APPENDED-MARKS-LISTED* and how many more, and holds for every page that shows
+any. Details only: no strength and no count changes.
+
+** Pages written again by qpdf: STRING-SPELLING-CLASS, PAGES-WRITTEN-ANEW
+
+A page whose operators were parsed, changed and written back leaves no trace in
+its picture, and a file written again whole is for the record (the two parts of
+/ID differ, /DocChecksum fails): honest files are saved again by qpdf, pdftk and
+mutool all the time. What tells a page taken apart from a file saved again is
+how its strings are spelled. qpdf, saving a file, copies each content stream
+octet for octet. Writing a content stream from its parsed tokens (the QDF form,
+--normalize-content, pikepdf's unparse_content_stream) it spells every string by
+one rule: hex with small letters when an octet is under 24 and none of line
+feed, return, tab, backspace and form feed, or when more than a fifth of the
+octets are not printable ASCII nor one of those five; else a literal with \n \r
+\t \b \f, a backslash before a bracket or a backslash, three octal digits for
+24 to 31 and 127 to 159, every other octet as it is. Checked on 156 files in
+the QDF form and written back from it: every string of every page follows the
+rule, none excepted.
+
+The makers spell otherwise. LibreOffice writes every string in hex with capital
+letters; pdfTeX writes a backslash as \134; Word writes hex in capitals. Line
+layout is no sign: one operator a line is how Distiller 4, dvipdfm, Adobe PDF
+Library and early pdfTeX write, and qpdf keeps the lines as they were.
+
+COUNT-SPELLINGS counts, for each page as it is read, the strings its own content
+streams show by class (0 a literal as it is, 1 a literal with an escape, 2 hex,
+3 hex with a letter among its digits) and whether each is spelled by the rule:
+eight counts a page, nothing made for a string. Read once more on five text
+pages (83 to 1,935 marks), a page costs 0.5 to 7% more time and 80 octets.
+
+A page is named when no string of it is spelled another way and
+*ANEW-STRINGS-LEAST* (8) at least are of a class its maker spells otherwise. One
+or two could be so by chance; eight on a page with none against is a page
+written by the rule. The maker's way is read from the file itself: the pages
+sharing a font's object or a tagged subset with the page, on which a class holds
+ten strings at least spelled another way and at most one in *ANEW-MAKER-SHARE*
+(20) spelled by the rule. Pages of another making joined in share no font and
+tell nothing: a pdfTeX page after a LibreOffice page is all plain literals,
+which is pdfTeX's way and qpdf's alike. Where every page was written again there
+is no page to read the maker from; *MAKER-STRING-SPELLINGS* then gives it for a
+file naming LibreOffice or OpenOffice, on a page whose fonts are all subsets
+tagged by number as those programs tag them.
+
+Measured on the structure set (.project/samples/structure-edits, made by qpdf
+12.3.2, pdftk-java 3.3.3, pikepdf 10.8.0, mutool and Ghostscript from 87
+program-made PDFs of 12 pages at most, 20 producers):
+
+| Set | Files | Named |
+|-
+| honest re-saves (27 ways) | 651 | 0 |
+| a page's stream written whole by pikepdf | 58 | 28 |
+| QDF form kept, fixed, or written back by qpdf | 81 | 30 |
+| a page taken from a changed copy (qpdf --pages, pdftk cat) | 34 | 8 |
+| pdftk uncompress, change, compress | 29 | 0 |
+| a page of another document put in | 20 | 0 |
+
+Every file named is named at the changed page, or with every page when the file
+was written back whole. The misses are makers whose spelling is nearly qpdf's
+own (LiveCycle Designer, Distiller, Ghostscript, cairo, dvipdfmx), one-page
+files of a maker with no entry, and ways that leave the content as it was. The
+honest run of 1,445 files names none (HONEST-KINDS: content-anew 0). It is worth
+a look and never more: it says the page was open to change, not what was
+changed, and a page looked through in the QDF form and written back shows it.
+
+** A usage rights signature over another layout
+
+Forms of the IRS and USCIS carry a usage rights signature (/UR3). Written again
+by pdftk, qpdf, mutool or pikepdf, every object moves and the /ByteRange stays:
+it then leaves out no /Contents and ends where no save ends. That was two strong
+findings ("stops short", "leaves out more than its own value") on 49 of 651
+honest re-saves, 98 findings, a form filled in with pdftk among them. Both
+faults together on a usage rights signature are now one record. One fault alone
+stays strong: a range that leaves out its own /Contents was made over the file
+as it lies. Approval and certification signatures are as they were.
+
+Usage rights are taken from the catalogue, not from the signature's own word
+(PERMITTED-RIGHTS-P): the signature must be the value of /UR3 or /UR in /Perms
+and of no form field. A review made approval and certification signatures that
+a whole re-save relabelled /UR3 in their own /Reference; taken at their word
+they fell from two strong findings, or one worth a look, to the record. They
+keep those findings now.
+
+** A bookmark written twice, the later copy only adding links: COPY-ADDED-TO-P
+
+pdftk writes each bookmark of the files it joins before it knows the bookmark
+after it, then again with /Next. That gave two findings worth a look on every
+file it joined from sources with bookmarks: an object written twice, and an
+object no section lists (17 files, 34 findings of the 651 honest re-saves). An
+item of the outline (reached from the catalogue's /Outlines by /First and
+/Next) whose later copy keeps every key of the earlier with the same value and
+adds only keys of *OUTLINE-LINKS* (/Next /Prev /First /Last /Count /Parent)
+hides nothing; it is for the record, and is not counted as unlisted.
+
+Any object and any key were first allowed. A review then wrote pages a second
+time with /Annots (a white square over the page), /Rotate 180, /CropBox and
+actions added, in one save: those gave nothing. Now only bookmarks and their
+links pass; a later copy that changes or drops a value, adds another key, or is
+of any other object is worth a look as before.
+
 ** *maker-trailer-marks*
 
 46 honest files LibreOffice 26.2.6.3 made match their /DocChecksum, and every

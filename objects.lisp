@@ -361,6 +361,142 @@ set side by side, as their text is."
                           out)))))))))
     out))
 
+(defparameter *anew-strings-least* 8
+  "The least strings of a page that must be spelled as qpdf spells them and
+as the page's maker does not, for the page to be taken as written anew
+\(PAGES-WRITTEN-ANEW): one or two could be so by chance.")
+
+(defparameter *anew-maker-share* 20
+  "Of the strings of one spelling class on the pages made with a page, at
+most one in this many may be spelled as qpdf spells them for the class to
+tell the maker's hand from qpdf's (PAGES-WRITTEN-ANEW).")
+
+(defparameter *maker-string-spellings*
+  '(("libreoffice" (0 1 3) "every string in hex, its digits' letters capitals")
+    ("openoffice" (0 1 3) "every string in hex, its digits' letters capitals"))
+  "How programs that make PDFs spell the strings their pages show, each
+\(WORDS CLASSES HOW): a file naming WORDS as its producer never spells a
+string of CLASSES (STRING-SPELLING-CLASS) as qpdf does; HOW says the
+program's way in words. See doc/measures.org.")
+
+(defun page-font-keys (pdf revision page)
+  "What tells the fonts PAGE of REVISION uses from other documents' fonts:
+the number of each font's object, and the name of each subset with its tag
+\(ABCDEF+Name); and as a second value, true when the page names a font and
+every font it names is a subset tagged by number (NUMBERED-TAG-P)."
+  (let ((keys '()) (numbered t) (any nil))
+    (loop for (nil . value) in (page-font-entries pdf revision page)
+          do (let ((font (font-of pdf revision value)))
+               (setf any t)
+               (when (font-number font) (pushnew (font-number font) keys))
+               (if (font-subset font)
+                   (pushnew (format nil "~a+~a" (font-subset font) (font-base font)) keys :test #'equal)
+                   (setf numbered nil))
+               (unless (and (font-subset font) (numbered-tag-p (font-subset font))) (setf numbered nil))))
+    (values keys (and any numbered))))
+
+(defun pages-written-anew (pdf revision)
+  "The pages of REVISION whose content was written anew by qpdf's rule, each
+\(PAGE COUNT WHY OTHERS): every string the page's own content streams show
+is spelled as qpdf spells a string of a stream it has parsed and written
+again (COUNT-SPELLINGS), COUNT of them, *ANEW-STRINGS-LEAST* at least, of a
+class its maker spells otherwise. WHY is :pages when the maker's way is read
+from OTHERS, the pages sharing a font's object or a tagged subset with it
+whose strings of that class are not spelled so (all but one in
+*ANEW-MAKER-SHARE*, ten at least); else the entry of
+*MAKER-STRING-SPELLINGS* for the producer the file names, on a page all of
+whose fonts are subsets tagged by number. O(pages times fonts)."
+  (let* ((pages (pages-of pdf revision))
+         (read (loop for page in pages
+                     collect (progn (job-check-stop)
+                                    (multiple-value-bind (keys numbered) (page-font-keys pdf revision page)
+                                      (list page (nth-value 2 (marks-of pdf revision page)) keys numbered)))))
+         (maker (let ((producer (string-downcase (or (info-text pdf revision "/Producer") ""))))
+                  (find-if (lambda (entry) (search (first entry) producer)) *maker-string-spellings*)))
+         ;; for each font key, the spellings of the pages using it that are not all qpdf's, and those pages
+         (by-key (make-hash-table :test 'equal))
+         (out '()))
+    (flet ((others (counts) (loop for class below 4 sum (aref counts (1+ (* 2 class)))))
+           (alike (counts classes) (loop for class in classes sum (aref counts (* 2 class)))))
+      (loop for (page counts keys) in read
+            when (and counts (plusp (others counts)))
+              do (dolist (key keys)
+                   (let ((kept (or (gethash key by-key)
+                                   (setf (gethash key by-key) (list (make-array 8 :initial-element 0))))))
+                     (map-into (first kept) #'+ (first kept) counts)
+                     (push page (rest kept)))))
+      (loop for (page counts keys numbered) in read
+            when (and counts (zerop (others counts)))
+              do (let ((by-pages (loop for key in keys
+                                       for kept = (gethash key by-key)
+                                       for telling = (and kept
+                                                          (loop for class below 4
+                                                                when (let ((alike (aref (first kept) (* 2 class)))
+                                                                           (other (aref (first kept) (1+ (* 2 class)))))
+                                                                       (and (>= other 10)
+                                                                            (<= (* alike (1- *anew-maker-share*))
+                                                                                other)))
+                                                                  collect class))
+                                       when (and telling (>= (alike counts telling) *anew-strings-least*))
+                                         return (list page (alike counts telling) :pages (reverse (rest kept))))))
+                   (cond (by-pages (push by-pages out))
+                         ((and maker numbered (>= (alike counts (second maker)) *anew-strings-least*))
+                          (push (list page (alike counts (second maker)) maker '()) out))))))
+    (nreverse out)))
+
+(defun check-pages-written-anew (pdf revision)
+  "Pages whose content stream was taken apart and written again by qpdf or a
+program built on it (PAGES-WRITTEN-ANEW): worth a look, the pages named."
+  (let ((anew (pages-written-anew pdf revision)))
+    (when anew
+      (let* ((numbers (mapcar (lambda (entry) (1+ (page-index (first entry)))) anew))
+             (others (sort (remove-duplicates (loop for entry in anew
+                                                    append (mapcar (lambda (page) (1+ (page-index page)))
+                                                                   (fourth entry))))
+                           #'<))
+             (maker (find-if #'consp anew :key #'third))
+             (first-page (first (first anew))))
+        (list (found :look
+                     (format nil "The text of ~a is written as qpdf writes a content stream it has taken apart and ~
+                                  written again: every string shown there is spelled by qpdf's rule~@[, where ~a~]~
+                                  ~@[, where ~a~]. The operators there were open to change, in qpdf's QDF form or in ~
+                                  a program built on qpdf (pikepdf is one); what was changed the stream cannot show."
+                             (pages-words numbers :ranges t)
+                             (and others
+                                  (format nil "~a of the same making spell~:[~;s~] such strings another way"
+                                          (pages-words others :ranges t) (null (rest others))))
+                             (and maker
+                                  (format nil "~a, named as the file's producer, its font subsets tagged as its own ~
+                                               there, writes ~a"
+                                          (info-text pdf revision "/Producer") (third (third maker)))))
+                     :rule (concatenate 'string "qpdf spells each string of a content stream it writes again by one "
+                                                "rule: in hex with small letters when an octet is under 24 or more "
+                                                "than a fifth are not printable ASCII, else as a literal with \\n \\r "
+                                                "\\t \\b \\f, escaped brackets and three-digit octal. The programs "
+                                                "that make PDFs each spell strings their own way; a page all of whose "
+                                                "strings follow qpdf's rule, beside pages of the same making or a "
+                                                "named maker that do not, was written again after it was made. A "
+                                                "file only saved again by qpdf keeps its content streams as they were.")
+                     :revision (revision-index revision) :page (first numbers)
+                     :tally (list (length numbers) "page" numbers)
+                     :objects (loop for entry in anew append (page-contents (first entry)))
+                     :details (append (loop for (page count) in anew
+                                            collect (format nil "page ~d: ~:d string~:p spelled by qpdf's rule where ~
+                                                                 the maker spells otherwise, none spelled another way"
+                                                            (1+ (page-index page)) count))
+                                      (and others
+                                           (list (format nil "~a, of the same making (a font shared): strings spelled ~
+                                                              the maker's way" (pages-words others :ranges t)))))
+                     :evidence (loop for number in (page-contents first-page) repeat 2
+                                     append (nth-value 0 (object-evidence pdf revision number)))
+                     :steps (list (format nil "Decode the content stream~p of page ~d (object~:*~*~p ~{~d~^, ~}) and ~
+                                               read the strings before Tj and TJ: (literal) and <hex>."
+                                          (length (page-contents first-page)) (first numbers)
+                                          (length (page-contents first-page)) (page-contents first-page))
+                                  (concatenate 'string "Set them beside another page's, or beside a file the same "
+                                                       "program made: the maker's own strings are spelled its way."))
+                     :method :pdf-editor :kind :content-anew))))))
+
 (defun numbers-not-in (numbers others)
   "Those of NUMBERS not among OTHERS, in their order."
   (let ((there (make-hash-table)))

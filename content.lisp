@@ -1347,16 +1347,103 @@ line end after each."
       (replace joined piece :start1 at)
       (incf at (1+ (length piece))))))
 
+;;; How a content stream's strings are spelled
+
+(defun short-escape (octet)
+  "The letter qpdf writes after a backslash for OCTET in a literal string
+\(n r t b f for the line feed, return, tab, backspace and form feed, the
+bracket or backslash itself), or NIL when it writes OCTET another way."
+  (case octet (10 110) (13 114) (9 116) (8 98) (12 102) ((40 41 92) octet)))
+
+(defun string-spelling-class (string)
+  "How qpdf spells STRING, the octets of a string shown, when it writes a
+content stream anew: 2 in hex, 3 in hex with a digit that is a letter, 0 as
+a literal of its octets as they are, 1 as a literal with an escape. It
+writes hex when an octet is under 24 and none of line feed, return, tab,
+backspace and form feed, or when more than a fifth of the octets are not
+printable ASCII (32 to 126) nor one of those five. O(length), nothing made."
+  (let ((low nil) (other 0) (letter nil) (escape nil))
+    (loop for octet across string
+          do (cond ((or (<= 32 octet 126) (member octet '(10 13 9 8 12)))
+                    (when (or (short-escape octet) (< octet 32)) (setf escape t)))
+                   (t (incf other)
+                      (when (< octet 24) (setf low t))
+                      (when (< octet 160) (setf escape t))))
+             (when (or (>= (ash octet -4) 10) (>= (logand octet 15) 10)) (setf letter t)))
+    (cond ((or low (> other (floor (length string) 5))) (if letter 3 2))
+          (escape 1)
+          (t 0))))
+
+(defun spelled-anew-end (data at string)
+  "Where the spelling of STRING ends in the content stream DATA when it is
+written from AT as qpdf writes a string of a content stream it writes anew
+\(STRING-SPELLING-CLASS): in hex, its digits' letters small, or as a literal
+with \\n \\r \\t \\b \\f, a backslash before a bracket or a backslash, three
+octal digits for an octet under 32, 127 to 159, and every other octet as it
+is. NIL when it is written another way. O(length), nothing made."
+  (let ((n (length data)) (i at))
+    (flet ((next-is (octet) (and (< i n) (= (aref data i) octet) (incf i))))
+      (if (>= (string-spelling-class string) 2)
+          (and (next-is 60)
+               (loop for octet across string
+                     always (and (next-is (char-code (char-downcase (digit-char (ash octet -4) 16))))
+                                 (next-is (char-code (char-downcase (digit-char (logand octet 15) 16))))))
+               (next-is 62)
+               i)
+          (and (next-is 40)
+               (loop for octet across string
+                     always (let ((letter (short-escape octet)))
+                              (cond (letter (and (next-is 92) (next-is letter)))
+                                    ((or (<= 32 octet 126) (>= octet 160)) (next-is octet))
+                                    (t (and (next-is 92)
+                                            (next-is (+ 48 (ash octet -6)))
+                                            (next-is (+ 48 (logand (ash octet -3) 7)))
+                                            (next-is (+ 48 (logand octet 7))))))))
+               (next-is 41)
+               i)))))
+
+(defun count-spellings (counts data operands from end)
+  "Count into COUNTS, a vector of eight, how the strings among OPERANDS of a
+text-showing operator are spelled in the content stream DATA between FROM
+and END: for each class of STRING-SPELLING-CLASS, at twice its number those
+spelled as qpdf spells a string it writes anew (SPELLED-ANEW-END), one
+after it those spelled another way. An empty string is not counted. Past the
+first spelled another way, or a place where no string begins, the rest of
+the operator is not counted. O(octets of the operator), nothing made."
+  (let ((i from))
+    (labels ((skip (numbers)
+               (loop while (and (< i end)
+                                (let ((c (aref data i)))
+                                  (or (pdf-white-p c) (= c 91) (= c 93)
+                                      (and numbers (or (<= 48 c 57) (member c '(43 45 46)))))))
+                     do (incf i)))
+             (count-one (operand)
+               ;; true while the walk can go on
+               (cond ((numberp operand) (skip t) t)
+                     ((and (vectorp operand) (not (stringp operand)))
+                      (skip t)
+                      (and (< i end) (member (aref data i) '(40 60))
+                           (or (zerop (length operand))
+                               (let ((class (string-spelling-class operand)) (after (spelled-anew-end data i operand)))
+                                 (incf (aref counts (+ (* 2 class) (if after 0 1))))
+                                 (and after (setf i after))))))
+                     ((listp operand) (every #'count-one operand))
+                     (t nil))))
+      (every #'count-one operands))))
+
 (defstruct (page-drawing (:constructor make-page-drawing (pdf revision page most left hidden)) (:copier nil)
                          (:predicate nil))
   "What PAGE-MARKS keeps while it reads PAGE of REVISION of PDF: the MARKS so
 far, in the order drawn, the PROBLEMS met, the latest first, how many marks
 \(ORDER) and OPERATORS so far, the MOST operators the page may draw and
 those LEFT of all pages' (*MOST-OPERATORS-IN-ALL*), the HIDDEN layers, and
-each resources dictionary's tables by kind (RESOURCE-TABLES)."
+each resources dictionary's tables by kind (RESOURCE-TABLES), and how the
+strings its own content streams show are spelled (SPELLINGS, as
+COUNT-SPELLINGS counts them)."
   pdf revision page most left hidden
   (marks (make-array 0 :adjustable t :fill-pointer 0)) (problems '()) (order 0) (operators 0)
-  (resource-tables (make-hash-table :test 'eq)))
+  (resource-tables (make-hash-table :test 'eq))
+  (spellings (make-array 8 :initial-element 0)))
 
 (defstruct (content-reading (:constructor make-content-reading
                                 (drawing resources state stream source depth segments))
@@ -1858,6 +1945,8 @@ spent (SPEND-DECODED), and no more once the operators are (COUNT-OPERATOR)."
                      (unless (content-reading-path-from reading) (setf (content-reading-path-from reading) from)))
                    (when (member key '(:|BT| :|Td| :|TD| :|Tm| :|T*|))
                      (setf (content-reading-anchor reading) from))
+                   (when (and (zerop depth) (member key '(:|Tj| :|TJ| :|'| :|"|)))
+                     (count-spellings (page-drawing-spellings drawing) data operands from end))
                    (state-operator reading key operands from end)
                    (path-operator reading key operands end)
                    (text-operator reading key operands from end)
@@ -1901,15 +1990,16 @@ not read."
       (values (joined-content (nreverse pieces) at) (coerce (nreverse segments) 'vector)))))
 
 (defun page-marks (pdf revision page)
-  "What PAGE draws in REVISION, in the order drawn (a vector of MARK), and
-as a second value what could not be read of it, in words, noted in PDF too
-\(NOTE) for the report to say. Its operators are counted against
-*MOST-OPERATORS-IN-ALL*, and once that is reached no more is read: that is
-noted in PDF, and nothing is drawn."
+  "What PAGE draws in REVISION, in the order drawn (a vector of MARK), as a
+second value what could not be read of it, in words, noted in PDF too
+\(NOTE) for the report to say, and as a third how the strings its own
+content streams show are spelled (COUNT-SPELLINGS). Its operators are
+counted against *MOST-OPERATORS-IN-ALL*, and once that is reached no more
+is read: that is noted in PDF, and nothing is drawn."
   (let ((left (- *most-operators-in-all* (getf (pdf-cache pdf) :operators-read 0))))
     (unless (plusp left)
       (note-all-operators pdf)
-      (return-from page-marks (values (make-array 0 :adjustable t :fill-pointer 0) '())))
+      (return-from page-marks (values (make-array 0 :adjustable t :fill-pointer 0) '() nil)))
     (let ((drawing (make-page-drawing pdf revision page (min *most-operators* left) left (hidden-layers pdf revision))))
       (multiple-value-bind (data segments) (page-content-joined drawing)
         (when segments
@@ -1918,7 +2008,8 @@ noted in PDF, and nothing is drawn."
             (min (page-drawing-operators drawing) (page-drawing-most drawing)))
       (dolist (problem (page-drawing-problems drawing))
         (note pdf "In revision ~d, ~a" (1+ (revision-index revision)) problem))
-      (values (page-drawing-marks drawing) (reverse (page-drawing-problems drawing))))))
+      (values (page-drawing-marks drawing) (reverse (page-drawing-problems drawing))
+              (page-drawing-spellings drawing)))))
 
 (defun marks-of (pdf revision page)
   "What PAGE draws in REVISION (PAGE-MARKS), kept to be used again while the

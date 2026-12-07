@@ -811,7 +811,9 @@ CHANGED (PDF dates without D:), TAIL written after its %%EOF."
   "The invoice signed in its first save, its /ByteRange covering it all but SHORT octets less; with
 FAKE-LINEARISED, a linearisation dictionary first whose /H names the unused stream 9 as its hint stream,
 though the file is no file prepared for the web; with RIGHTS, the signature one of usage rights (/UR3),
-as a form's publisher gives a reader's program the right to save it filled in; with CERTIFY, a
+as a form's publisher gives a reader's program the right to save it filled in, named by the catalogue's
+/Perms (RIGHTS :claimed: the signature says so of itself and /Perms does not name it; :field: a form
+field holds it too); with CERTIFY, a
 certification signature whose /P is CERTIFY; with UNSIGNED, the /ByteRange left as written before
 signing, all zeros."
   (let* ((placeholder "0000000000")
@@ -819,7 +821,16 @@ signing, all zeros."
                          (append (and fake-linearised
                                       (list '(10 . #.(concatenate 'string "<< /Linearized 1 /L 99999 /O 3 /E 0 /N 1 /T "
                                                                           "0 /H [HHHHHHHHHH 40] >>"))))
-                                     (butlast *pal-original-objects*)
+                                     (case rights
+                                       ((nil :claimed) '())
+                                       (:field (list '(1 . #.(concatenate 'string "<< /Type /Catalog /Pages 2 0 R "
+                                                                          "/Perms << /UR3 8 0 R >> /AcroForm << "
+                                                                          "/Fields [11 0 R] >> >>"))
+                                                     '(11 . "<< /FT /Sig /T (Rights) /V 8 0 R >>")))
+                                       (t (list '(1 . "<< /Type /Catalog /Pages 2 0 R /Perms << /UR3 8 0 R >> >>"))))
+                                     (if (member rights '(nil :claimed))
+                                         (butlast *pal-original-objects*)
+                                         (rest (butlast *pal-original-objects*)))
                                      (list '(6 . "<< /Producer (Kea Writer 1.0) >>")
                                            (cons 8
                                                  (format nil
@@ -2907,7 +2918,11 @@ file that was last changed at the universal time CHANGED."
       (true later "~s" (mapcar #'palimpsest::finding-words findings))
       (when later
         (pal-has (palimpsest::finding-words later) "after the document was made")
-        (pal-has (format nil "~{~a~%~}" (palimpsest::finding-evidence later)) "CreationDate"))))
+        (pal-has (format nil "~{~a~%~}" (palimpsest::finding-evidence later)) "CreationDate")
+        ;; the text set in the font put in later is named with its place
+        (pal-has (format nil "~{~a~%~}" (palimpsest::finding-details later))
+                 "page 1, set in it: text \"Invoice for Kea Builders\" at x 72, y 700")
+        (is equal '(1) (palimpsest::finding-pages later)))))
   (multiple-value-bind (pdf accounts findings) (pal-read (pal-embedded (encode-universal-time 0 0 12 3 3 2025 0)))
     (declare (ignore pdf accounts))
     (false (pal-finding findings nil "kept in the file was last changed"))))
@@ -14246,3 +14261,134 @@ the comment under its first line the octets COMMENT."
     (false (pal-finding findings nil "check fails") "~s" (mapcar #'palimpsest::finding-words findings)))
   (true (palimpsest::modulus-11-p "2345676"))
   (false (palimpsest::modulus-11-p "2345677")))
+
+;;; Pages written anew, and signatures over another layout
+
+(defun pal-spelled-pages (strings &key (producer "Kea Writer") (font "Helvetica") own-fonts)
+  "A PDF of one page for each of STRINGS, a list of the strings the page shows as they are written (with
+their brackets), each on a line of its own; the pages share the font FONT, or with OWN-FONTS have each a
+font object of its own, and the file names PRODUCER."
+  (let ((count (length strings)))
+    (pal-save #() (append (list '(1 . "<< /Type /Catalog /Pages 2 0 R >>")
+                                (cons 2 (format nil "<< /Type /Pages /Kids [~{~d 0 R~^ ~}] /Count ~d >>"
+                                                (loop for k below count collect (+ 10 (* 3 k))) count))
+                                (cons 5 (format nil "<< /Type /Font /Subtype /Type1 /BaseFont /~a >>" font))
+                                (cons 6 (format nil "<< /Producer (~a) >>" producer)))
+                          (loop for page in strings for k from 0
+                                collect (cons (+ 10 (* 3 k))
+                                              (format nil "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] ~
+                                                           /Resources << /Font << /F1 ~d 0 R >> >> /Contents ~d 0 R >>"
+                                                      (if own-fonts (+ 12 (* 3 k)) 5) (+ 11 (* 3 k))))
+                                collect (list (+ 11 (* 3 k)) :stream ""
+                                              (format nil "BT /F1 10 Tf 72 720 Td~{ ~a Tj 0 -12 Td~} ET" page))
+                                when own-fonts
+                                  collect (cons (+ 12 (* 3 k))
+                                                (format nil "<< /Type /Font /Subtype /Type1 /BaseFont /~a >>"
+                                                        font)))))))
+
+(define-test (palimpsest palimpsest-string-spelled-by-rule)
+  ;; how a string is spelled when a content stream is written anew: hex for an octet under 24 or too many
+  ;; unprintable, else a literal with short escapes and three-digit octal
+  (flet ((end (written &rest octets)
+           (palimpsest::spelled-anew-end (pal-octets written) 0 (coerce octets '(vector (unsigned-byte 8))))))
+    (is eql 6 (end "(a\\(b)" 97 40 98))
+    (is eql 4 (end "(\\n)" 10))
+    (is eql 4 (end "<01>" 1))
+    (false (end "(\\001)" 1))
+    (is eql 4 (end "<c8>" 200))
+    (false (end "<C8>" 200))
+    (is eql 12 (end "(abcde\\177f)" 97 98 99 100 101 127 102))
+    (false (end "<616263>" 97 98 99))
+    (false (end "(a\\050b)" 97 40 98))
+    (is equal '(0 1 2 3) (mapcar (lambda (octets) (palimpsest::string-spelling-class (coerce octets 'vector)))
+                                 '((97 98) (97 40) (1 2) (1 171))))))
+
+(define-test (palimpsest palimpsest-pages-written-anew)
+  (let ((own (loop for k below 12 collect (format nil "(Row ~d \\050net\\051)" k)))
+        (anew (loop for k below 12 collect (format nil "(Row ~d \\(net\\))" k))))
+    (flet ((findings (&rest arguments)
+             (let ((pdf (palimpsest::read-pdf (apply #'pal-spelled-pages arguments))))
+               (palimpsest::check-pages-written-anew pdf (palimpsest::last-revision pdf)))))
+      ;; one page spelled by the rule beside a page of the same font spelled its maker's way: named
+      (let ((found (findings (list own anew))))
+        (is = 1 (length found))
+        (is eq :look (palimpsest::finding-strength (first found)))
+        (pal-has (palimpsest::finding-words (first found)) "The text of page 2 is written as qpdf writes")
+        (pal-has (palimpsest::finding-words (first found)) "where page 1 of the same making spells")
+        (is equal '(2) (palimpsest::finding-pages (first found))))
+      ;; every page the maker's way, every page by the rule with no maker known, pages sharing no font,
+      ;; and too few strings to tell: nothing
+      (false (findings (list own own)))
+      (false (findings (list anew anew)))
+      (false (findings (list own anew) :own-fonts t))
+      (false (findings (list own (subseq anew 0 5))))
+      ;; a file naming LibreOffice, its subsets tagged by number: hex in capitals is its own, small letters
+      ;; and literals are not
+      (let ((capitals (loop for k below 10 collect (format nil "<1A2B~2,'0X>" k)))
+            (small (loop for k below 10 collect (format nil "<1a2b~(~2,'0x~)>" k))))
+        (false (findings (list capitals) :producer "LibreOffice 7.4" :font "BAAAAA+LiberationSans"))
+        (let ((found (findings (list small) :producer "LibreOffice 7.4" :font "BAAAAA+LiberationSans")))
+          (is = 1 (length found))
+          (pal-has (palimpsest::finding-words (first found)) "LibreOffice 7.4, named as the file's producer"))
+        (false (findings (list small) :producer "LibreOffice 7.4" :font "XKQZPW+LiberationSans"))
+        (false (findings (list small) :font "BAAAAA+LiberationSans"))))))
+
+(define-test (palimpsest palimpsest-rights-signature-over-another-layout)
+  ;; a usage rights signature whose /ByteRange fits nothing in the file, as after a program wrote the file
+  ;; again: for the record, never strong; an approval signature in the same state stays strong
+  (flet ((moved (signed)
+           (let* ((at (+ (search (pal-octets "/ByteRange [0 ") signed) 14))
+                  (gap (parse-integer (map 'string #'code-char (subseq signed at (+ at 10))))))
+             (nth-value 2 (pal-read (pal-replace signed (format nil "~10,'0d" gap)
+                                                 (format nil "~10,'0d" (- gap 7))))))))
+    (let ((findings (moved (pal-signed :rights t :short 10))))
+      (true (pal-finding findings :record "was made over another layout of the file"))
+      (false (pal-finding findings :strong "") "~s" (mapcar #'palimpsest::finding-words findings)))
+    (let ((findings (moved (pal-signed :short 10))))
+      (true (pal-finding findings :strong "stops short"))
+      (true (pal-finding findings :strong "leaves out more than its own value")))
+    ;; usage rights whose range leaves out its own /Contents and stops short were made over this layout
+    (true (pal-finding (nth-value 2 (pal-read (pal-signed :rights t :short 10))) :strong "stops short"))
+    ;; a signature that only says it is usage rights, the catalogue's /Perms not naming it, or a form field
+    ;; holding it: an approval signature relabelled keeps its strong findings
+    (dolist (signed (list (pal-signed :rights :claimed :short 10) (pal-signed :rights :field :short 10)))
+      (let ((findings (moved signed)))
+        (false (pal-finding findings :record "was made over another layout of the file"))
+        (true (pal-finding findings :strong "stops short"))
+        (true (pal-finding findings :strong "leaves out more than its own value"))))))
+
+(define-test (palimpsest palimpsest-object-written-twice)
+  ;; an object written twice in one save. A bookmark whose later copy only adds its links: for the record,
+  ;; and the earlier copy is no object hidden from the index. A later copy that says otherwise, or adds
+  ;; another key, and any object that is no bookmark: worth a look
+  (flet ((findings (objects)
+           (nth-value 2 (pal-read
+                         (pal-save #() (append (list '(1 . "<< /Type /Catalog /Pages 2 0 R /Outlines 10 0 R >>"))
+                                               (rest (butlast *pal-original-objects*))
+                                               (list '(6 . "<< /Producer (Kea Writer 1.0) >>")
+                                                     '(10 . "<< /Type /Outlines /First 9 0 R /Last 11 0 R >>")
+                                                     '(11 . "<< /Title (Terms) /Parent 10 0 R /Prev 9 0 R >>"))
+                                               objects)))))
+         (twice-look-p (found)
+           (and (pal-finding found :look "writes 1 object twice")
+                (pal-finding found :look "listed by no cross-reference section")
+                t)))
+    (let ((added (findings '((9 . "<< /Title (Totals) /Parent 10 0 R >>")
+                             (9 . "<< /Title (Totals) /Next 11 0 R /Parent 10 0 R >>")))))
+      (true (pal-finding added :record "writes 1 object twice") "~s" (mapcar #'palimpsest::finding-words added))
+      (false (pal-finding added :look "writes 1 object twice"))
+      (false (pal-finding added :look "listed by no cross-reference section")))
+    ;; the bookmark's title changed, or an action added to it
+    (true (twice-look-p (findings '((9 . "<< /Title (Totals) /Parent 10 0 R >>")
+                                    (9 . "<< /Title (Total) /Next 11 0 R /Parent 10 0 R >>")))))
+    (true (twice-look-p (findings '((9 . "<< /Title (Totals) /Next 11 0 R /Parent 10 0 R >>")
+                                    (9 . "<< /Title (Totals) /Next 11 0 R /Parent 10 0 R /A 3 0 R >>")))))
+    ;; a page written again turned half round, and one given a white square laid over it: no bookmarks
+    (let ((page #.(concatenate 'string "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font "
+                                       "<< /F1 5 0 R >> >> /Contents 4 0 R")))
+      (true (twice-look-p (findings (list '(9 . "<< /Title (Totals) /Next 11 0 R /Parent 10 0 R >>")
+                                          (cons 3 (format nil "~a /Rotate 180 >>" page))))))
+      (true (twice-look-p (findings (list '(9 . "<< /Title (Totals) /Next 11 0 R /Parent 10 0 R >>")
+                                          (cons 3 (format nil "~a /Annots [12 0 R] >>" page))
+                                          '(12 . #.(concatenate 'string "<< /Type /Annot /Subtype /Square /Rect "
+                                                                        "[60 690 300 720] /IC [1 1 1] >>")))))))))

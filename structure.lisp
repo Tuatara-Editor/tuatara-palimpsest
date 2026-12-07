@@ -310,7 +310,10 @@ together: an object or cross-reference stream, a linearisation dictionary."
         (pdf-get value "/Linearized"))))
 
 (defun check-leftovers (pdf)
-  "Objects the document no longer uses, and objects written that no cross-reference section lists."
+  "Objects the document no longer uses, and objects written that no
+cross-reference section lists; the earlier copy of an outline item that the
+listed copy of its number only adds links to (COPY-ADDED-TO-P) is not one of
+them."
   (let* ((last (last-revision pdf))
          (reach (reachable pdf last))
          ;; a hint stream is reached by no reference, only by where /H says it is
@@ -335,6 +338,13 @@ together: an object or cross-reference stream, a linearisation dictionary."
          (unlisted (unless (some (lambda (r) (eq (revision-xref-kind r) :none)) (pdf-revisions pdf))
                      (remove-if (lambda (o) (or (gethash (cons (pdf-indirect-get o :number) (pdf-indirect-get o :at))
                                                          listed)
+                                                ;; an earlier copy the listed one only adds to: CHECK-TWICE says it
+                                                (let* ((save (revision-of-offset pdf (pdf-indirect-get o :at)))
+                                                       (shown (and save (revision-object
+                                                                         pdf save (pdf-indirect-get o :number)))))
+                                                  (and shown (not (eq shown o))
+                                                       (< (pdf-indirect-get o :at) (pdf-indirect-get shown :at))
+                                                       (copy-added-to-p pdf save o shown)))
                                                 (name-p (pdf-get (pdf-indirect-get o :value) "/Type") "/XRef")
                                                 (pdf-get (pdf-indirect-get o :value) "/Linearized")))
                                 (coerce (pdf-found pdf) 'list))))
@@ -371,8 +381,56 @@ together: an object or cross-reference stream, a linearisation dictionary."
             out))
     out))
 
+(defparameter *outline-links* '("/Next" "/Prev" "/First" "/Last" "/Count" "/Parent")
+  "The keys by which the items of a document's outline (its bookmarks) name
+one another: what a program may add to an item it wrote before it knew the
+items around it (COPY-ADDED-TO-P).")
+
+(defun outline-numbers (pdf revision)
+  "A table of the numbers of the objects that are items of REVISION's outline:
+those reached from the catalogue's /Outlines by /First and /Next, 100,000 at
+most. Worked out once for each revision."
+  (let ((kept (kept-for-pdf (pdf :outline-numbers) (make-hash-table))))
+    (or (gethash (revision-index revision) kept)
+        (setf (gethash (revision-index revision) kept)
+              (let ((numbers (make-hash-table)) (budget 100000)
+                    (waiting (list (pdf-get (catalogue pdf revision) "/Outlines"))))
+                (loop while (and waiting (plusp budget))
+                      do (let* ((value (pop waiting)) (number (pdf-ref-p value)))
+                           (when (and number (not (gethash number numbers)))
+                             (decf budget)
+                             (setf (gethash number numbers) t)
+                             (let ((item (deref pdf revision value)))
+                               (when (pdf-dictionary-p item)
+                                 (push (pdf-get item "/Next") waiting)
+                                 (push (pdf-get item "/First") waiting))))))
+                ;; the root of the outline is no item
+                (let ((root (pdf-ref-p (pdf-get (catalogue pdf revision) "/Outlines"))))
+                  (when root (remhash root numbers)))
+                numbers)))))
+
+(defun copy-added-to-p (pdf revision earlier later)
+  "True when LATER, an object written again under EARLIER's number in
+REVISION, is an item of the document's outline (OUTLINE-NUMBERS) that says
+all EARLIER says and adds only links to other items (*OUTLINE-LINKS*): both
+are dictionaries without a stream, and every key of EARLIER has the same
+value in LATER. Such an earlier copy hides nothing; pdftk, joining the
+bookmarks of two files, writes each before it knows the one after it, then
+again. An object of any other kind, or one given any other key, is not
+taken so."
+  (let ((a (pdf-indirect-get earlier :value)) (b (pdf-indirect-get later :value)))
+    (and (pdf-dictionary-p a) (pdf-dictionary-p b)
+         (not (pdf-indirect-get earlier :stream-start)) (not (pdf-indirect-get later :stream-start))
+         (gethash (pdf-indirect-get later :number) (outline-numbers pdf revision))
+         (loop for (key . value) in a
+               always (let ((kept (assoc key b :test #'equal))) (and kept (equal value (cdr kept)))))
+         (loop for (key) in b
+               always (or (assoc key a :test #'equal) (member key *outline-links* :test #'equal))))))
+
 (defun check-twice (pdf)
-  "Objects written twice within one save."
+  "Objects written twice within one save: worth a look, but for the record
+when each is an outline item whose later copy only adds its links to the
+earlier (COPY-ADDED-TO-P)."
   (loop with found = (pdf-found pdf)
         for revision across (pdf-revisions pdf)
         append (let ((seen (make-hash-table)) (twice '())
@@ -388,17 +446,26 @@ together: an object or cross-reference stream, a linearisation dictionary."
                                 (push (list (pdf-indirect-get o :number) earlier o) twice)
                                 (setf (gethash (pdf-indirect-get o :number) seen) o))))
                  (when twice
-                   (list (found :look (format nil "~@(~a~) writes ~d object~:p twice: the later copy is the one shown; ~
-                                                   written by hand or by a careless program."
-                                              (revision-name revision) (length twice))
-                                :rule "One save writes each object once."
-                                :revision (revision-index revision) :objects (mapcar #'first (reverse twice))
-                                :evidence (loop for (n a b) in (reverse twice) repeat 20
-                                                collect (format nil "object ~d at ~a and again at ~a"
-                                                                n
-                                                                (offset-words (pdf-indirect-get a :at))
-                                                                (offset-words (pdf-indirect-get b :at))))
-                                :method :structure-by-hand))))))
+                   (let ((added (every (lambda (pair) (copy-added-to-p pdf revision (second pair) (third pair)))
+                                       twice)))
+                     (list (found (if added :record :look)
+                                  (format nil "~@(~a~) writes ~d object~:p twice: the later copy is the one shown; ~
+                                               ~:[written by hand or by a careless program~;each is a bookmark whose ~
+                                               later copy says all the earlier says and adds only its links to the ~
+                                               bookmarks around it, as pdftk writes those of files it joins~]."
+                                          (revision-name revision) (length twice) added)
+                                  :rule (concatenate 'string "One save writes each object once. An item of the "
+                                                             "outline whose later copy keeps every key of the "
+                                                             "earlier and adds only /Next, /Prev, /First, /Last, "
+                                                             "/Count or /Parent hides nothing: pdftk writes the "
+                                                             "bookmarks of files it joins so.")
+                                  :revision (revision-index revision) :objects (mapcar #'first (reverse twice))
+                                  :evidence (loop for (n a b) in (reverse twice) repeat 20
+                                                  collect (format nil "object ~d at ~a and again at ~a"
+                                                                  n
+                                                                  (offset-words (pdf-indirect-get a :at))
+                                                                  (offset-words (pdf-indirect-get b :at))))
+                                  :method (unless added :structure-by-hand))))))))
 
 (defun tail-lines (octets start)
   "The lines of OCTETS from START to the end, as strings, blank lines left
