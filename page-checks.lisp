@@ -226,15 +226,15 @@ first, the objects drawing them. KEYS go to FOUND."
 characters on one line."
   (shorten-string (format nil "~{~a~^ ~}" (mapcar #'mark-text marks)) length :one-line t))
 
-(defun cover-cause (check shapes runs within parts framed counts angle size)
+(defun cover-cause (check shapes runs within parts framed counts orders angle size)
   "The honest cause the drawing shows for SHAPES covering RUNS, text drawn
-before them: :background or :turned for a panel over a watermark, told only
-in a file as its maker wrote it, :outlined, :labels, :stamp, :form or :map,
-told in any file; NIL for none, or when the shapes carry new text set in
-place of the old. WITHIN gives the marks within a shape, PARTS the parts of the runs
-hidden, FRAMED the page's text runs whose frames are known, COUNTS how many
-of them write each text (TEXT-COUNTS), ANGLE and SIZE their usual turn and
-size."
+before them: :background or :turned for a panel over a watermark, told only in a
+file as its maker wrote it, :outlined, :labels, :stamp, :form or :map, told in
+any file; NIL for none, or when the shapes carry new text set in place of the
+old. WITHIN gives the marks within a shape, PARTS the parts of the runs hidden,
+FRAMED the page's text runs whose frames are known, COUNTS how many of them
+write each text (TEXT-COUNTS) and ORDERS their RUN-ORDERS, ANGLE and SIZE
+their usual turn and size."
   (let ((pdf (page-check-pdf check)) (revision (page-check-revision check)) (marks (page-check-marks check))
         (hidden-parts (or parts (mapcar (lambda (run) (list run 0 1)) runs))))
     (flet ((later-text-p (s test)
@@ -245,16 +245,17 @@ size."
             ;; a panel over a watermark carries text of its own, as panels in documents do; told only for a file
             ;; as its maker wrote it, as a text box drawn as made is
             ((and (file-as-written-p pdf revision)
-                  (every (lambda (run) (background-run-p run framed angle size counts)) runs)
+                  (every (lambda (run) (background-run-p run framed angle size counts orders)) runs)
                   (every (lambda (s) (later-text-p s (lambda (m) (own-text-shows-p m s nil)))) shapes))
-             (if (every (lambda (run) (eq (background-run-p run framed angle size counts) :light)) runs)
+             (if (every (lambda (run) (eq (background-run-p run framed angle size counts orders) :light)) runs)
                  :background
                  :turned))
             ((some #'outline-shows-p shapes) :outlined)
             ((every (lambda (run) (some (lambda (s) (label-p run s marks)) shapes)) runs) :labels)
             ((every (lambda (run) (every (lambda (s) (stamp-p run s marks)) shapes)) runs) :stamp)
             ((every (lambda (s) (form-field-p runs s marks)) shapes) :form)
-            ((every (lambda (run) (every (lambda (s) (map-label-p run s marks framed counts)) shapes)) runs) :map)))))
+            ((every (lambda (run) (every (lambda (s) (map-label-p run s marks framed counts orders)) shapes)) runs)
+             :map)))))
 
 (defparameter *cover-cause-words*
   '((:background . "; the text beneath is a watermark or a background word, light and under all the page's text, ~
@@ -302,7 +303,8 @@ else worth a look."
   (let* ((pdf (page-check-pdf check)) (revision (page-check-revision check)) (page (page-check-page check))
          (p (page-check-number check))
          (framed (remove-if-not #'mark-frame (page-check-texts check)))
-         (counts (text-counts framed)))
+         (counts (text-counts framed))
+         (orders (run-orders framed counts)))
     (multiple-value-bind (entries within) (page-covers (page-check-marks check))
       (multiple-value-bind (angle size) (page-text-usual framed)
         (loop for (kind shapes runs part hidden) in entries
@@ -318,7 +320,7 @@ else worth a look."
                                      shapes))
                         ;; an honest cause the drawing itself shows none for a shape added later
                         (cause (and (not (or made later))
-                                    (cover-cause check shapes runs within parts framed counts angle size)))
+                                    (cover-cause check shapes runs within parts framed counts orders angle size)))
                         (strength (if (and (white-p* colour) (not made) (not cause)) :strong :look))
                         (why (cond (made (format nil "; drawn with the text as the file was made: a shape over text in ~
                                                       the program the document was written in, as a text box over a ~
@@ -330,7 +332,7 @@ else worth a look."
                                                                       :key (lambda (run)
                                                                              (nth-value 1 (background-run-p
                                                                                            run framed angle size
-                                                                                           counts))))))))
+                                                                                           counts orders))))))))
                                    (t "")))
                         (rule (cover-rule made cause kind)))
                    (if (eq kind :covered)
@@ -501,7 +503,7 @@ many times."
                      :evidence (loop for c in contents for w in written
                                      append (cons (format nil "content stream object ~d, written in revision ~d" c
                                                           (1+ w))
-                                                  (nth-value 0 (object-evidence pdf revision c))))
+                                                  (object-evidence pdf revision c)))
                      :method :laid-over)
               (page-check-findings check))))))
 
@@ -717,7 +719,7 @@ CHECK-UNSEEN-TEXT."
                      (let ((place (place-worth-changing (values (line-text line)))))
                        (dolist (m line) (setf (gethash m table) place))))))
          (place (lambda (m) (gethash m places))))
-    (flet ((line-text (line) (marks-text line 100)))
+    (flet ((line-words (line) (marks-text line 100)))
       (multiple-value-bind (one-by-one spaced retyped) (lines-set-apart shown lines)
         (when one-by-one
           (page-found check :look
@@ -727,7 +729,7 @@ CHECK-UNSEEN-TEXT."
                       (format nil "Programs draw a line of text in a few runs; a line drawn character by character ~
                                    where the rest is not was written another way.")
                       (apply #'append one-by-one)
-                      :details (mapcar #'line-text one-by-one) :method :retyped :kind :layout))
+                      :details (mapcar #'line-words one-by-one) :method :retyped :kind :layout))
         (when spaced
           (page-found check :look
                       (format nil "~:d line~:p on page ~d ~:*~:*~[~;is~:;are~] spaced oddly, ~:*~[~;its~:;their~] ~
@@ -736,7 +738,7 @@ CHECK-UNSEEN-TEXT."
                       (format nil "Characters set apart by moving the text on, nearly one by one, where the rest of ~
                                    the page is not, are how text is fitted into a gap.")
                       (apply #'append spaced)
-                      :details (mapcar #'line-text spaced) :method :fitted :kind :layout))
+                      :details (mapcar #'line-words spaced) :method :fitted :kind :layout))
         (let ((passing (remove-if-not (lambda (r) (figure-passes-p (first r) (find (first r) lines :test #'member)))
                                       retyped)))
           (loop for runs in (list passing (set-difference retyped passing :test #'eq))
@@ -913,18 +915,16 @@ another font on page after page."
                                                repeat 4 append e)))))))))
 
 (defun check-page-content (pdf revision page)
-  "The signs in what PAGE of REVISION draws: text covered by shapes,
-invisible, clipped away, outside the page, white or tiny text, content
-appended later, text drawn a character at a time or in a font of its own,
-figures placed unlike their font's widths, cells of a table set apart from
-their column, tagged text unlike what shows, a page that is one picture
-with text over it, words a chatbot leaves in text pasted from it, numbers
-whose check digit fails, totals that do not add up and dates later than the
-file. A picture covering
-85 % of the page or more is a scan, and invisible text over it the text
-recognition of it, for the record. Each check runs apart: one that fails on
-what the file holds adds that it could not finish and leaves the findings of
-the others standing."
+  "The signs in what PAGE of REVISION draws: text covered by shapes, invisible,
+clipped away, outside the page, white or tiny text, content appended later, text
+drawn a character at a time or in a font of its own, figures placed unlike their
+font's widths, cells of a table set apart from their column, tagged text unlike
+what shows, a page that is one picture with text over it, words a chatbot leaves
+in text pasted from it, numbers whose check digit fails, totals that do not add
+up and dates later than the file. A picture covering 85 % of the page or more is
+a scan, and invisible text over it the text recognition of it, for the record.
+Each check runs apart: one that fails on what the file holds adds that it could
+not finish and leaves the findings of the others standing."
   (job-check-stop)
   (let* ((marks (marks-of pdf revision page))
          (page-area (* (- (third (page-media page)) (first (page-media page)))
@@ -1070,7 +1070,7 @@ text, or two set the most alike."
 (defun numbered-tag-p (tag)
   "True when TAG, a font subset's six letters, is one a program gives that
 numbers its subsets from BAAAAA on, as LibreOffice and OpenOffice do
-(BAAAAA, CAAAAA ... ZAAAAA, ABAAAA): its last four letters are A. A tag of
+\(BAAAAA, CAAAAA ... ZAAAAA, ABAAAA): its last four letters are A. A tag of
 letters drawn at random is one in half a million times."
   (and (= (length tag) 6) (every (lambda (c) (char= c #\A)) (subseq tag 2))))
 
@@ -1211,9 +1211,8 @@ time zone than the document is not named."
                                           :rule (concatenate 'string "A program embeds a font as it writes the "
                                                                      "document, and many date the subset they make "
                                                                      "then; a font changed after the document's "
-                                                                     "creation date was "
-                                                                     "embedded by a later edit, or that date was set "
-                                                                     "back.")
+                                                                     "creation date was embedded by a later edit, or "
+                                                                     "that date was set back.")
                                           :revision (revision-index revision)
                                           :page (or (first shown) (1+ (page-index page)))
                                           :tally (and shown (list nil nil shown))
@@ -1222,11 +1221,8 @@ time zone than the document is not named."
                                           :evidence (append (let ((number (nth-value 1 (info-of pdf revision))))
                                                               (and number
                                                                    (key-evidence pdf revision number "/CreationDate")))
-                                                            (nth-value 0
-                                                                       (object-evidence
-                                                                         pdf
-                                                                         revision
-                                                                         (second (font-file font)))))
+                                                            (object-evidence pdf revision
+                                                                             (second (font-file font))))
                                           :method :font-added)
                                    out))))))))))
     (dolist (page (pages-of pdf revision))
@@ -1244,7 +1240,7 @@ time zone than the document is not named."
                  (loop for (font nil nil number) in (remove-duplicates uses :key #'fourth) repeat 6
                        when number
                        append (or (key-evidence pdf revision number "/BaseFont")
-                                  (nth-value 0 (object-evidence pdf revision number))))))
+                                  (object-evidence pdf revision number)))))
           (when (> (length subsets) 1)
             (let ((set-in (subsets-set-into-lines pdf revision base)))
               (push (found (if set-in :look :record)

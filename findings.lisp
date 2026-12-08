@@ -191,6 +191,18 @@ the rest."
 
 ;;; Evidence
 
+(defun capped-lines (lines most &optional (count (length lines)))
+  "The first MOST of LINES, strings, of COUNT in all, and a line saying how
+many more there are when there are."
+  (if (> count most)
+      (append (subseq lines 0 (min most (length lines))) (list (format nil "and ~:d more" (- count most))))
+      lines))
+
+(defun sentence-opening (text)
+  "TEXT with its first letter a capital, the rest as it is, to begin a
+sentence; an empty TEXT as it is."
+  (if (plusp (length text)) (concatenate 'string (string (char-upcase (char text 0))) (subseq text 1)) text))
+
 (defun offset-words (n)
   "N, an offset, in hex and in decimal: 0x0000012A (298)."
   (format nil "~a (~:d)" (hex-offset n) n))
@@ -215,10 +227,14 @@ not printable as a full stop, at most MOST of them."
 (defun octets-evidence (label octets start end &key decoded)
   "Lines of evidence for the octets of OCTETS from START below END, called
 LABEL: where they are (in the file, or with DECODED, in the decoded octets of
-the stream it names), in hex and as text."
-  (list (format nil "~a: ~:[at~;~:*in ~a, at~] ~a to ~a" label decoded (offset-words start) (offset-words end))
-        (format nil "  hex:  ~a" (hex-words octets start end))
-        (format nil "  text: ~a" (text-words octets start end))))
+the stream it names), in hex and as text; or that nothing is there, when
+START is past their end."
+  (let* ((n (length octets)) (from (max 0 (min start n))) (to (max from (min end n))))
+    (cons (format nil "~a: ~:[at~;~:*in ~a, at~] ~a to ~a" label decoded (offset-words start) (offset-words end))
+          (if (< from n)
+              (list (format nil "  hex:  ~a" (hex-words octets from to))
+                    (format nil "  text: ~a" (text-words octets from to)))
+              (list (format nil "  nothing there: past the end of the ~:[file~;decoded octets~]" decoded))))))
 
 (defun filter-names (object)
   "The filters of OBJECT's stream, in words."
@@ -342,7 +358,7 @@ steps to find them, as two values."
                                            :decoded (format nil "the decoded stream of object ~d" source))
                           (let ((colour (mark-colour-at mark)))
                             (and colour
-                                 (octets-evidence (format nil "The operator setting its colour")
+                                 (octets-evidence "The operator setting its colour"
                                                   data
                                                   (car colour)
                                                   (cdr colour)

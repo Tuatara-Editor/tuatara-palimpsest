@@ -27,8 +27,8 @@ background.
 ## What it needs
 
 - Tuatara 0.90.52 or later.
-- bubblewrap, ImageMagick and poppler, to read scanned pages and to draw
-  pages. Nothing else reads PDFs.
+- bubblewrap, ImageMagick (or GraphicsMagick) and poppler, to read scanned
+  pages and to draw pages. Nothing else reads PDFs.
 
 | System | Command |
 |---|---|
@@ -53,7 +53,7 @@ background.
 
 ## One-letter keys
 
-The package binds no key of one character. Chapter 10 of the manual gives the
+The package binds no key of one character. Chapter 2 of the manual gives the
 lines that bind them.
 
 ## On a machine without internet
@@ -63,8 +63,10 @@ On a machine with internet:
 
 ```sh
 git clone https://github.com/Tuatara-Editor/tuatara-palimpsest
-git -C tuatara-palimpsest verify-tag "$(git -C tuatara-palimpsest describe --tags --abbrev=0)"
+git -C tuatara-palimpsest verify-commit HEAD
 ```
+
+The second command checks who signed the last commit.
 
 Copy the directory to the other machine, for instance to
 `~/tuatara-packages/tuatara-palimpsest`, install bubblewrap, ImageMagick and

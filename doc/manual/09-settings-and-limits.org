@@ -81,14 +81,19 @@ These are not settings:
 - at most 64 cross-reference sections followed by =/Prev=;
 - at most 100,000 =%%EOF= lines outside streams read, 500 saves taken apart
   (=*palimpsest-most-revisions*=), the saves after the 499th read as one, the
-  file as it is now, and 5 saves inferred within streams compared with the save
-  holding them;
+  file as it is now (a signature over one of those saves is put on record, as
+  the saves after it cannot be compared), and 5 saves inferred within streams
+  compared with the save holding them;
 - at most 12 known-genuine files set beside the examined file, their habits
   read from their first 3 pages; figures set against each other across the
   first 50 pages of a document;
 - a scanned picture of more than 20,000 words is not read as a page of text,
   and one of more than 40,000 characters has none set beside others for copies;
-- at most 2,000 fingerprints read for cases (chapter 5);
+- at most 2,000 fingerprints read for cases (chapter 5), 200 traits of each;
+- fonts of one name set beside one another for their widths by kind of use (one
+  embedding with the same widths, written in one save), 50 kinds at most;
+- a finding of a scan's text layer lists 20 words over blank paper and 20 words
+  of ink without one, and how many more;
 - at most 100,000 segment headers of a JBIG2 stream.
 
 Past a bound the report says so, under =Not read=.
@@ -248,24 +253,24 @@ These bound what the checks of scanned pages and pictures can say.
   only. A date line written with figures alone (2017-11-20 on a line of its own)
   is not taken, as a due date set apart looks the same.
 - A signature or a stamp copied is found as a picture laid on whole, the same
-  pixels moved by whole pixels, or, made larger, smaller or turned, by the
-  grain of its paper where its source is in the file or among the files
-  compared. One scaled or turned whose paper is clipped white, whose source is
-  not at hand, or which was lifted from a scan of another resolution is missed;
-  so may one be that is laid at its source's place on another copy of one
-  printed form at the same size, turned under a degree, where the form's own
-  words lie over each other as one sheet's do, and so are two marks copied
-  together to a place where the two pages share little else, which move as
-  one sheet's marks do. On paper clipped white there is no grain to ask, and after a JPEG of
-  quality 75 a stamp's little paper keeps only some of it.
-  One printed and scanned again, laid over other ink (a line, a
-  word) so that its mark joins that ink or is cut where words are taken out, or
-  on a page kept as JBIG2 or drawn by a program, is missed; so is one smaller
-  than twice the type, one copied into the same row or column of its page, and
-  one on pages saved as JPEGs of quality 50 or worse. After a JPEG save the rule
-  is looser, and two scans of one print (a facsimile signature a program prints,
-  a stamp pressed by a machine) whose pixels happen to fall on its strokes
-  within a tenth of a pixel, unturned, come as alike as a copy and are named.
+  pixels moved by whole pixels, or, made larger, smaller or turned, by the grain
+  of its paper where its source is in the file or among the files compared. One
+  scaled or turned whose paper is clipped white, whose source is not at hand, or
+  which was lifted from a scan of another resolution is missed; so may one be
+  that is laid at its source's place on another copy of one printed form at the
+  same size, turned under a degree, where the form's own words lie over each
+  other as one sheet's do, and so are two marks copied together to a place where
+  the two pages share little else, which move as one sheet's marks do. On paper
+  clipped white there is no grain to ask, and after a JPEG of quality 75 a
+  stamp's little paper keeps only some of it. One printed and scanned again,
+  laid over other ink (a line, a word) so that its mark joins that ink or is cut
+  where words are taken out, or on a page kept as JBIG2 or drawn by a program,
+  is missed; so is one smaller than twice the type, one copied into the same row
+  or column of its page, and one on pages saved as JPEGs of quality 50 or worse.
+  After a JPEG save the rule is looser, and two scans of one print (a facsimile
+  signature a program prints, a stamp pressed by a machine) whose pixels happen
+  to fall on its strokes within a tenth of a pixel, unturned, come as alike as a
+  copy and are named.
 - A page printed and scanned again defeats the signs read in its pixels. The
   printer and the scanner lay new ink, grain, edges and JPEG blocks over the
   whole page, the forged parts and the rest alike, so copied characters, retyped

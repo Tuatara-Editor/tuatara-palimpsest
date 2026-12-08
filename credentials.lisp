@@ -874,8 +874,8 @@ EVIDENCE are given to each."
                               (and (> (length credentials) *credentials-detailed*)
                                    (list (format nil "and ~:d manifests more"
                                                  (- (length credentials) *credentials-detailed*))))
-                              (mapcar (lambda (f) (format nil "~a~a" (char-upcase (char f 0)) (subseq f 1))) facts)))
-         (opening (format nil "~a~a" (char-upcase (char what 0)) (subseq what 1)))
+                              (mapcar #'sentence-opening facts)))
+         (opening (sentence-opening what))
          (out '()))
     (flet ((add (strength words rule &optional method)
              (push (found strength words :rule rule :details all-details :revision revision :page page
@@ -963,7 +963,7 @@ store."
 far as they hold what it says of itself: the segments before its picture
 data, read 64 KB at first and sixteen times more each time those run past
 what was read, to *CREDENTIALS-STORE-MOST*; the whole stream when shorter."
-  (loop for most = 65536 then (* most 16)
+  (loop for most = (min 65536 *credentials-store-most*) then (min (* most 16) *credentials-store-most*)
         for head = (raw-stream pdf object most)
         for last = 2
         do (when (or (null head) (< (length head) most) (>= most *credentials-store-most*)) (return head))
@@ -974,7 +974,7 @@ what was read, to *CREDENTIALS-STORE-MOST*; the whole stream when shorter."
   "The JPEG pictures REVISION of PDF draws, each (MARK PAGE) as PICTURES-OF
 gives them: those whose last filter is a JPEG's."
   (loop for entry in (pictures-of pdf revision)
-        for filters = (mapcar #'car (pdf-stream-filters (mark-actual (first entry))))
+        for filters = (mapcar #'car (pdf-stream-filters (mark-dict (first entry))))
         when (and filters (jpeg-filter-p (car (last filters))))
           collect entry))
 
@@ -985,7 +985,7 @@ before the JPEG's undone, when it has any; NIL when its object is not
 there."
   (let ((object (revision-object pdf revision (mark-object mark))))
     (and object
-         (if (rest (pdf-stream-filters (mark-actual mark))) (stream-data pdf object) (jpeg-head pdf object)))))
+         (if (rest (pdf-stream-filters (mark-dict mark))) (stream-data pdf object) (jpeg-head pdf object)))))
 
 (defun pdf-picture-making (pdf revision)
   "The findings on what the JPEG pictures REVISION of PDF draws say of how
@@ -1001,7 +1001,7 @@ they were made, each picture's own (MAKING-FINDINGS)."
                        (generator-marks (picture-fields (handler-case (octets-metadata data :jpeg)
                                                           ((or error storage-condition) () '())))
                                         :credentials credentials)
-                     (let ((width (pdf-get (mark-actual m) "/Width")) (height (pdf-get (mark-actual m) "/Height")))
+                     (let ((width (pdf-get (mark-dict m) "/Width")) (height (pdf-get (mark-dict m) "/Height")))
                        (setf out (append (reverse (making-findings
                                                    (format nil "the picture ~a (object ~d) on page ~d"
                                                            (mark-text m) (mark-object m) (1+ (page-index page)))
@@ -1010,8 +1010,7 @@ they were made, each picture's own (MAKING-FINDINGS)."
                                                    :revision (revision-index revision)
                                                    :page (1+ (page-index page))
                                                    :objects (list (mark-object m))
-                                                   :evidence (nth-value 0 (object-evidence pdf revision
-                                                                                           (mark-object m)))))
+                                                   :evidence (object-evidence pdf revision (mark-object m))))
                                          out))))))))
     (nreverse out)))
 
@@ -1022,7 +1021,7 @@ XMP, and the JPEG pictures' own credentials and marks (MAKING-FINDINGS)."
   (append (loop for (credentials number) in (pdf-credential-stores pdf revision)
                 append (making-findings "the PDF" credentials '() '()
                                         :revision (revision-index revision) :objects (list number)
-                                        :evidence (nth-value 0 (object-evidence pdf revision number))))
+                                        :evidence (object-evidence pdf revision number)))
           (multiple-value-bind (fields tree number) (xmp-of pdf revision)
             (declare (ignore tree))
             (multiple-value-bind (marks facts) (generator-marks (loop for (name . value) in fields

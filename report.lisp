@@ -159,10 +159,9 @@ shut in (EXAMINE-SHUT-IN), and the report made from what that sent back
     (setf (analysis-shown analysis) (multiple-value-list (pieces-text (shown-pieces analysis)))
           (palimpsest-job-analysis job) analysis)))
 
-(defun octets-picture-kind (octets)
-  "The kind of picture file OCTETS begin as, a key of *PICTURE-KINDS*, or NIL
-for any other file."
-  (car (assoc (nth-value 1 (octets-kind (subseq octets 0 (min (length octets) +binary-sample+)))) *picture-kinds*)))
+(defun sha256-hex-p (value)
+  "True when VALUE is a SHA-256 sum written in hex: a string of 64 hex digits."
+  (and (stringp value) (= 64 (length value)) (every (lambda (c) (digit-char-p c 16)) value)))
 
 (defun examine-file (path directory &key place references)
   "Examine the file at PATH as the work shut in does: read whole and those
@@ -245,8 +244,7 @@ directory."
       (declare (ignore more))
       (let ((directory (analysis-directory analysis)))
         (setf (analysis-size analysis) (and (integerp size) (<= 0 size) size)
-              (analysis-sha256 analysis) (and (stringp sum) (= 64 (length sum))
-                                              (every (lambda (c) (digit-char-p c 16)) sum) sum)
+              (analysis-sha256 analysis) (and (sha256-hex-p sum) sum)
               (analysis-picture analysis) (and (stringp kind)
                                                (car (find kind *picture-kinds*
                                                           :key (lambda (entry) (symbol-name (car entry)))
@@ -261,7 +259,7 @@ directory."
                               (declare (ignore more))
                               (let ((file (path-join directory (format nil "revision-~d.pdf" k)))
                                     (log (path-join directory (format nil "revision-~d.log" k))))
-                                (if (and (stringp sum) (= 64 (length sum)) (every (lambda (c) (digit-char-p c 16)) sum)
+                                (if (and (sha256-hex-p sum)
                                          (eq :regular (path-kind file :follow nil))
                                          (eq :regular (path-kind log :follow nil)))
                                     (list file log sum)
@@ -269,9 +267,7 @@ directory."
               (analysis-fingerprint analysis)
               (loop for entry in (and (listp traits) traits)
                     for (name value) = (and (listp entry) entry)
-                    for kind = (and (stringp name)
-                                    (car (find name *trait-weights* :key (lambda (weight) (symbol-name (car weight)))
-                                                                    :test #'string-equal)))
+                    for kind = (and (stringp name) (trait-kind-named name))
                     when (and kind (stringp value)) collect (list kind (words value)))
               (analysis-pieces analysis)
               (data-pieces (and (listp pieces) pieces) directory (lambda (action) (report-action analysis action)))
@@ -1122,14 +1118,22 @@ there yet; returns its SHA-256."
 (define-command palimpsest-write-report (:cursors :once)
   "Write the report as text to a file asked for, NAME-revision-report.txt
 offered in the directory last saved to, else in the home directory; never beside
-the PDF examined nor in the package's own directory, nothing written over. Says
-its SHA-256."
+the PDF examined nor in the package's own directory, nothing written over. It
+is written in the background, and its SHA-256 said once it is."
   (let ((analysis (buffer-local (current-buffer) 'analysis)))
     (if (null analysis)
         (message "The report is not ready yet")
         (let ((target (ask-write-target analysis "Write the report to: " (report-file-name analysis))))
           (when target
-            (message "Wrote the report to ~a, SHA-256 ~a" (abbreviated-path target) (write-report analysis target)))))))
+            (start-job-thread (make-palimpsest-write-job
+                               (current-buffer) "Writing the report" (format nil "Writing the report to ~a" target)
+                               "write the report" "a part of it may have been written" "The report was not written"
+                               (lambda (job)
+                                 (message "Wrote the report to ~a, SHA-256 ~a" (abbreviated-path target)
+                                          (palimpsest-write-job-result job))))
+                              (lambda (job)
+                                (setf (palimpsest-write-job-result job) (write-report analysis target)))
+                              :name "tuatara palimpsest report"))))))
 
 ;;; One revision, to show
 
@@ -1440,7 +1444,7 @@ it, on point's line; NIL when there is none."
          (line (buffer-line-text buffer start))
          (column (length (buffer-string buffer :start start :end point)))
          (before nil))
-    (cl-ppcre:do-scans (s e rs re "\\d+" line nil :start (max 0 (min (length line) (- column 6))))
+    (cl-ppcre:do-scans (s e rs re "\\d+" line nil)
       (declare (ignore rs re))
       (cond ((> s column) (return))
             ((< column e) (return-from number-at-point (parse-integer line :start s :end e)))

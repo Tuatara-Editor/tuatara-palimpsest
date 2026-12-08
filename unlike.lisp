@@ -260,40 +260,40 @@ rule or a mark across the page, not a word.")
   "The fewest words one under another that make a column set apart
 together (COLUMNS-UNLIKE).")
 
+(declaim (inline middle-skipping))
+(defun middle-skipping (sorted first second &optional (count (length sorted)) (even :upper))
+  "The middle of the first COUNT of SORTED, a vector of numbers from the
+least, as MEDIAN-OF finds it with EVEN (:upper, the upper of the two middle
+ones of an even count, or :mean, halfway between them), the values at the
+places FIRST and SECOND left out (either NIL for none): read by place,
+nothing copied. NIL when nothing is left."
+  (declare (type vector sorted) (type fixnum count))
+  (let ((left (- count (if first 1 0) (if (and second (not (eql second first))) 1 0))))
+    (when (plusp left)
+      (let ((low (if (and first second) (min first second) (or first second)))
+            (high (and first second (/= first second) (max first second))))
+        ;; the Ath of those kept: each place left out at or before it moves it one on
+        (flet ((kept (at)
+                 (declare (type fixnum at))
+                 (when (and low (<= low at)) (incf at))
+                 (when (and high (<= high at)) (incf at))
+                 (aref sorted at)))
+          (if (and (eq even :mean) (evenp left))
+              (/ (+ (kept (1- (floor left 2))) (kept (floor left 2))) 2)
+              (kept (floor left 2))))))))
+
 (defun middles-leaving-out (values)
   "For each of VALUES, a vector of numbers, the middle of the others as
 MEDIAN-OF finds it with EVEN :mean (halfway between the two middle ones),
-as a vector: the values sorted once, each one's left out by its place."
+as a vector: the values sorted once, each one's left out by its place
+\(MIDDLE-SKIPPING)."
   (let* ((n (length values))
          (order (sort (let ((v (make-array n))) (dotimes (i n v) (setf (svref v i) i))) #'<
                       :key (lambda (i) (elt values i))))
          (sorted (map 'vector (lambda (i) (elt values i)) order))
          (out (make-array n)))
-    (flet ((kept (k skip) (svref sorted (if (< k skip) k (1+ k)))))
-      (dotimes (place n out)
-        (let ((c (1- n)))
-          (setf (svref out (svref order place))
-                (cond ((<= c 0) nil)
-                      ((oddp c) (kept (floor c 2) place))
-                      (t (/ (+ (kept (1- (floor c 2)) place) (kept (floor c 2) place)) 2)))))))))
-
-(declaim (inline middle-skipping))
-(defun middle-skipping (sorted first second &optional (count (length sorted)))
-  "The middle of the first COUNT of SORTED, a vector of numbers from the
-least, as MEDIAN-OF finds it, the values at the places FIRST and SECOND
-left out (either NIL for none): read by place, nothing copied. NIL when
-nothing is left."
-  (declare (type (simple-array double-float (*)) sorted) (type fixnum count))
-  (let ((left (- count (if first 1 0) (if (and second (not (eql second first))) 1 0))))
-    (when (plusp left)
-      ;; the (floor left 2)th of those kept: each place left out at or before it moves it one on
-      (let ((at (floor left 2))
-            (low (if (and first second) (min first second) (or first second)))
-            (high (and first second (/= first second) (max first second))))
-        (declare (type fixnum at))
-        (when (and low (<= low at)) (incf at))
-        (when (and high (<= high at)) (incf at))
-        (aref sorted at)))))
+    (dotimes (place n out)
+      (setf (svref out (svref order place)) (middle-skipping sorted place nil n :mean)))))
 
 (defun page-trend (lines value usable)
   "How far, by VALUE (a function of a word), the lines of LINES (from
@@ -1615,9 +1615,10 @@ together are added (WITH-COLUMNS).
 OWN is how far the word's baseline is from its line's, in pixels, or how far
 it is turned, in degrees, its USUAL 0; for the others, its own measure, and
 USUAL what it is set beside. After them a way keeps the block of lines the
-word is set apart with, or :pair, and then, when there are any, the words of
-its line that stand apart where it does not (OTHERS-APART). NIL for a page of
-fewer than 12 words."
+word is set apart with (a list), :pair, :row for a word alone on its line set
+beside its row, or NIL; then the words of its line that stand apart where it
+does not (OTHERS-APART), or NIL; and, for a character off its line
+\(CHARACTERS-UNLIKE), the GLYPH. NIL for a page of fewer than 12 words."
   (when (>= (length words) 12)
     (let* ((tall (median-of (mapcar (lambda (w) (- (word-box-y1 w) (word-box-y0 w))) words)))
            (lines (scan-lines (remove-if (lambda (w) (< (* 2 (- (word-box-y1 w) (word-box-y0 w))) tall)) words)))
@@ -1765,13 +1766,13 @@ pixel from their middle, gives none."
                               collect (cons g fall))))
           (when (>= (length falls) *character-prints-least*)
             (let* ((sorted (coerce (sort falls #'< :key #'cdr) 'simple-vector))
+                   (amounts (map 'simple-vector #'cdr sorted))
                    (n (length sorted))
-                   (middle (cdr (svref sorted (floor n 2))))
-                   ;; the middle of the others, its own left out: the upper middle of N - 1 falls
-                   (k (floor (1- n) 2)))
-              (when (<= (median-of (map 'list (lambda (p) (abs (- (cdr p) middle))) sorted)) 1)
+                   (middle (svref amounts (floor n 2))))
+              (when (<= (median-of (map 'list (lambda (a) (abs (- a middle))) amounts)) 1)
+                ;; the middle of the others, its own left out
                 (dotimes (rank n)
-                  (setf (gethash (car (svref sorted rank)) out) (cdr (svref sorted (if (< k rank) k (1+ k))))))))))))))
+                  (setf (gethash (car (svref sorted rank)) out) (middle-skipping amounts rank nil n)))))))))))
 
 (defun character-offsets (scan &optional (aside (constantly nil)))
   "How far the foot of each character of SCAN (a SCAN-PICTURE) lies from
@@ -1835,16 +1836,15 @@ roughly."
 
 (defun characters-unlike (scan)
   "The characters of SCAN (a SCAN-PICTURE) whose feet lie off the line their
-neighbours stand on (CHARACTER-OFFSETS), each (WORD (:CHARACTER OFF 0 WORDS
-GLYPH)) as UNLIKE-WORDS gives its words: GLYPH, the character, in WORD, OFF
-how far its foot lies below that line (above, when less than 0), in pixels,
-and WORDS how it is said (*SCAN-MEASURES*). It is named when OFF is the
-least of :CHARACTER in *SCAN-MEASURES* or more, and its multiple of the
-middle of how far the page's characters lie from theirs (a sixth of the
-least at least); the page must hold ten such characters. A word with more
-than one is given the furthest by its multiple. The words SCAN's words
-unlike the rest already set apart by where they sit (:OFFSET, :TURN) are set
-aside (CHARACTER-OFFSETS)."
+neighbours stand on (CHARACTER-OFFSETS), each (WORD (:CHARACTER OFF 0 WORDS NIL
+NIL GLYPH)) as UNLIKE-WORDS gives its words: GLYPH, the character, in WORD, OFF
+how far its foot lies below that line (above, when less than 0), in pixels, and
+WORDS how it is said (*SCAN-MEASURES*). It is named when OFF is the least of
+:CHARACTER in *SCAN-MEASURES* or more, and its multiple of the middle of how far
+the page's characters lie from theirs (a sixth of the least at least); the page
+must hold ten such characters. A word with more than one is given the furthest
+by its multiple. The words SCAN's words unlike the rest already set apart by
+where they sit (:OFFSET, :TURN) are set aside (CHARACTER-OFFSETS)."
   (destructuring-bind (key measure least times words fewer more) (assoc :character *scan-measures*)
     (declare (ignore measure words))
     (let ((offs (character-offsets
@@ -1862,7 +1862,7 @@ aside (CHARACTER-OFFSETS)."
                 when (and (>= (abs off) least) (>= score times))
                   do (let ((entry (assoc (glyph-word g) out)))
                        (when (or (null entry) (> score (/ (abs (second (second entry))) typical)))
-                         (setf out (cons (list (glyph-word g) (list key off 0 (if (minusp off) fewer more) g))
+                         (setf out (cons (list (glyph-word g) (list key off 0 (if (minusp off) fewer more) nil nil g))
                                          (remove entry out))))))
           out)))))
 
@@ -1964,7 +1964,7 @@ keeps its grey."
   (destructuring-bind (octets . channels) colours
     (declare (type (simple-array (unsigned-byte 8) (*)) octets) (type fixnum channels))
     (let* ((paper (counted-level counts (ceiling (reduce #'+ counts) 2)))
-           (core (counted-level counts (max 1 (floor (loop for g below level sum (aref counts g)) 50))))
+           (core (core-grey counts level))
            (faint (floor (+ core level) 2))
            (dark (floor (+ level paper) 2))
            (out (copy-seq grey))
@@ -2160,44 +2160,59 @@ at, (COLUMN ROW); NIL for one kept as a JPEG or never saved as one."
 its pixels darker than LEVEL in the picture whose grey levels are GREY
 \(WIDTH wide) and whose COLOURS are (OCTETS . CHANNELS), as (RED GREEN
 BLUE), each 0 to 255, alike in thin and bold type as a word's ink is
-\(MEASURE-WORD); NIL for none."
+\(MEASURE-WORD); NIL for none. The darkest quarter is told by counting the
+ink's greys, of those as dark as its lightest the first in reading order."
   (declare (type grey-pixels grey) (type fixnum width level))
   (destructuring-bind (octets . channels) colours
     (declare (type (simple-array (unsigned-byte 8) (*)) octets) (type fixnum channels))
-    (let ((ink '()))
+    (let ((counts (make-array 256 :element-type 'fixnum :initial-element 0)) (total 0))
+      (declare (dynamic-extent counts) (type fixnum total))
       (loop for y from (glyph-y0 glyph) below (glyph-y1 glyph)
             do (loop for x from (glyph-x0 glyph) below (glyph-x1 glyph)
-                     for at = (+ (* y width) x)
-                     when (< (aref grey at) level) do (push at ink)))
-      (when ink
-        (let* ((darkest (sort (coerce ink 'vector) #'< :key (lambda (at) (aref grey at))))
-               (n (max 1 (floor (length darkest) 4)))
+                     for g = (aref grey (+ (* y width) x))
+                     when (< g level) do (incf (aref counts g)) (incf total)))
+      (when (plusp total)
+        (let* ((n (max 1 (floor total 4)))
+               (last (counted-level counts n))
+               (left (- n (loop for g below last sum (aref counts g))))
                (r 0) (g 0) (b 0))
-          (dotimes (k n (list (round r n) (round g n) (round b n)))
-            (let ((c (* (aref darkest k) channels)))
-              (incf r (aref octets c)) (incf g (aref octets (+ c 1))) (incf b (aref octets (+ c 2))))))))))
+          (declare (type fixnum n last left r g b))
+          ;; every pixel darker than the quarter's lightest grey, and as many as are wanted of that grey
+          (loop for y from (glyph-y0 glyph) below (glyph-y1 glyph)
+                do (loop for x from (glyph-x0 glyph) below (glyph-x1 glyph)
+                         for at = (+ (* y width) x)
+                         for level-at = (aref grey at)
+                         when (or (< level-at last) (and (= level-at last) (plusp left)))
+                           do (when (= level-at last) (decf left))
+                              (let ((c (* at channels)))
+                                (incf r (aref octets c)) (incf g (aref octets (+ c 1)))
+                                (incf b (aref octets (+ c 2))))))
+          (list (round r n) (round g n) (round b n)))))))
 
 (defun channel-cuts (colours width glyph)
   "The red, green and blue of the places of GLYPH's pixels in the picture,
 WIDTH wide, whose COLOURS are (OCTETS . CHANNELS), as a list of three cuts
 laid as GLYPH-PIXELS is; NIL when all three are the same as the pixels' grey
-levels there, as on a grey page kept in colours."
+levels there, as on a grey page kept in colours, which is told before any
+cut is made."
   (destructuring-bind (octets . channels) colours
     (declare (type (simple-array (unsigned-byte 8) (*)) octets) (type fixnum channels))
     (let* ((pixels (glyph-pixels glyph)) (across (glyph-width glyph)) (down (floor (length pixels) across))
-           (left (- (glyph-x0 glyph) 2)) (top (- (glyph-y0 glyph) 2))
-           (cuts (loop repeat 3 collect (make-array (length pixels) :element-type '(unsigned-byte 8))))
-           (same t))
+           (left (- (glyph-x0 glyph) 2)) (top (- (glyph-y0 glyph) 2)))
       (declare (type grey-pixels pixels) (type fixnum across down left top))
-      (dotimes (j down)
-        (dotimes (i across)
-          (let ((at (* channels (+ (* (+ top j) width) left i))) (k (+ (* j across) i)))
-            (loop for cut in cuts
-                  for c from 0
-                  do (let ((v (aref octets (+ at c))))
-                       (setf (aref cut k) v)
-                       (unless (= v (aref pixels k)) (setf same nil)))))))
-      (unless same cuts))))
+      (flet ((each (fn)
+               ;; FN called with each place's octet in COLOURS, its channel and its index in the cuts
+               (dotimes (j down)
+                 (dotimes (i across)
+                   (let ((at (* channels (+ (* (+ top j) width) left i))) (k (+ (* j across) i)))
+                     (dotimes (c 3) (funcall fn (aref octets (+ at c)) c k)))))))
+        (declare (dynamic-extent #'each))
+        (block same
+          (each (lambda (v c k) (declare (ignore c)) (unless (= v (aref pixels k)) (return-from same))))
+          (return-from channel-cuts nil))
+        (let ((cuts (loop repeat 3 collect (make-array (length pixels) :element-type '(unsigned-byte 8)))))
+          (each (lambda (v c k) (setf (aref (nth c cuts) k) v)))
+          cuts)))))
 
 (defun glyph-ink-colour (glyph)
   "The colour of GLYPH's ink, (RED GREEN BLUE) each 0 to 255: as measured
@@ -2396,6 +2411,12 @@ product of their counts."
     (and (listp own) (listp theirs)
          (remove-if (lambda (m) (some (lambda (e) (marks-nearly-same-p m e)) theirs)) own))))
 
+(declaim (inline corner-key))
+(defun corner-key (x y)
+  "The place X Y of a picture's pixels as one whole number, a key of an EQL
+table that makes nothing to look up."
+  (+ (ash y 32) x))
+
 (defun near-twin (scan earlier places)
   "Whether SCAN shows the page of EARLIER, a scanned picture of its size read
 before it, again with its pixels a little changed (decoded by another
@@ -2416,7 +2437,7 @@ beside every other at length."
         (if (loop for dy from -1 to 1
                     thereis (loop for dx from -1 to 1
                                   thereis (some (lambda (e) (glyphs-nearly-same-p g e))
-                                                (gethash (cons (+ (glyph-x0 g) dx) (+ (glyph-y0 g) dy)) places))))
+                                                (gethash (corner-key (+ (glyph-x0 g) dx) (+ (glyph-y0 g) dy)) places))))
             (incf same)
             (push (list (glyph-x0 g) (glyph-y0 g) (glyph-x1 g) (glyph-y1 g)) differs))
         (when (and (= tried 50) (< same 25)) (return)))
@@ -2476,9 +2497,9 @@ past *SCAN-CHARACTERS-IN-ALL* are not kept, nor the marks of those past
                                         (near-twin scan earlier
                                                    (or (gethash earlier corners)
                                                        (setf (gethash earlier corners)
-                                                             (let ((table (make-hash-table :test 'equal)))
+                                                             (let ((table (make-hash-table)))
                                                                (dolist (g (scan-picture-glyphs earlier) table)
-                                                                 (push g (gethash (cons (glyph-x0 g) (glyph-y0 g))
+                                                                 (push g (gethash (corner-key (glyph-x0 g) (glyph-y0 g))
                                                                                   table)))))))
                                       (when near
                                         (setf twin earlier
@@ -2518,6 +2539,11 @@ another (JOINED-STRIPS); a run of strips with more at its foot is not joined.")
   "The most strips kept as JPEGs or JPEG 2000s joined into one picture, each
 turned into pixels in the sandbox on its own; a run of more is not joined.")
 
+(defstruct (strip-kind (:type list) (:constructor nil) (:copier nil) (:predicate nil))
+  "What STRIP-KIND gives of a picture, the list (WIDTH DEPTH STENCIL SPACE
+FILTERS DECODE SOFT-MASK MASK FLIPPED-ACROSS FLIPPED-DOWN), read by name."
+  width depth stencil space filters decode soft-mask mask flipped-across flipped-down)
+
 (defun strip-kind (pdf revision mark)
   "What the picture MARK draws must share with another for the two to be strips
 of one scan (JOINED-STRIPS), as two values: a list of its width in pixels, its
@@ -2536,7 +2562,9 @@ dictionary gives no size, or drawn turned."
               (mask (pdf-get dict "/Mask")))
           (values (list width (deref pdf revision (pdf-get dict "/BitsPerComponent"))
                         (pdf-true-p (pdf-get dict "/ImageMask"))
-                        (multiple-value-bind (kind table) (colour-space-of pdf revision (pdf-get dict "/ColorSpace"))
+                        (multiple-value-bind (kind table)
+                            (colour-space-of pdf revision (pdf-get dict "/ColorSpace")
+                                             :holders (list (mark-object mark)))
                           (list kind table))
                         (if (consp filter) (pdf-array-items filter) (list filter))
                         (deref pdf revision (pdf-get dict "/Decode"))
@@ -2684,7 +2712,8 @@ stood among PICTURES; a picture of a run of one stays as it was."
                           (multiple-value-bind (run why) (strip-run sorted shapes used doubled top)
                             (dolist (s run) (setf (gethash s used) t))
                             (when (rest run)
-                              (let* ((ordered (if (tenth kind) (reverse run) run))
+                              ;; a kind drawn flipped down has its strips the other way up
+                              (let* ((ordered (if (strip-kind-flipped-down kind) (reverse run) run))
                                      (heights (mapcar (lambda (s) (cdr (gethash s shapes))) ordered))
                                      (mark (copy-structure (first ordered))))
                                 (setf (mark-x0 mark) (reduce #'min run :key #'mark-x0)
@@ -2709,8 +2738,9 @@ stood among PICTURES; a picture of a run of one stays as it was."
 however many pages draw it (PICTURES-OF): those covering 30% of their page
 or more (SCAN-PICTURE-P) once each page's strips are joined into one picture
 \(JOINED-STRIPS), runs not to be joined among them, to be read strip by
-strip (SCAN-PICTURE-READS)."
-  (pictures-of pdf revision :keep #'scan-picture-p :join (lambda (pictures) (joined-strips pdf revision pictures))))
+strip (SCAN-PICTURE-READS). Worked out once for the revision."
+  (kept-for-pdf (pdf :scan-marks revision)
+    (pictures-of pdf revision :keep #'scan-picture-p :join (lambda (pictures) (joined-strips pdf revision pictures)))))
 
 (defun mark-grey (pdf revision mark)
   "The grey levels of the picture MARK draws, as PICTURE-GREY gives them for
@@ -2721,7 +2751,7 @@ is in colours where the others are not."
   (let ((strips (mark-strips mark)))
     (unless strips
       (return-from mark-grey (picture-grey pdf revision (mark-object mark))))
-    (let* ((width (first (strip-kind pdf revision (first (first strips)))))
+    (let* ((width (strip-kind-width (strip-kind pdf revision (first (first strips)))))
            (total (reduce #'+ strips :key #'third))
            (grey (make-array (* width total) :element-type '(unsigned-byte 8))) (colours nil))
       (loop for (s row height) in strips for k from 1
@@ -2814,8 +2844,8 @@ has another ink and sits apart for one cause; and narrow strokes read as
 softer edges and, within a word's box, as cleaner paper. Nor is a look
 told beside a word's row alone (ROWS-UNLIKE), which is a rougher measure
 than a line's."
-  (and (some (lambda (w) (destructuring-bind (key own usual words &optional block beside) w
-                           (declare (ignore words beside))
+  (and (some (lambda (w) (destructuring-bind (key own usual words &optional block beside glyph) w
+                           (declare (ignore words beside glyph))
                            (and (not (eq block :row))
                                 (case key
                                   (:edges (< own usual))

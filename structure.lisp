@@ -35,7 +35,8 @@ revision: the first of its object number, else of its place; NIL for none."
 
 (defun compare-revision (pdf revision)
   "The ACCOUNT of REVISION: each page it touched (one drawing with an
-object it adds or changes, or a new page) set beside what it was before.
+object it adds or changes, one inheriting otherwise from a page-tree node it
+changes, or a new page) set beside what it was before.
 A page that cannot be compared is left out, and noted in PDF (NOTE)."
   (let ((account (make-account :revision revision)))
     (when (plusp (revision-index revision))
@@ -50,6 +51,7 @@ A page that cannot be compared is left out, and noted in PDF (NOTE)."
           (handler-case
               (let ((old (funcall matching-page page)))
                 (when (or (null old) (and (page-number page) (not (eql (page-number page) (page-number old))))
+                          (inherited-changed-p page old touched)
                           (and (plusp (hash-table-count touched))
                                (nth-value 1 (page-reach pdf revision page :until (lambda (n) (gethash n touched))))))
                   (let ((new-marks (marks-of pdf revision page))
@@ -264,7 +266,7 @@ leave in their index."
                                                              n
                                                              (and before (role-words pdf before n))))
                               :evidence (loop for n in (revision-freed revision) repeat 20
-                                              append (nth-value 0 (and before (object-evidence pdf before n)))))
+                                              append (and before (object-evidence pdf before n))))
                        out))
                (dolist (number (sort (loop for n being the hash-keys of (revision-entries revision) collect n) #'<))
                  (let ((entry (gethash number (revision-entries revision))))
@@ -315,7 +317,7 @@ cross-reference section lists; the earlier copy of an outline item that the
 listed copy of its number only adds links to (COPY-ADDED-TO-P) is not one of
 them."
   (let* ((last (last-revision pdf))
-         (reach (reachable pdf last))
+         (reach (revision-reach pdf last))
          ;; a hint stream is reached by no reference, only by where /H says it is
          (unused (remove-if (lambda (n) (or (gethash n reach) (structural-p pdf last n)
                                             (let ((object (revision-object pdf last n)))
@@ -361,7 +363,7 @@ them."
                                                   (loop for r from (revision-index last) downto 0
                                                         thereis (gethash n (roles-of pdf (aref (pdf-revisions pdf) r))))
                                                   (let ((w (written-in pdf last n))) (and w (1+ (revision-index w))))))
-                   :evidence (loop for n in unused repeat 20 append (nth-value 0 (object-evidence pdf last n)))
+                   :evidence (loop for n in unused repeat 20 append (object-evidence pdf last n))
                    :steps (list (format nil "Follow the references from the last trailer's /Root and /Info: these ~
                                              objects are never reached.")))
             out))
@@ -639,7 +641,8 @@ in the order they are tried:
 leaves them as well as data hidden there, worth a look;
 :PADDING, one octet repeated (PADDING-TAIL-P), which can hold nothing, worth
 a look at any length;
-:BANNER and :PRINTER-JOB, the shapes of HONEST-TAIL-KIND, worth a look;
+:BANNER, a printing system's banner, for the record; :PRINTER-JOB, the other
+shape of HONEST-TAIL-KIND, worth a look;
 :DATA, 16 octets or more besides white space, strong;
 :MIXED, 64 octets or more of white space mixing its kinds (spaces, tabs,
 NULs, form feeds, carriage returns, line feeds), as a code hiding bits in

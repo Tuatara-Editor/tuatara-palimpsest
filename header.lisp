@@ -31,14 +31,16 @@ claims more is refused before it is decoded: a JPEG of 64 KB can claim
 millions of pixels.")
 
 (defun marker-name (marker)
-  "The name of the JPEG segment MARKER: APP0 to APP15, DQT, DHT, SOF0 to
-SOF15, DRI, COM, or its number in hex."
+  "The name of the JPEG segment MARKER: APP0 to APP15, DQT, DHT, JPG, DAC, a
+frame's SOF0 to SOF15 (START-OF-FRAME-P), DRI, COM, or its number in hex."
   (cond ((<= #xe0 marker #xef) (format nil "APP~d" (- marker #xe0)))
         ((= marker #xdb) "DQT")
         ((= marker #xc4) "DHT")
+        ((= marker #xc8) "JPG")
+        ((= marker #xcc) "DAC")
         ((= marker #xdd) "DRI")
         ((= marker #xfe) "COM")
-        ((<= #xc0 marker #xcf) (format nil "SOF~d" (- marker #xc0)))
+        ((start-of-frame-p marker) (format nil "SOF~d" (- marker #xc0)))
         (t (format nil "~2,'0x" marker))))
 
 (defun layout-words (layout)
@@ -84,10 +86,10 @@ or a header as a device writes it, a JFIF segment before the EXIF said
 then."
   (let ((device (picture-device fields)))
     (when device
-      (let* ((editors (mapcar #'second (remove :editor (picture-programs fields) :key #'third :test-not #'eq)))
+      (let* ((editors (mapcar #'second (editing-tools (picture-programs fields))))
              (signs (layout-program-signs layout))
              (words (layout-words layout))
-             (opening (format nil "~a~a" (char-upcase (char name 0)) (subseq name 1)))
+             (opening (sentence-opening name))
              (rule (concatenate 'string "A camera, phone or scanner writes its JPEGs baseline, its EXIF first "
                                         "and without Adobe's segment (the EXIF standard, CIPA DC-008); a "
                                         "program that saves the picture again writes its own header, though it "
@@ -269,9 +271,13 @@ fitted, in words. NIL and why not, in words, when it cannot be judged."
       (return-from thumbnail-likeness (values nil "the thumbnail shows too little to be set beside the picture")))
     (destructuring-bind (misfit likeness residual a b gain rw rh (x0 y0 quarter mirror kind)) best
       (declare (ignore misfit))
-      (let ((size (max 8 (floor rw 10))) (worst (list 0 0 nil)))
-        (loop for cy from 0 to (- rh size) by size
-              do (loop for cx from 0 to (- rw size) by size
+      (let* ((size (max 8 (floor rw 10))) (worst (list 0 0 nil))
+             ;; cells a size apart, and a last one flush with the edge, so that no strip goes unread
+             (starts (lambda (extent)
+                       (let ((all (loop for at from 0 to (- extent size) by size collect at)))
+                         (if (and all (< (car (last all)) (- extent size))) (append all (list (- extent size))) all)))))
+        (loop for cy in (funcall starts rh)
+              do (loop for cx in (funcall starts rw)
                        do (let ((sum 0d0) (sa 0d0) (sa2 0d0) (sb 0d0) (sb2 0d0) (n (* size size)))
                             (dotimes (j size)
                               (dotimes (i size)
@@ -387,43 +393,47 @@ the picture at that size."
 
 ;;; The checks
 
+(defun jpeg-header-findings (layout fields name pixels where &optional place)
+  "What the header and EXIF thumbnail of a JPEG say beside the device it
+names (HEADER-FINDINGS, THUMBNAIL-FINDINGS): LAYOUT its JPEG-LAYOUT, FIELDS
+its metadata (PICTURE-FIELDS), NAME it in words, PIXELS a function giving
+its grey pixels, WHERE those come from in words, PLACE where its findings
+are put (FOUND's keys)."
+  (append (header-findings layout fields name :place place)
+          (thumbnail-findings layout pixels name where :place place)))
+
 (defun check-jpeg-header-file (file)
   "What the header and EXIF thumbnail of FILE, a JPEG PICTURE-FILE, say beside
-the device it names (HEADER-FINDINGS, THUMBNAIL-FINDINGS)."
+the device it names (JPEG-HEADER-FINDINGS)."
   (let ((layout (picture-file-layout file)))
     (when layout
-      (append (header-findings layout (picture-fields (picture-file-sections file)) "the picture")
-              (thumbnail-findings layout
-                                  (lambda () (if (picture-file-grey file)
-                                                 (values (picture-file-grey file) (picture-file-width file)
-                                                         (picture-file-height file))
-                                                 (values nil (picture-file-refusal file))))
-                                  "the picture" "the file")))))
+      (jpeg-header-findings layout (picture-fields (picture-file-sections file)) "the picture"
+                            (lambda () (if (picture-file-grey file)
+                                           (values (picture-file-grey file) (picture-file-width file)
+                                                   (picture-file-height file))
+                                           (values nil (picture-file-refusal file))))
+                            "the file"))))
 
 (defun check-jpeg-headers (pdf revision)
   "What the header and EXIF thumbnail of each JPEG picture REVISION of PDF
-draws say beside the device its EXIF names (HEADER-FINDINGS,
-THUMBNAIL-FINDINGS)."
+draws say beside the device its EXIF names (JPEG-HEADER-FINDINGS)."
   (let ((out '()))
     (loop for (m page) in (jpeg-pictures pdf revision)
           do (job-check-stop)
              (guarding-item (out "the header of the picture ~a (object ~d)" (mark-text m) (mark-object m))
                (let ((head (jpeg-picture-head pdf revision m)))
                  (when head
-                   (let* ((layout (jpeg-layout head))
-                          (fields (picture-fields (octets-metadata head :jpeg)))
-                          (name (format nil "the JPEG picture ~a (object ~d) on page ~d"
-                                        (mark-text m) (mark-object m) (1+ (page-index page))))
-                          (place (list :revision (revision-index revision) :page (1+ (page-index page))
-                                       :objects (list (mark-object m))
-                                       :evidence (nth-value 0 (object-evidence pdf revision (mark-object m))))))
-                     (setf out (append (reverse
-                                        (append (header-findings layout fields name :place place)
-                                                (thumbnail-findings
-                                                 layout (lambda () (picture-grey pdf revision (mark-object m)))
-                                                 name (format nil "the data of object ~d with the filters before ~
-                                                                   the JPEG's undone"
-                                                              (mark-object m))
-                                                 :place place)))
-                                       out)))))))
+                   (setf out (revappend
+                              (jpeg-header-findings
+                               (or (picture-head-layout pdf revision m) (jpeg-layout head))
+                               (picture-fields (octets-metadata head :jpeg))
+                               (format nil "the JPEG picture ~a (object ~d) on page ~d"
+                                       (mark-text m) (mark-object m) (1+ (page-index page)))
+                               (lambda () (picture-grey pdf revision (mark-object m)))
+                               (format nil "the data of object ~d with the filters before the JPEG's undone"
+                                       (mark-object m))
+                               (list :revision (revision-index revision) :page (1+ (page-index page))
+                                     :objects (list (mark-object m))
+                                     :evidence (object-evidence pdf revision (mark-object m))))
+                              out))))))
     (nreverse out)))

@@ -172,8 +172,8 @@ REQUANTISED-MEASURE takes for a JPEG left as it was decoded.")
 
 (defun requantised-tiles (grey width height colours table)
   "For each tile (*TRACE-TILE*) of the JPEG whose pixels are GREY (WIDTH by
-HEIGHT, in COLOURS as PICTURE-GREY gives them), saved with TABLE (its 64
-steps in the order it keeps them), how many of the values of its lowest
+HEIGHT, in COLOURS as PICTURE-GREY gives them), saved with TABLE (its 64 steps
+in the order it keeps them), how many of the values of its lowest
 *REQUANTISED-TILE-FREQUENCIES* frequencies (those whose steps are 1 or
 more), two steps or more from nothing,
 fall on a step a first save with coarser steps left all but empty over the
@@ -462,7 +462,7 @@ NIL when it holds none."
       (let ((object (revision-object pdf revision number)))
         (when object
           (multiple-value-bind (data why) (stream-data pdf object)
-            (and data (member why '("/DCTDecode" "/DCT") :test #'equal)
+            (and data (jpeg-filter-p why)
                  (third (multiple-value-list (jpeg-tables data)))))))))
 
 (defun rewritten-trace (pdf revision mark page grey width height)
@@ -1035,7 +1035,7 @@ words, for one that cannot be read. An earlier picture in colours is taken
 through the mix of its colours nearest the later greys (FITTED-GREYS). NIL
 when the page drew no picture before."
   (loop for (old before by-place) in (pictures-before pdf revision mark page width height)
-        collect (let ((said (list (pdf-get (mark-actual old) "/Width") (pdf-get (mark-actual old) "/Height"))))
+        collect (let ((said (list (pdf-get (mark-dict old) "/Width") (pdf-get (mark-dict old) "/Height"))))
                   (if (and (every #'integerp said) (not (equal said (list width height))))
                       (list before old :size said nil nil by-place)
                       (multiple-value-bind (was was-width was-height colours) (mark-grey pdf before old)
@@ -1234,31 +1234,31 @@ picture MARK draws (OBJECTS-AT)."
 
 (defun check-local-traces (pdf revision)
   "Regions of the scanned pages lacking the traces of a JPEG save the rest of
-their page carries, or painted over (LOCAL-TRACES), worth a look, one
-finding for each page and kind, the regions named with their measures; a
-strong sign, in a finding of their own, the regions lacking a save's traces
-that a copied character or a character off its line backs (TRACE-BACKING);
-for a page whose measuring of either failed, that it could not finish; and,
-for the record, a page whose smooth paper lies all over it, not judged for
-paint. With them, the regions a later save changed in a page's picture
-written again, and what it could not be set beside (REWRITTEN-FINDINGS):
-never strong, and backing nothing. Before them, the strips of a page joined from JPEG strips saved with
-other tables than the rest (STRIP-TABLE-FINDINGS)."
+their page carries, or painted over (LOCAL-TRACES), worth a look, one finding
+for each page and kind, the regions named with their measures; a strong sign, in
+a finding of their own, the regions lacking a save's traces that a copied
+character or a character off its line backs (TRACE-BACKING); for a page whose
+measuring of either failed, that it could not finish; and, for the record, a
+page whose smooth paper lies all over it, not judged for paint. With them, the
+regions a later save changed in a page's picture written again, and what it
+could not be set beside (REWRITTEN-FINDINGS): never strong, and backing nothing.
+Before them, the strips of a page joined from JPEG strips saved with other
+tables than the rest (STRIP-TABLE-FINDINGS)."
   (let ((out (reverse (strip-table-findings pdf revision))) (reading (scans-read pdf revision)))
     (dolist (scan (remove-if #'scan-picture-twin (scan-reading-scans reading)) (nreverse out))
       (let ((page (1+ (page-index (scan-picture-page scan)))) (traces '()))
-        (loop for (kind . found) in (scan-picture-traces scan)
-              do (cond ((typep found 'condition)
+        (loop for (kind . result) in (scan-picture-traces scan)
+              do (cond ((typep result 'condition)
                         (push (unfinished (format nil (ecase kind
                                                         (:flat "the paper's grain of page ~d")
                                                         (:jpeg "the JPEG traces of page ~d")
                                                         (:rewritten "the picture of page ~d beside those it replaced"))
                                                   page)
-                                          found)
+                                          result)
                               out))
                        ((eq kind :rewritten)
-                        (dolist (finding (rewritten-findings pdf revision scan found)) (push finding out)))
-                       ((eq found :crowded)
+                        (dolist (finding (rewritten-findings pdf revision scan result)) (push finding out)))
+                       ((eq result :crowded)
                         (push (found :record (format nil "Page ~d was not judged for paper painted over: its smooth ~
                                                           paper lies in many pieces all over it, as a JPEG whose ~
                                                           steps rounded the paper's grain away leaves it."
@@ -1269,7 +1269,7 @@ other tables than the rest (STRIP-TABLE-FINDINGS)."
                                                         "leaves it, no piece stands out, and the page is not judged.")
                                      :revision (revision-index revision) :page page)
                               out))
-                       (t (setf traces (append traces found)))))
+                       (t (setf traces (append traces result)))))
         (let ((m (scan-picture-mark scan)) (width (scan-picture-width scan)) (height (scan-picture-height scan)))
           (dolist (kind '(:lattice :requantised :flat))
             (let* ((regions (remove kind traces :key #'trace-region-kind :test-not #'eq))

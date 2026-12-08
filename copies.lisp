@@ -8,6 +8,17 @@
 
 (in-package #:palimpsest)
 
+(defstruct (copy-group (:type list) (:constructor nil) (:copier nil) (:predicate nil))
+  "A group of copies as COPIED-GLYPHS gives it, the list
+\((GLYPH...) DIFFERENCE BLOCK ALIKE STRENGTH WHY LAID), read by name."
+  glyphs difference block alike strength why laid)
+
+(defstruct (likeness-entry (:type list) (:constructor nil) (:copier nil) (:predicate nil) (:conc-name likeness-))
+  "What PICTURE-LIKENESS gives of one scanned picture, the list
+\((PICTURE . PAGE) ALIKE CHARACTERS SAMPLED NEAR MIDDLE SHARES UNEVEN), read by
+name."
+  key alike characters sampled near middle shares uneven)
+
 ;;; Characters copied within a scan
 
 (defparameter *glyph-least-shape* 1/3
@@ -77,18 +88,17 @@ it keeps that paper; two prints of a stroke have paper of their own."
     (sqrt (/ sum (max 1 (* w h))))))
 
 (defun glyph-distance (a b limit)
-  "How unlike the characters A and B (GLYPHs) are in their ink. It is the
-mean of the squared differences of their grey levels over the pixels inked
-in either (darker than halfway from A's lightest to its darkest). The
-narrower set is laid along the wider, from a pixel before its left edge to a
-pixel past its right, and a pixel higher and lower too (their tops alike
-within a pixel, as one character's are), so that A beside B and B beside A
-are measured alike. The closest way counts,
-so a character copied with a sliver of its neighbour is found in its copy.
-The paper about them is left out: a copy laid with a Darken blend keeps its
-ink, not its paper. So is ink the scanner clipped in both, as dark as or
-darker than each one's GLYPH-CLIPPED: it is one grey in every print, and
-would make any two prints alike. NIL when no way of setting them together
+  "How unlike the characters A and B (GLYPHs) are in their ink. It is the mean
+of the squared differences of their grey levels over the pixels inked in either
+\(darker than halfway from A's lightest to its darkest). The narrower set is laid
+along the wider, from a pixel before its left edge to a pixel past its right,
+and a pixel higher and lower too (their tops alike within a pixel, as one
+character's are), so that A beside B and B beside A are measured alike. The
+closest way counts, so a character copied with a sliver of its neighbour is
+found in its copy. The paper about them is left out: a copy laid with a Darken
+blend keeps its ink, not its paper. So is ink the scanner clipped in both, as
+dark as or darker than each one's GLYPH-CLIPPED: it is one grey in every print,
+and would make any two prints alike. NIL when no way of setting them together
 comes under LIMIT. As a second value, true, but NIL (with NIL for the
 first) when some way of setting them together leaves fewer than 20 pixels
 once the clipped ink is set aside (as few as a character's least ink,
@@ -282,15 +292,36 @@ page's characters are does not move because a few more were read."
       glyphs
       (mapcar #'cdr (subseq (sort (mapcar (lambda (g) (cons (glyph-place-hash g) g)) glyphs) #'< :key #'car) 0 most))))
 
+(defparameter *judged-alike-least* 4
+  "How unlike, at least, in grey levels, characters of the same shape must
+typically be on a scanned picture for it to be judged by their likeness
+\(JUDGED-ALIKE-P): under it, prints of a page drawn, made black and white or
+smoothed look like copies of one another.")
+
+(defparameter *alike-within* 30
+  "How unlike, at most, in grey levels, two prints of a character may be to be
+counted alike when a scanned picture is measured (ALIKE-CHARACTERS).")
+
+(defparameter *alike-sampled-least* 40
+  "How many characters of a scanned picture, at least, must have a print of
+their shape within *ALIKE-WITHIN*, of as many or more set beside others, for
+how alike its prints are to be told (ALIKE-CHARACTERS).")
+
+(defun judged-alike-p (alike)
+  "True when ALIKE, how alike a scanned picture's prints of one shape
+typically are, lets the picture be judged by their likeness:
+*JUDGED-ALIKE-LEAST* or more."
+  (and alike (>= alike *judged-alike-least*)))
+
 (defparameter *uneven-within* 60
   "How unlike, at most, in grey levels, two prints of a character may be to be
-counted alike on a scanned picture too uneven to be judged at 30 (:UNEVEN,
-UNJUDGED-REASONS). A phone's photograph sharpens and lights each print
+counted alike on a scanned picture too uneven to be judged at *ALIKE-WITHIN*
+\(:UNEVEN, UNJUDGED-REASONS). A phone's photograph sharpens and lights each print
 apart: on the honest pages measured too uneven at 30, prints lay 29 to 66
 from their nearest of their shape in the middle, 40 to 58 on phone scans,
 and a character copied from another line 7 from its source.")
 
-(defun alike-characters (glyphs peers &key (most 400) (beside (constantly t)) (within 30))
+(defun alike-characters (glyphs peers &key (most 400) (beside (constantly t)) (within *alike-within*))
   "How alike characters of the same shape typically are among GLYPHS: of the
 root of the mean squared difference of each, over up to MOST of them
 \(LIKENESS-SAMPLE), to the nearest of its PEERS (GLYPH-PEERS) it may be set
@@ -305,7 +336,8 @@ cut with them. On a page set so tight that fewer than a quarter of its
 letter-sized marks stand alone, those left alone are the letters by a space or a
 stop and not the page's prints; there it is measured on every letter-sized mark,
 pieces too, and the lower quarter of them is taken, below which the further
-pieces seldom reach. NIL for fewer than 40 such characters, too few to tell. As
+pieces seldom reach. NIL for fewer than *ALIKE-SAMPLED-LEAST* such characters,
+too few to tell. As
 three values more: how many characters were set beside others, how many of them
 had one within WITHIN grey levels, and how alike those were, taken as the first
 value is, NIL for none. As a fifth, each of those with its nearest, as (GLYPH
@@ -339,11 +371,11 @@ grey level."
                          (if tight
                              (nth (floor near 4) (sort nearest #'<))
                              (median-of nearest)))))
-        (values (and (>= near 40) alike) (length measured) near alike shares)))))
+        (values (and (>= near *alike-sampled-least*) alike) (length measured) near alike shares)))))
 
 (defun nearest-glyph (glyph peers limit &optional but)
-  "The one of PEERS (a vector) nearest GLYPH, BUT apart, as four values: it and the
-root of its GLYPH-DISTANCE, NIL for both when none is nearer than LIMIT (a
+  "The one of PEERS (a vector) nearest GLYPH, BUT apart, as four values: it and
+the root of its GLYPH-DISTANCE, NIL for both when none is nearer than LIMIT (a
 root too); true when GLYPH was judged beside one of them at least, or
 there are none (GLYPH-DISTANCE); and how many pixels were counted beside
 the nearest."
@@ -799,14 +831,15 @@ copies cannot be told from prints there; copies laid with their grain on the
 grey lines of such a page, or a line of copies alone, stay strong. Returns
 COPIES."
   (let ((grouped (make-hash-table :test 'eq)))
-    (dolist (c copies) (dolist (g (first c)) (setf (gethash g grouped) t)))
+    (dolist (c copies) (dolist (g (copy-group-glyphs c)) (setf (gethash g grouped) t)))
     (dolist (c copies copies)
-      (when (eq (fifth c) :strong)
-        (let* ((samples (seventh (assoc (picture-key (first (first c))) pictures :test #'equal)))
-               (flat (loop for own in (first c)
+      (when (eq (copy-group-strength c) :strong)
+        (let* ((samples (likeness-shares (assoc (picture-key (first (copy-group-glyphs c))) pictures :test #'equal)))
+               (flat (loop for own in (copy-group-glyphs c)
                            for line = (loop for sample in samples
                                             for g = (car sample)
-                                            when (and (not (gethash g stamp-of)) (not (member g (first c) :test #'eq))
+                                            when (and (not (gethash g stamp-of))
+                                                      (not (member g (copy-group-glyphs c) :test #'eq))
                                                       (not (and (glyph-word g) (word-box-faint (glyph-word g))))
                                                       (< (glyph-y0 g) (glyph-y1 own)) (< (glyph-y0 own) (glyph-y1 g)))
                                               collect sample)
@@ -833,20 +866,21 @@ COPIES."
                            when (>= (length shares) 3)
                              collect (>= (median-of shares) *likeness-same-most*))))
           (when (and flat (>= (* 2 (count t flat)) (length flat)))
-            (setf (fifth c) :look (sixth c) :flat)))))))
+            (setf (copy-group-strength c) :look (copy-group-why c) :flat)))))))
 
 (defun picture-likeness (glyphs peers)
   "How alike characters of the same shape typically are on each scanned picture
 of GLYPHS (ALIKE-CHARACTERS), as a list of ((PICTURE . PAGE) ALIKE CHARACTERS
 SAMPLED NEAR MIDDLE SHARES UNEVEN): SAMPLED how many of its own characters were
-set beside its own, NEAR how many of them had one within 30 grey levels, MIDDLE
-how alike those were and SHARES how much of its ink each shared with its nearest
-\(ALIKE-CHARACTERS); and each character's GLYPH-ALIKE set to its picture's, or
-NIL where that is under 4 grey levels or cannot be told. On a picture too uneven
-to be told (fewer than 40 of 40 or more sampled with a print of their shape
-within 30 grey levels), UNEVEN and each character's GLYPH-ALIKE are how alike
-its prints are within *UNEVEN-WITHIN* instead, its ALIKE left NIL: its copies
-are sought there, worth a look at most (COPIED-GLYPHS). UNEVEN is NIL on any
+set beside its own, NEAR how many of them had one within *ALIKE-WITHIN* grey
+levels, MIDDLE how alike those were and SHARES how much of its ink each shared
+with its nearest (ALIKE-CHARACTERS); and each character's GLYPH-ALIKE set to its
+picture's, or NIL where it cannot be judged by it (JUDGED-ALIKE-P). On a picture
+too uneven to be told (fewer than *ALIKE-SAMPLED-LEAST* of as many or more
+sampled with a print of their shape within *ALIKE-WITHIN* grey levels), UNEVEN
+and each character's GLYPH-ALIKE are how alike its prints are within
+*UNEVEN-WITHIN* instead, its ALIKE left NIL: its copies are sought there, worth
+a look at most (COPIED-GLYPHS). UNEVEN is NIL on any
 other picture. Each picture is first measured by its own prints alone, set
 beside its own characters only: a page whose grain is too faint to tell prints
 apart is not judged, whatever the other pages of its file are. A picture judged
@@ -863,8 +897,8 @@ the same ones however many others are read beside them (LIKENESS-SAMPLE)."
             do (let ((own-peers (glyph-peers members)))
                  (multiple-value-bind (alone sampled near middle shares) (alike-characters members own-peers)
                    (setf (gethash key own) alone (gethash key counts) (list sampled near middle shares))
-                   (cond ((and alone (>= alone 4)) (setf (gethash key judged) t))
-                         ((and (null alone) (>= sampled 40))
+                   (cond ((judged-alike-p alone) (setf (gethash key judged) t))
+                         ((and (null alone) (>= sampled *alike-sampled-least*))
                           (setf (gethash key uneven)
                                 (alike-characters members own-peers :within *uneven-within*)))))))
       (loop for key being the hash-keys of pictures using (hash-value members)
@@ -877,7 +911,7 @@ the same ones however many others are read beside them (LIKENESS-SAMPLE)."
                                      (gethash key own))))
                       (dolist (g members)
                         (setf (glyph-alike g) (if (gethash key judged)
-                                                  (and alike (>= alike 4) alike)
+                                                  (and (judged-alike-p alike) alike)
                                                   (gethash key uneven))))
                       (list* key alike (length members) (append (gethash key counts) (list (gethash key uneven)))))))))
 
@@ -970,7 +1004,8 @@ though too little to be judged by their likeness: those sought for copies
 the same pixel for pixel alone, each its likeness."
   (let ((kept (make-hash-table :test 'equal)))
     (loop for (key alike) in pictures
-          when (and alike (>= alike *exact-grain-least*) (< alike 4)) do (setf (gethash key kept) alike))
+          when (and alike (>= alike *exact-grain-least*) (not (judged-alike-p alike)))
+            do (setf (gethash key kept) alike))
     kept))
 
 (defun stepped-pictures (glyphs dct)
@@ -1701,9 +1736,9 @@ or a line laid again share one move and count once there, as one piece."
 for pixel by a strong sign that holds a character of a picture of MADE
 \(PICTURES-MADE-ALIKE) made worth a look, its reason that picture's sign."
   (dolist (group copies copies)
-    (when (and (eq (fifth group) :strong) (zerop (second group)))
-      (let ((sign (some (lambda (g) (gethash (picture-key g) made)) (first group))))
-        (when sign (setf (fifth group) :look (sixth group) sign))))))
+    (when (and (eq (copy-group-strength group) :strong) (zerop (copy-group-difference group)))
+      (let ((sign (some (lambda (g) (gethash (picture-key g) made)) (copy-group-glyphs group))))
+        (when sign (setf (copy-group-strength group) :look (copy-group-why group) sign))))))
 
 (defun bare-marks (judged bare)
   "The groups of the characters JUDGED the same pixel for pixel without grain
@@ -1792,7 +1827,7 @@ same pixel for pixel where they fall alike on it."
     (dolist (g glyphs)
       (when (member (glyph-picture g) ruled) (setf (glyph-alike g) nil)))
     (dolist (p pictures pictures)
-      (when (member (car (first p)) ruled) (setf (second p) nil (eighth p) nil)))))
+      (when (member (car (likeness-key p)) ruled) (setf (likeness-alike p) nil (likeness-uneven p) nil)))))
 
 (defstruct (scan-reading (:copier nil) (:predicate nil))
   "What reading the scanned pictures of a revision found (SCANS-READ). SCANS
@@ -2336,7 +2371,7 @@ given as a range: pages 1-3 and 5."
 \(OBJECT-EVIDENCE), one after another; none while a picture file is
 examined (*PICTURE-FILE*), whose picture is the whole file."
   (unless *picture-file*
-    (loop for object in objects append (nth-value 0 (object-evidence pdf revision object)))))
+    (loop for object in objects append (object-evidence pdf revision object))))
 
 (defun odd-way-words (key own usual word &optional glyph mark)
   "One way WORD, a word of a scanned picture, is unlike the words beside it,
@@ -2389,7 +2424,7 @@ those are (WORDS-BESIDE-WORDS)."
                             (round x0) (round y0)
                             (pixels-words m (word-box-x0 word) (scan-row scan (word-box-x0 word) (word-box-y0 word))
                                           (word-box-x1 word) (scan-row scan (word-box-x0 word) (word-box-y1 word)))
-                            (append (loop for (key own usual nil glyph beside) in ways
+                            (append (loop for (key own usual nil nil beside glyph) in ways
                                           collect (odd-way-words key own usual word glyph m)
                                           when beside collect (words-beside-words scan beside))
                                     (when (some (lambda (way) (eq (fifth way) :pair)) ways)
@@ -2646,10 +2681,16 @@ line by the baseline alone, for the record."
   "Why a group of copies is named as it is (the sixth of a group COPIED-GLYPHS
 gives), in words.")
 
+(defun fraction-words (fraction)
+  "FRACTION in words, as a rule says how near or far: \"half\", \"a third\",
+\"a quarter\", else its value to two places and \"times\"."
+  (cond ((= fraction 1/2) "half") ((= fraction 1/3) "a third") ((= fraction 1/4) "a quarter")
+        (t (format nil "~,2f times" fraction))))
+
 (defparameter *copy-reports*
   (list
    (list :strong :copied
-         (lambda (c) (not (or (eq (fifth c) :look) (seventh c))))
+         (lambda (c) (not (or (eq (copy-group-strength c) :look) (copy-group-laid c))))
          "~:d characters of the scanned page~p are copies of one another, the grain of their ink too: copied within ~
           the scan, or typed onto it."
          "No scanner draws a character twice alike: each print of it differs in the grain of its ink and in where the ~
@@ -2661,7 +2702,7 @@ gives), in words.")
           typically are is measured on each scanned page apart, and two characters are set beside each other by the ~
           less of their pages'.")
    (list :strong :copied
-         (lambda (c) (and (eq (fifth c) :strong) (seventh c)))
+         (lambda (c) (and (eq (copy-group-strength c) :strong) (copy-group-laid c)))
          "~:d characters of the scanned page~p are copies of one another, the grain of their ink too: copied within ~
           the scan, or a stamp, a logo or a signature laid on the pages by software."
          "No scanner draws a character twice alike: two characters that share a block of pixels the same, grey level ~
@@ -2670,7 +2711,7 @@ gives), in words.")
           picture and laid on each page by a program does so, as offices do honestly, as well as a mark copied to ~
           deceive. Whether such a mark belongs there is for the examiner to judge.")
    (list :look :same
-         (lambda (c) (eq (sixth c) :stamp))
+         (lambda (c) (eq (copy-group-why c) :stamp))
          "~:d characters of the scanned page~p are the same pixel for pixel, in an ink or at an angle unlike the ~
           page's text: a stamp drawn by software, or characters copied there."
          "No scanner draws a character twice alike, but a program draws its characters the same every time: a stamp an ~
@@ -2687,39 +2728,47 @@ gives), in words.")
           print of its shape, stays a strong sign. Characters typed onto a scan in the page's own ink and at its angle ~
           are a strong sign; whether such a stamp belongs there is for the examiner to judge.")
    (list :look :same
-         (lambda (c) (and (eq (fifth c) :look) (member (sixth c) '(:faint :stepped :flat))))
+         (lambda (c) (and (eq (copy-group-strength c) :look) (member (copy-group-why c) '(:faint :stepped :flat))))
          "~:d characters of the scanned page~p are the same pixel for pixel on a page whose prints a JPEG kept without ~
           loss, few grey levels, black and white smoothed or faint grain can make the same: copied within the scan, ~
           or prints made the same so."
-         "No scanner draws a character twice alike, but the steps a JPEG saved and kept without loss since, or a ~
-          picture of few grey levels, lays on a page's grey levels are the same for every print of a character, and ~
-          where its prints also differ by less than 4 grey levels they lay them alike: two honest prints can come out ~
-          the same pixel for pixel, the grain and all. So does a page, or a part of one, made black and white without ~
-          dithering and then smoothed, wherever two prints' black and white fell alike: their characters share most ~
-          of their ink grey for grey with the prints about them. A copy laid pixel for pixel on such a page is named ~
-          here, with which of these holds, worth a look, never missed; a strong sign it is not.")
+         (lambda ()
+           (format nil "No scanner draws a character twice alike, but the steps a JPEG saved and kept without loss ~
+                        since, or a picture of few grey levels, lays on a page's grey levels are the same for every ~
+                        print of a character, and where its prints also differ by less than ~d grey levels they lay ~
+                        them alike: two honest prints can come out the same pixel for pixel, the grain and all. So ~
+                        does a page, or a part of one, made black and white without dithering and then smoothed, ~
+                        wherever two prints' black and white fell alike: their characters share most of their ink grey ~
+                        for grey with the prints about them. A copy laid pixel for pixel on such a page is named here, ~
+                        with which of these holds, worth a look, never missed; a strong sign it is not."
+                       *judged-alike-least*)))
    (list :look :same
-         (lambda (c) (and (eq (fifth c) :look) (member (sixth c) '(:doubled :near :many))))
+         (lambda (c) (and (eq (copy-group-strength c) :look) (member (copy-group-why c) '(:doubled :near :many))))
          "~:d characters of the scanned page~p are the same pixel for pixel on a page whose making lays prints ~
           alike: prints made the same so, or copied within the scan."
-         "No scanner draws a character twice alike: its grain keeps even the nearest two prints of a page apart. A ~
-          page made larger or smaller, a black and white page written again in greys, or a page drawn by a program ~
-          and saved with loss has no grain between its prints. What strays in their ink is the making's, a JPEG's ~
-          ringing or a filter's edge, the same wherever two prints fell alike on the pixels they were made from, ~
-          and such a page holds prints the same pixel for pixel with nothing copied. Three signs of it are read ~
-          from the page and its own characters. Its columns or rows repeat, one in twelve or more the same as the ~
-          one before from end to end, as a page made larger by the nearest pixel has them. Or two of its prints ~
-          that are not the same lie nearer than a quarter of how alike its prints of one shape typically are, ~
-          where a scanner's grain would keep them apart, and such pairs and the groups the same pixel for pixel ~
-          number three or more together; pairs a whole number of blocks apart on a JPEG's grid, which the grid ~
-          explains, do not count, and one such pair beside one group the same is a copy saved again beside a ~
-          copy. Or its groups the same pixel for pixel lie at more than ten moves, one character in twenty or ~
-          more among them. A move is how far apart the two of a pair lie: the letters of a word or a line laid ~
-          again share one move and count once, so a forger's copy of a line is no such sign. Characters the same ~
-          pixel for pixel on such a page are named here, worth a look, never missed; a strong sign they are not, ~
-          since a copy laid there cannot be told from the page's own prints.")
+         (lambda ()
+           (format nil "No scanner draws a character twice alike: its grain keeps even the nearest two prints of a ~
+                        page apart. A page made larger or smaller, a black and white page written again in greys, or a ~
+                        page drawn by a program and saved with loss has no grain between its prints. What strays in ~
+                        their ink is the making's, a JPEG's ringing or a filter's edge, the same wherever two prints ~
+                        fell alike on the pixels they were made from, and such a page holds prints the same pixel for ~
+                        pixel with nothing copied. Three signs of it are read from the page and its own characters. ~
+                        Its columns or rows repeat, one in ~r or more the same as the one before from end to end, as a ~
+                        page made larger by the nearest pixel has them. Or two of its prints that are not the same lie ~
+                        nearer than a quarter of how alike its prints of one shape typically are, where a scanner's ~
+                        grain would keep them apart, and such pairs and the groups the same pixel for pixel number ~r ~
+                        or more together; pairs a whole number of blocks apart on a JPEG's grid, which the grid ~
+                        explains, do not count, and one such pair beside one group the same is a copy saved again ~
+                        beside a copy. Or its groups the same pixel for pixel lie at more than ~r moves, one character ~
+                        in ~r or more among them. A move is how far apart the two of a pair lie: the letters of a word ~
+                        or a line laid again share one move and count once, so a forger's copy of a line is no such ~
+                        sign. Characters the same pixel for pixel on such a page are named here, worth a look, never ~
+                        missed; a strong sign they are not, since a copy laid there cannot be told from the page's own ~
+                        prints."
+                       (round 1 *doubled-share-least*) *alike-signs-least* *alike-groups-least*
+                       (round 1 *alike-groups-share*))))
    (list :look :same
-         (lambda (c) (eq (sixth c) :light))
+         (lambda (c) (eq (copy-group-why c) :light))
          "~:d characters of the scanned page~p are the same pixel for pixel, far lighter than the page's text: a ~
           stamp or a print in a light ink, or characters copied there and made lighter."
          "Characters far lighter than the page's text, too faint to be read as letters at its level, are read at a ~
@@ -2727,57 +2776,68 @@ gives), in words.")
           same every time, so the same pixels there are worth a look; they are a strong sign where one of them is a ~
           character of the page with its greys changed by one rule, as a copy made lighter is.")
    (list :look :copied
-         (lambda (c) (eq (sixth c) :resaved))
+         (lambda (c) (eq (copy-group-why c) :resaved))
          "~:d characters of the scanned page~p are what a JPEG save with the page's own steps makes of other ~
           characters of it laid over them: copied within the scan, then saved again as a JPEG."
-         "A JPEG rounds the frequencies of each block of 8 by 8 pixels to its steps. Saved again with the same ~
-          steps, a JPEG's blocks come out as they were, and a character copied from elsewhere on the page comes out ~
-          as that save makes the copy: nearer to it than any print a scanner draws comes to another. Each character ~
-          is set beside the nearest print of its shape; that print, moved by up to a pixel to lie best over it, two ~
-          pixels of paper round it, is saved with the page's own steps and decoded again. The character is named ~
-          when it lies half as far or less from that as from the print as it lies, the two 2 grey levels apart or ~
-          more. On the honest pages measured the nearest prints came to 0.63 of the way at the least, characters ~
-          so copied to 0.18 to 0.37. Two marks a program laid alike on a page kept as a JPEG, as a logo or a ~
-          stamp, may come as near; whether such marks belong there is for the examiner to judge.")
+         (lambda ()
+           (format nil "A JPEG rounds the frequencies of each block of 8 by 8 pixels to its steps. Saved again with ~
+                        the same steps, a JPEG's blocks come out as they were, and a character copied from elsewhere ~
+                        on the page comes out as that save makes the copy: nearer to it than any print a scanner draws ~
+                        comes to another. Each character is set beside the nearest print of its shape; that print, ~
+                        moved by up to a pixel to lie best over it, two pixels of paper round it, is saved with the ~
+                        page's own steps and decoded again. The character is named when it lies ~a as far or less from ~
+                        that as from the print as it lies, the two ~d grey levels apart or more. On the honest pages ~
+                        measured the nearest prints came to 0.63 of the way at the least, characters so copied to 0.18 ~
+                        to 0.37. Two marks a program laid alike on a page kept as a JPEG, as a logo or a stamp, may ~
+                        come as near; whether such marks belong there is for the examiner to judge."
+                       (fraction-words *resaved-copy-most*) *resaved-copy-least*)))
    (list :look :copied
-         (lambda (c) (eq (sixth c) :uneven))
+         (lambda (c) (eq (copy-group-why c) :uneven))
          "~:d characters of the scanned page~p are far nearer one another than its prints of one character are, on ~
           a page whose prints are too unlike each other to judge it as a whole: copied within the scan, or alike by ~
           chance."
-         "On a photograph, as a phone takes, light, focus and sharpening change from print to print, and prints of one ~
-          character lie too far apart for the page to be judged as a scan is: fewer than 40 of them have a print of ~
-          their shape within 30 grey levels. A character copied from elsewhere on the page keeps its source's pixels, ~
-          and stays far nearer its source than such prints come to each other. So the page's characters are set beside ~
-          the page's own all the same, against how alike its prints are within 60 grey levels, or the prints on their ~
-          own lines where those are more alike, as where part of a page comes from a calmer source: two are named when ~
-          each is the other's nearest, their ink alike to a quarter of that, and three times as near as to the next of ~
-          its shape. The other letters of a word copied with them are not counted among the prints of their lines; a ~
-          line of too few prints of its own to tell, beside the pair, names none, and a stroke alone is judged by the ~
-          prints of its own line only. A character is also set beside the prints of the judged pages, not the other ~
-          way, and named when alike to one to a quarter of that page's likeness, as a letter brought from a clean page ~
-          is. Likeness alone is worth a look, never a strong sign, and so are two characters the same pixel for pixel ~
-          there. Marks less than half as tall as their page's type (specks, dots, dashes), pairs set beside each other ~
-          over less than a quarter of a typical character's ink once ink the scanner clipped is set aside, two marks ~
-          of one grey without grain (bold type or a monospace column clipped flat), and pieces of rules are left out, ~
-          and a stroke alone is named only when the paper about it is as alike as its ink. The page's words are not ~
-          measured for grain.")
+         (lambda ()
+           (format nil "On a photograph, as a phone takes, light, focus and sharpening change from print to print, and ~
+                        prints of one character lie too far apart for the page to be judged as a scan is: fewer than ~
+                        ~d of them have a print of their shape within ~d grey levels. A character copied from ~
+                        elsewhere on the page keeps its source's pixels, and stays far nearer its source than such ~
+                        prints come to each other. So the page's characters are set beside the page's own all the ~
+                        same, against how alike its prints are within ~d grey levels, or the prints on their own lines ~
+                        where those are more alike, as where part of a page comes from a calmer source: two are named ~
+                        when each is the other's nearest, their ink alike to a quarter of that, and three times as ~
+                        near as to the next of its shape. The other letters of a word copied with them are not counted ~
+                        among the prints of their lines; a line of too few prints of its own to tell, beside the pair, ~
+                        names none, and a stroke alone is judged by the prints of its own line only. A character is ~
+                        also set beside the prints of the judged pages, not the other way, and named when alike to one ~
+                        to a quarter of that page's likeness, as a letter brought from a clean page is. Likeness alone ~
+                        is worth a look, never a strong sign, and so are two characters the same pixel for pixel ~
+                        there. Marks less than half as tall as their page's type (specks, dots, dashes), pairs set ~
+                        beside each other over less than a quarter of a typical character's ink once ink the scanner ~
+                        clipped is set aside, two marks of one grey without grain (bold type or a monospace column ~
+                        clipped flat), and pieces of rules are left out, and a stroke alone is named only when the ~
+                        paper about it is as alike as its ink. The page's words are not measured for grain."
+                       *alike-sampled-least* *alike-within* *uneven-within*)))
    (list :look :copied
-         (lambda (c) (eq (sixth c) :regreyed))
+         (lambda (c) (eq (copy-group-why c) :regreyed))
          "~:d characters of the scanned page~p are other characters of it with their greys changed by one rule, ~
           made darker or lighter: copied within the scan and given another ink."
-         "Two prints of a character in one ink differ in their grain and in where the blur falls; one print in another ~
-          ink differs in its shape too. A character copied from elsewhere on the page and recoloured keeps its ~
-          source's shape and grain with every grey changed by one rule, a darker grey always the darker. Each ~
-          character of a judged page is set beside the two of its size whose greys follow its own most closely, the ~
-          ink of one laid along a straight line through the greys of the other, moved by up to a pixel and a half; the ~
-          root of the mean squared difference left is set beside how near the page's characters typically come to ~
-          their nearest so. Two are named when they come a third as near or nearer, within half of how alike the ~
-          page's prints of one shape are, and one is half as dark again as the other or more. On the honest pages ~
-          measured pairs came as near as 0.14 of the typical, but each of nearly the other's darkness (0.89 to 1.07), ~
-          a character copied and made blue to 0.24, 2.34 times as dark. Strokes alone, pieces of rules and marks wider ~
-          than a letter are left out; a mark without grain of its own, as a copy filled with a flat ink is, is set ~
-          beside the others but not measured. Two prints in two inks of one stamp or one plate may come as near; ~
-          whether such marks belong there is for the examiner to judge.")
+         (lambda ()
+           (format nil "Two prints of a character in one ink differ in their grain and in where the blur falls; one ~
+                        print in another ink differs in its shape too. A character copied from elsewhere on the page ~
+                        and recoloured keeps its source's shape and grain with every grey changed by one rule, a ~
+                        darker grey always the darker. Each character of a judged page is set beside the two of its ~
+                        size whose greys follow its own most closely, the ink of one laid along a straight line ~
+                        through the greys of the other, moved by up to a pixel and a half; the root of the mean ~
+                        squared difference left is set beside how near the page's characters typically come to their ~
+                        nearest so. Two are named when they come ~a as near or nearer, within half of how alike the ~
+                        page's prints of one shape are, and one is ~a as dark again as the other or more. On the ~
+                        honest pages measured pairs came as near as 0.14 of the typical, but each of nearly the ~
+                        other's darkness (0.89 to 1.07), a character copied and made blue to 0.24, 2.34 times as dark. ~
+                        Strokes alone, pieces of rules and marks wider than a letter are left out; a mark without ~
+                        grain of its own, as a copy filled with a flat ink is, is set beside the others but not ~
+                        measured. Two prints in two inks of one stamp or one plate may come as near; whether such ~
+                        marks belong there is for the examiner to judge."
+                       (fraction-words *regreyed-copy-near*) (fraction-words (- *regreyed-copy-slope* 1)))))
    (list :look :copied
          (lambda (c) (near-copy-p c))
          "~:d characters of the scanned page~p are nearer one another than prints of one character are: copied within ~
@@ -2806,14 +2866,15 @@ RULE). KIND, :same for characters the same pixel for pixel that a program can
 draw so (CHECK-BARE-MARKS), :copied for the rest (CHECK-COPIED-CHARACTERS).
 TEST, a function of a group COPIED-GLYPHS gives, picks the groups of the
 finding; WORDS, a format control of the count of characters and of pages; RULE,
-a format control of nothing.")
+a format control of nothing, or a function of nothing giving the rule with the
+figures of the parameters it states.")
 
 (defun near-copy-p (group)
   "True when GROUP, a group of copies as COPIED-GLYPHS gives it, is named
 only for being nearer than prints of one character are: worth a look, and
 named for no other reason (*COPY-WHY-WORDS*)."
-  (not (or (eq (fifth group) :strong)
-           (member (sixth group)
+  (not (or (eq (copy-group-strength group) :strong)
+           (member (copy-group-why group)
                    '(:stamp :faint :stepped :flat :light :resaved :uneven :regreyed :doubled :near :many)))))
 
 (defparameter *near-pairs-page-most* 5
@@ -2834,7 +2895,7 @@ and :MANY for the rest on a page that names more than
 alike its page's prints are, named only as each other's nearest, stays."
   (let ((kept '()) (noted '()) (pages (make-hash-table :test 'equal)))
     (dolist (c copies)
-      (let ((group (first c)))
+      (let ((group (copy-group-glyphs c)))
         (cond ((not (near-copy-p c)) (push c kept))
               ((some #'glyph-split group) (push (cons c :piece) noted))
               ((every (lambda (g) (eq (funcall place g) :prose)) group) (push (cons c :prose) noted))
@@ -2848,9 +2909,10 @@ alike its page's prints are, named only as each other's nearest, stays."
 (defparameter *near-noted-words*
   '((:piece . "a piece cut at a neck, or a mark wider than a letter, among them")
     (:prose . "in running text or boilerplate, where a change would serve no one")
-    (:many . "on a page naming more than five such groups, whose prints come alike"))
+    (:many . "on a page naming more than ~r such groups, whose prints come alike"))
   "Why a group of characters near one another is noted, not named
-\(NEAR-COPIES-NOTED), by its reason, in words.")
+\(NEAR-COPIES-NOTED), by its reason, in words, a FORMAT control of
+*NEAR-PAIRS-PAGE-MOST*.")
 
 (defun near-noted-finding (pdf revision scans noted)
   "The finding, for the record, of the groups of characters NOTED, each
@@ -2865,14 +2927,15 @@ alike its page's prints are, named only as each other's nearest, stays."
                      (loop for ((group)) in noted sum (length group)) (length pages))
              :rule (format nil "Characters nearer one another than prints of one character are, as a copy saved ~
                                 again stays, are worth a look; but two pieces cut from letters the blur joined, and ~
-                                the groups of a page that names more than five, were common on honest scans, and no ~
+                                the groups of a page that names more than ~r, were common on honest scans, and no ~
                                 forged pair at the place of a forgery was one of them; and a pair in running text or ~
                                 boilerplate lies where a change would serve no forger. They are noted here, each with ~
-                                its place, for the examiner to look at.")
+                                its place, for the examiner to look at." *near-pairs-page-most*)
              :revision (revision-index revision) :page (1+ (first pages)) :objects pictures
              :details (loop for ((group difference block alike nil why) . reason) in noted
                             collect (format nil "~a; ~a" (copy-group-words scans group difference block alike why)
-                                            (cdr (assoc reason *near-noted-words*))))
+                                            (format nil (cdr (assoc reason *near-noted-words*))
+                                                    *near-pairs-page-most*)))
              :evidence (pictures-evidence pdf revision pictures)
              :kind (and (find :prose noted :key #'cdr) :near-pairs)
              :place (and (find :prose noted :key #'cdr) :prose)))))
@@ -2931,7 +2994,7 @@ when PLACE gives :FIELD for one of its characters."
                         (pictures (glyphs-objects scans (loop for (group) in these append group))))
                     (found strength
                            (format nil words (loop for (group) in these sum (length group)) (length pages))
-                           :rule (format nil rule)
+                           :rule (if (functionp rule) (funcall rule) (format nil rule))
                            :revision (revision-index revision) :page (1+ (first pages)) :objects pictures
                            :tally (list (loop for (group) in these sum (length group)) "character"
                                         (mapcar #'1+ pages))
@@ -2941,7 +3004,8 @@ when PLACE gives :FIELD for one of its characters."
                            :evidence (pictures-evidence pdf revision pictures)
                            :kind (and (every #'near-copy-p these) :near-pairs)
                            :place (and (every #'near-copy-p these)
-                                       (some (lambda (c) (some (lambda (g) (eq (funcall place g) :field)) (first c)))
+                                       (some (lambda (c)
+                                               (some (lambda (g) (eq (funcall place g) :field)) (copy-group-glyphs c)))
                                              these)
                                        :field)
                            :method (if (eq strength :strong) :characters-composed :characters-composed-resaved)))))
@@ -2957,8 +3021,9 @@ when none holds and too few were sampled."
   (cond ((and scan (scan-picture-unread scan)) (list :unread))
         ((and scan (black-and-white-p scan)) (list :black-and-white))
         (t (let ((reasons (remove nil (list (and scan (scan-picture-drawn scan) :drawn)
-                                            (and alike (< alike 4) :faint)
-                                            (and sampled (>= sampled 40) (< near 40) :uneven)
+                                            (and alike (not (judged-alike-p alike)) :faint)
+                                            (and sampled (>= sampled *alike-sampled-least*)
+                                                 (< near *alike-sampled-least*) :uneven)
                                             (and scan (plusp (scan-picture-rules scan))
                                                  (>= (* 10 (scan-picture-rules scan)) (scan-picture-ink scan)) :ruled)
                                             ;; lines run together only where they leave enough unread to tell
@@ -2966,7 +3031,7 @@ when none holds and too few were sampled."
                                                  (or (null measured) (null (scan-picture-characters scan))
                                                      (< measured (* *scan-read-least* (scan-picture-characters scan))))
                                                  :joined)))))
-             (if (or reasons (and sampled (>= sampled 40))) reasons (list :few))))))
+             (if (or reasons (and sampled (>= sampled *alike-sampled-least*))) reasons (list :few))))))
 
 (defun scan-picture-key (scan)
   "How SCAN, a SCAN-PICTURE, is named among the pictures measured: (OBJECT .
@@ -2982,7 +3047,7 @@ found too faint or drawn, and those of no character to measure."
     (append (loop for ((object . page) alike measured sampled near middle nil uneven)
                     in (remove-duplicates pictures :key #'first :test #'equal :from-end t)
                   for scan = (scan-of (cons object page))
-                  unless (and alike (>= alike 4) (not (and scan (scan-picture-drawn scan))))
+                  unless (and (judged-alike-p alike) (not (and scan (scan-picture-drawn scan))))
                     collect (list (1+ page) (unjudged-reasons scan alike sampled near measured)
                                   alike sampled near middle scan uneven))
             (loop for scan in scans
@@ -3021,13 +3086,14 @@ MIDDLE, how alike those near are, UNEVEN how alike its prints are within
 *UNEVEN-WITHIN* when its copies were sought all the same; NIL when nothing
 measured is said for REASON."
   (case reason
-    (:faint (format nil "page ~d: characters of the same shape alike to ~,1f grey levels; 4 are needed~:[~;; ~
+    (:faint (format nil "page ~d: characters of the same shape alike to ~,1f grey levels; ~d are needed~:[~;; ~
                          characters the same pixel for pixel, grain and all, sought all the same~]"
-                    page alike (>= alike *exact-grain-least*)))
-    (:uneven (format nil "page ~d: of ~:d characters set beside others, ~:d had one of their shape within 30 grey ~
-                          levels~@[, alike to ~,1f~]; 40 are needed~@[; within ~d grey levels they are alike to ~,1f, ~
+                    page alike *judged-alike-least* (>= alike *exact-grain-least*)))
+    (:uneven (format nil "page ~d: of ~:d characters set beside others, ~:d had one of their shape within ~d grey ~
+                          levels~@[, alike to ~,1f~]; ~d are needed~@[; within ~d grey levels they are alike to ~,1f, ~
                           and characters far nearer one another than that sought all the same~]"
-                     page sampled near middle (and uneven *uneven-within*) uneven))
+                     page sampled near *alike-within* middle *alike-sampled-least* (and uneven *uneven-within*)
+                     uneven))
     (:drawn (if (eq (scan-picture-drawn scan) :flat)
                 (format nil "page ~d: its blank paper strays by ~,1f grey levels and its characters' cores by a grey ~
                              level or less~@[; characters of the same shape alike to ~,1f~]"
@@ -3036,8 +3102,9 @@ measured is said for REASON."
                              levels, as a program draws it~@[; characters of the same shape alike to ~,1f~]"
                         page (scan-picture-paper-grain scan) alike)))
     ((:few :ruled :joined)
-     (and sampled (< sampled 40)
-          (format nil "page ~d: ~:d character~:p set beside others; 40 are needed" page sampled)))))
+     (and sampled (< sampled *alike-sampled-least*)
+          (format nil "page ~d: ~:d character~:p set beside others; ~d are needed" page sampled
+                  *alike-sampled-least*)))))
 
 (defun unjudged-findings (revision scans pictures)
   "The findings, for the record, of the scanned pages of SCANS not judged
@@ -3054,13 +3121,13 @@ detail said once, under the first reason it belongs to."
                                            (format nil (unjudged-reason-words reason (cdr these))))
                            :rule (format nil "Copies are told by the grain of the scan, which no two prints of a ~
                                               character share. Where characters of the same shape differ by less ~
-                                              than 4 grey levels on a scanned page (a picture drawn rather than ~
+                                              than ~d grey levels on a scanned page (a picture drawn rather than ~
                                               scanned, made black and white, or smoothed) every print looks like a ~
                                               copy, and none is told on it; nor where there are too few characters ~
                                               to tell how alike prints are, as on a page whose characters touch the ~
                                               rules of a table so that they cannot be cut apart from them, or whose ~
                                               lines are set so close that they run together; nor where fewer than ~
-                                              40 characters have a print of their shape within 30 grey levels, as ~
+                                              ~d characters have a print of their shape within ~d grey levels, as ~
                                               on a photograph whose light, focus or sharpening change across the ~
                                               page; nor on a picture whose blank paper strays by less than half a ~
                                               grey level and whose characters' cores by a grey level or less, as a ~
@@ -3076,8 +3143,9 @@ detail said once, under the first reason it belongs to."
                                               grey level or more, characters the same pixel for pixel, the grain of ~
                                               their ink too, are still sought and named, as no two prints share ~
                                               their grain. On a photograph whose prints are too unlike, characters ~
-                                              far nearer one another than its prints are within 60 grey levels are ~
-                                              still sought, and named worth a look at most.")
+                                              far nearer one another than its prints are within ~d grey levels are ~
+                                              still sought, and named worth a look at most."
+                                         *judged-alike-least* *alike-sampled-least* *alike-within* *uneven-within*)
                            :revision (revision-index revision) :page (first (first these))
                            :objects (remove-duplicates (mapcar (lambda (s) (mark-object (scan-picture-mark s))) scans))
                            :details (loop for (page nil alike sampled near middle scan uneven) in these
@@ -3097,7 +3165,7 @@ left unread, or fewer than *SCAN-READ-LEAST* of those its ink holds."
         for scan = (find (cons object page) scans :key #'scan-picture-key :test #'equal)
         for about = (and scan (scan-picture-characters scan))
         for bands = (if scan (scan-picture-tall-bands scan) 0)
-        when (and alike (>= alike 4) about (or (plusp bands) (< measured (* *scan-read-least* about))))
+        when (and (judged-alike-p alike) about (or (plusp bands) (< measured (* *scan-read-least* about))))
           collect (found :record (if (plusp bands)
                                      (format nil "Copies and grain checked on ~:d of about ~:d characters on page ~d: ~
                                                   ~:d band~:p of lines run together ~:[was~;were~] left unread, the ~

@@ -19,9 +19,12 @@
 run of text it is in. X0 Y0 X1 Y1 are the pixels of the picture it covers,
 the last excluded, from the top left of the picture as it is kept, its
 characters' feet below the baseline taken in. HEIGHT is its characters'
-height in pixels. INK is how many pixels within it are darker than the paper
-about it, by the measure LAYER-INK-LEVEL gives."
-  text mark x0 y0 x1 y1 height (ink 0))
+height in pixels."
+  text mark x0 y0 x1 y1 height)
+
+(defparameter *layer-words-listed* 20
+  "The most words over blank paper, and the most words of ink with none of
+the layer's, a finding of the text layer lists, each.")
 
 (defparameter *layer-feet* 0.3
   "How far below its baseline a word of a text layer is taken to reach, in
@@ -125,7 +128,7 @@ excluded, share any area (BOX-INTERSECTION)."
 mask of its own (/SMask or /Mask): a page kept in layers may keep its
 text's ink in the mask, leaving the picture itself blank paper."
   (some (lambda (m)
-          (let ((dict (mark-actual m)))
+          (let ((dict (mark-dict m)))
             (and (pdf-dictionary-p dict) (or (pdf-get dict "/SMask") (pdf-get dict "/Mask")) t)))
         (cons mark (mapcar #'first (mark-strips mark)))))
 
@@ -190,9 +193,18 @@ LAYER-READING, NIL when the page holds no layer over the picture. A word of
 the layer over another picture the page draws is not judged, as a page kept
 in layers (a background and the masks of its text) keeps its ink there; a
 page whose paper is not lighter than its ink by *LAYER-CONTRAST-LEAST*, or
-whose picture is drawn through a mask of its own (MASKED-PICTURE-P), is not
-judged at all."
+whose picture is drawn through a mask of its own (MASKED-PICTURE-P), or
+turned or flipped (UPRIGHT-PICTURE-P) under invisible text, is not judged at
+all."
   (let ((lw (layer-words marks mark width height)))
+    (when (and (null lw) (not (upright-picture-p mark))
+               (let ((box (list (mark-x0 mark) (mark-y0 mark) (mark-x1 mark) (mark-y1 mark))))
+                 (some (lambda (m) (and (eq (mark-kind m) :text) (invisible-text-p m)
+                                        (inside-box-p box (* 1/2 (+ (mark-x0 m) (mark-x1 m)))
+                                                      (* 1/2 (+ (mark-y0 m) (mark-y1 m))) 0)))
+                       marks)))
+      (return-from scan-layer
+        (make-layer-reading :unjudged "the picture is drawn turned or flipped")))
     (when lw
       (let* ((others (loop for m across marks
                            when (and (eq (mark-kind m) :image) (not (eq m mark))
@@ -220,7 +232,7 @@ judged at all."
                                for y1 = (min height (+ (layer-word-y1 w) grow))
                                when (and (>= (count-if #'alphanumericp (layer-word-text w)) 2)
                                          (>= h *layer-word-height-least*)
-                                         (<= (setf (layer-word-ink w) (dark-count grey width x0 y0 x1 y1 dark))
+                                         (<= (dark-count grey width x0 y0 x1 y1 dark)
                                              (max 2 (/ (* (- x1 x0) (- y1 y0)) 1000))))
                                  collect w)
                   :unread (unread-words words lw tilt)))))))))
@@ -282,19 +294,23 @@ be judged, why, for the record."
                                            30940 *layer-word-height-least*)
                              :revision (revision-index revision) :page page
                              :objects (list (mark-object m))
-                             :details (append (loop for w in blank
-                                                    collect (format nil "~s ~a: no ink under it"
-                                                                    (layer-word-text w)
-                                                                    (place (layer-word-box w))))
-                                              (loop for word in unread
-                                                    collect (format nil "a word of ink ~a: no word of the layer"
-                                                                    (place word (scan-picture-tilt scan)))))
+                             :details (append (capped-lines
+                                               (loop for w in blank repeat *layer-words-listed*
+                                                     collect (format nil "~s ~a: no ink under it"
+                                                                     (layer-word-text w)
+                                                                     (place (layer-word-box w))))
+                                               *layer-words-listed* (length blank))
+                                              (capped-lines
+                                               (loop for word in unread repeat *layer-words-listed*
+                                                     collect (format nil "a word of ink ~a: no word of the layer"
+                                                                     (place word (scan-picture-tilt scan))))
+                                               *layer-words-listed* (length unread)))
                              :evidence (append (pictures-evidence pdf revision (list (mark-object m)))
                                                (loop for w in blank
                                                      repeat 3
-                                                     append (nth-value 0 (mark-evidence pdf revision (layer-word-mark w)
-                                                                                        (format nil "the layer's ~s"
-                                                                                                (layer-word-text w))))))
+                                                     append (mark-evidence pdf revision (layer-word-mark w)
+                                                                           (format nil "the layer's ~s"
+                                                                                   (layer-word-text w)))))
                              :method :scan-changed-after-ocr)))))
 
 ;;; Characters that copy as others than they show

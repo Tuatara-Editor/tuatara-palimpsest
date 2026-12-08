@@ -33,7 +33,7 @@ made before the search (CHAT-NORMAL-TEXT).")
   "The bracketed places left to fill that a chatbot's letters and forms keep:
 the first element lists what such a place may begin with (\"[Insert date]\",
 \"[Your name]\", \"[Infoga datum]\"), the rest whole places
-(\"[Company name]\"). Office templates leave the same, which the finding says.")
+\(\"[Company name]\"). Office templates leave the same, which the finding says.")
 
 (defun chat-normal-text (text)
   "TEXT made ready for the search of *CHAT-PHRASES*: lower case, curly quotes
@@ -58,15 +58,27 @@ CHAT-NORMAL-TEXT makes it, is a place left to fill (*CHAT-PLACEHOLDERS*)."
                  (first *chat-placeholders*))
            (member inside (rest *chat-placeholders*) :test #'string=))))
 
+(defun count-matches (part text)
+  "How many times TEXT holds PART, counted from each place it begins."
+  (loop for at = (search part text) then (search part text :start2 (1+ at))
+        while at count t))
+
 (defun chat-traces (text)
   "The traces of a chatbot in TEXT, as CHAT-NORMAL-TEXT makes it: a list of
-(KIND PHRASE), KIND :self, :interface, :citation or :placeholder, PHRASE as
+\(KIND PHRASE), KIND :self, :interface, :citation or :placeholder, PHRASE as
 found in TEXT, lower case, each once, in the order of *CHAT-PHRASES*, the
-places left to fill last."
+places left to fill last. A phrase found only as part of another found is
+left out."
   (let ((found '()))
     (loop for (kind . phrases) in *chat-phrases*
           do (dolist (phrase phrases)
                (when (search phrase text) (push (list kind phrase) found))))
+    (setf found (remove-if (lambda (one)
+                             (some (lambda (other)
+                                     (and (not (eq one other)) (search (second one) (second other))
+                                          (= (count-matches (second one) text) (count-matches (second other) text))))
+                                   found))
+                           found))
     (loop for open = (position #\[ text) then (position #\[ text :start (1+ open))
           while open
           do (let* ((close (position #\] text :start open :end (min (length text) (+ open 42))))
@@ -88,9 +100,9 @@ shows the lines it is in."
           do (dolist (trace (chat-traces (if next (format nil "~a ~a" (car here) (car next)) (car here))))
                (unless (member trace traces :test #'equal)
                  (push trace traces)
-                 (setf shown (union shown (if (search (second trace) (car here))
-                                              (cdr here)
-                                              (append (cdr here) (cdr next))))))))
+                 (setf shown (union shown (cond ((search (second trace) (car here)) (cdr here))
+                                                ((and next (search (second trace) (car next))) (cdr next))
+                                                (t (append (cdr here) (cdr next)))))))))
     (when traces
       (setf traces (nreverse traces))
       (let ((kinds (remove-duplicates (mapcar #'first traces))))

@@ -34,8 +34,9 @@ explains packages, signatures and updates.
 
 To read scanned pages palimpsest needs three programs on the machine:
 bubblewrap, ImageMagick and poppler. On Fedora they are in the packages
-=bubblewrap=, =ImageMagick= and =poppler-utils=. A PDF with no scanned page
-needs none of them.
+=bubblewrap=, =ImageMagick= and =poppler-utils=. GraphicsMagick does as well
+as ImageMagick when it is the one installed. A PDF with no scanned page needs
+none of them.
 
 ** What it reads
 

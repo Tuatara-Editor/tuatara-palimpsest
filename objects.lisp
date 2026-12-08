@@ -15,39 +15,39 @@ LIMIT; with BELOW, how many are less than LIMIT."
   "What the JPEG picture MARK of REVISION draws says of itself, as the
 sections JPEG-METADATA gives (its EXIF and comments), read as data and
 never as a picture; NIL when it is no JPEG or says nothing."
-  (let ((filters (mapcar #'car (pdf-stream-filters (mark-actual mark)))))
+  (let ((filters (mapcar #'car (pdf-stream-filters (mark-dict mark)))))
     (when (and filters (mark-object mark) (jpeg-filter-p (car (last filters))))
-      (let* ((object (revision-object pdf revision (mark-object mark)))
-             (data (and object (if (rest filters) (stream-data pdf object) (raw-stream pdf object)))))
+      (let ((data (jpeg-picture-head pdf revision mark)))
         (and data (remove "" (ignore-errors (jpeg-metadata data)) :test #'string=))))))
 
 (defun check-images (pdf revision)
   "Pictures unlike the others, pictures added later, and what JPEG pictures say of the programs that made them."
   (let ((images (pictures-of pdf revision)) (out '()))
-    (flet ((props (m) (let ((d (mark-actual m)))
+    (flet ((props (m) (let ((d (mark-dict m)))
                         (list (format nil "~{~a~^ ~}" (mapcar #'car (pdf-stream-filters d)))
                               (let ((cs (pdf-get d "/ColorSpace")))
                                 (cond
+                                  ((null cs) "none")
                                   ((stringp cs) cs)
                                   ((pdf-ref-p cs)
                                    (let ((v (deref pdf revision cs)))
                                      (if (stringp v) v (princ-to-string (first (pdf-array-items v))))))
                                   (t (princ-to-string (first (pdf-array-items cs))))))
-                              (pdf-get d "/BitsPerComponent"))))
-           (dpi (m) (let ((w (pdf-get (mark-actual m) "/Width")) (placed (mark-width m)))
+                              (or (pdf-get d "/BitsPerComponent") "none"))))
+           (dpi (m) (let ((w (pdf-get (mark-dict m) "/Width")) (placed (mark-width m)))
                       (and (realp w) (> placed 1) (/ w (/ placed 72))))))
       (let ((ways '()))
         ;; each way a picture is kept unlike the others, (PICTURE WORDS RULE)
         (when (>= (length images) 3)
           (loop with all = (mapcar (lambda (i) (props (first i))) images)
                 for k below 3 for what in '("compression" "colour space" "bit depth")
-                do (let ((values (map 'vector (lambda (p) (nth k p)) all))
-                         (counts (make-hash-table :test 'equal)))
-                     (loop for v across values do (incf (gethash v counts 0)))
+                do (let* ((values (map 'vector (lambda (p) (nth k p)) all))
+                          (counts (make-hash-table :test 'equal))
+                          (shared (progn (loop for v across values do (incf (gethash v counts 0)))
+                                         (loop for c being the hash-values of counts maximize c))))
                      (loop for i in images for v across values
                            ;; a value no other picture has, while nearly all the others share one
-                           for other = (if (equal (aref values 0) v) (aref values 1) (aref values 0))
-                           when (and (= 1 (gethash v counts)) (>= (gethash other counts) (* 2/3 (1- (length values)))))
+                           when (and (= 1 (gethash v counts)) (>= shared (* 2/3 (1- (length values)))))
                              do (push (list i (format nil "a ~a (~a)" what v)
                                             (concatenate 'string "pictures made by one program for one document "
                                                          "share their compression, colour space and bit depth"))
@@ -82,7 +82,7 @@ never as a picture; NIL when it is no JPEG or says nothing."
                          :revision (revision-index revision)
                          :page (1+ (page-index (second i)))
                          :objects (list (mark-object m))
-                         :evidence (append (nth-value 0 (object-evidence pdf revision (mark-object m)))
+                         :evidence (append (object-evidence pdf revision (mark-object m))
                                            (mark-evidence pdf revision m "the picture"))
                          :method :picture-pasted)
                   out))))
@@ -101,7 +101,7 @@ never as a picture; NIL when it is no JPEG or says nothing."
                            :page (1+ (page-index page))
                            :objects (list (mark-object m))
                            :details (list (format nil "drawn: ~a" (mark-words page m)))
-                           :evidence (append (nth-value 0 (object-evidence pdf revision (mark-object m)))
+                           :evidence (append (object-evidence pdf revision (mark-object m))
                                              (mark-evidence pdf revision m "the picture"))
                            :method :picture-pasted :kind :picture-added)
                     out)))
@@ -124,7 +124,7 @@ never as a picture; NIL when it is no JPEG or says nothing."
                              :details (loop for line in (uiop:split-string text :separator '(#\Newline))
                                             when (plusp (length line))
                                             collect line)
-                             :evidence (nth-value 0 (object-evidence pdf revision (mark-object m)))
+                             :evidence (object-evidence pdf revision (mark-object m))
                              :method :picture-pasted)
                       out))))))
       out)))
@@ -172,14 +172,15 @@ set side by side, as their text is."
                  (written (and number (written-in pdf revision number)))
                  (later (and written (plusp (revision-index written))))
                  (box (box-of (deref pdf revision (pdf-get annot "/Rect"))))
-                 (evidence (and number (nth-value 0 (object-evidence pdf revision number))))
+                 (evidence (and number (object-evidence pdf revision number)))
                  (contents (let ((c (dref pdf revision annot "/Contents")))
                              (and (stringp c) (shorten-string c 80 :one-line t)))))
             (when (and (stringp subtype) (member subtype *content-like-annotations* :test #'string=))
               (push (found (if later :look :record)
-                           (format nil "A ~a annotation~@[ (object ~d)~] lies on page ~d~:[~;~:*, added in ~a~]~@[, ~
-                                        saying ~s~]: it can look like part of the page, but is laid over it."
-                                   (subseq subtype 1) number p (and later (revision-name written)) contents)
+                           (format nil "A~:[~;n~] ~a annotation~@[ (object ~d)~] lies on page ~d~:[~;~:*, added in ~
+                                        ~a~]~@[, saying ~s~]: it can look like part of the page, but is laid over it."
+                                   (find (char subtype 1) "AEIOU") (subseq subtype 1) number p
+                                   (and later (revision-name written)) contents)
                            :rule (concatenate 'string "Annotations are drawn over a page, not part of its content; "
                                                       "text boxes, stamps, shapes and ink can pass for the page "
                                                       "itself.")
@@ -200,8 +201,12 @@ set side by side, as their text is."
                            :evidence evidence)
                     out))
             (when (plusp (logand flags (logior 1 2 32)))
-              (push (found :look (format nil "A ~a annotation on page ~d is hidden from view (its flags are ~d)."
-                                         (or (name-text subtype) "")
+              (push (found :look (format nil "A~:[~;n~] ~@[~a ~]annotation on page ~d is hidden from view (its flags ~
+                                              are ~d)."
+                                         ;; the article as the next word wants it, the kind or "annotation"
+                                         (let ((kind (or (name-text subtype) "")))
+                                           (or (zerop (length kind)) (find (char kind 0) "AEIOU")))
+                                         (name-text subtype)
                                          p
                                          flags)
                            :rule "An annotation with its Invisible, Hidden or NoView flag set is not shown."
@@ -217,6 +222,8 @@ set side by side, as their text is."
       ((null v) nil)
       ((stringp v) v)
       ((pdf-dictionary-p v) (if (pdf-get v "/ByteRange") "(a signature)" "(a dictionary)"))
+      ((consp v) (format nil "[~{~a~^ ~}]" (mapcar (lambda (item) (if (stringp item) item (princ-to-string item)))
+                                                   (pdf-array-items v))))
       (t (princ-to-string v)))))
 
 (defun check-forms (pdf)
@@ -269,7 +276,7 @@ set side by side, as their text is."
                    :rule (concatenate 'string "The catalogue's /OCProperties /D /OFF (or /BaseState /OFF) lists "
                                               "optional content that is hidden as standard.")
                    :revision (revision-index revision) :objects hidden
-                   :evidence (loop for n in hidden repeat 6 append (nth-value 0 (object-evidence pdf revision n))))))))
+                   :evidence (loop for n in hidden repeat 6 append (object-evidence pdf revision n)))))))
 
 ;;; Pages across saves
 
@@ -327,7 +334,7 @@ set side by side, as their text is."
                                          :page (1+ (page-index page))
                                          :objects (and (page-number page) (list (page-number page)))
                                          :evidence (and (page-number page)
-                                                        (nth-value 0 (object-evidence pdf last (page-number page))))
+                                                        (object-evidence pdf last (page-number page)))
                                          :method :pages-changed :kind :page-size)
                                   out)))))
           (odd
@@ -488,7 +495,7 @@ program built on it (PAGES-WRITTEN-ANEW): worth a look, the pages named."
                                            (list (format nil "~a, of the same making (a font shared): strings spelled ~
                                                               the maker's way" (pages-words others :ranges t)))))
                      :evidence (loop for number in (page-contents first-page) repeat 2
-                                     append (nth-value 0 (object-evidence pdf revision number)))
+                                     append (object-evidence pdf revision number))
                      :steps (list (format nil "Decode the content stream~p of page ~d (object~:*~*~p ~{~d~^, ~}) and ~
                                                read the strings before Tj and TJ: (literal) and <hex>."
                                           (length (page-contents first-page)) (first numbers)
@@ -506,10 +513,10 @@ program built on it (PAGES-WRITTEN-ANEW): worth a look, the pages named."
 ;;; Actions, embedded files, encryption
 
 (defun dictionaries-within (value)
-  "VALUE, when it is a dictionary, and every dictionary written inside it, in
-its dictionaries and arrays, outermost first; not those it refers to, which
-are objects of their own. Followed no deeper than 32, as a file may nest
-without end."
+  "VALUE, when it is a dictionary, and every dictionary written inside it or
+inside VALUE as an array, in its dictionaries and arrays, outermost first; not
+those it refers to, which are objects of their own. Followed no deeper than 32,
+as a file may nest without end."
   (let ((found '()))
     (labels ((walk (v depth)
                (when (< depth 32)
@@ -529,41 +536,40 @@ object of its own and written inside another, as a link's /A is."
     (dolist (n (live-numbers pdf revision))
       (guarding-item (failed "the actions of object ~d" n)
         (let* ((object (revision-object pdf revision n)) (value (and object (pdf-indirect-get object :value))))
+          (dolist (action (dictionaries-within value))
+            (let ((kind (pdf-get action "/S")))
+              (when (and (stringp kind) (member kind '("/JavaScript"
+                                                      "/Launch"
+                                                      "/URI"
+                                                      "/SubmitForm"
+                                                      "/ImportData"
+                                                      "/GoToR"
+                                                      "/GoToE"
+                                                      "/RichMediaExecute") :test #'string=))
+                (push (list
+                        n
+                        (subseq kind 1)
+                        (let ((u (or (pdf-get action "/URI") (pdf-get action "/F") (pdf-get action "/JS"))))
+                          (and (stringp u) (shorten-string u 100 :one-line t))))
+                  acts))))
           (when (pdf-dictionary-p value)
-            (dolist (action (dictionaries-within value))
-              (let ((kind (pdf-get action "/S")))
-                (when (and (stringp kind) (member kind '("/JavaScript"
-                                                        "/Launch"
-                                                        "/URI"
-                                                        "/SubmitForm"
-                                                        "/ImportData"
-                                                        "/GoToR"
-                                                        "/GoToE"
-                                                        "/RichMediaExecute") :test #'string=))
-                  (push (list
-                          n
-                          (subseq kind 1)
-                          (let ((u (or (pdf-get action "/URI") (pdf-get action "/F") (pdf-get action "/JS"))))
-                            (and (stringp u) (shorten-string u 100 :one-line t))))
-                    acts))))
             (when (pdf-get value "/OpenAction") (push (list n "OpenAction" nil) acts))
             (when (and (pdf-get value "/AA") (not (pdf-get value "/FT")))
               (push (list n "AA (actions on events)" nil) acts))
-            (when (or (name-p (pdf-get value "/Type") "/EmbeddedFile") (pdf-get value "/EF"))
-              (unless (name-p (pdf-get value "/Type") "/EmbeddedFile")
-                (let* ((ef (dref pdf revision value "/EF"))
-                       (stream-ref (or (pdf-get ef "/UF") (pdf-get ef "/F")))
-                       (stream (and (pdf-ref-p stream-ref) (revision-object pdf revision (second stream-ref))))
-                       (size (or (pdf-get (dref pdf revision (and stream (pdf-indirect-get stream :value)) "/Params")
-                                          "/Size")
-                                 (and stream
-                                      (pdf-indirect-get stream :stream-start)
-                                      (- (pdf-indirect-get stream :stream-end)
-                                         (pdf-indirect-get stream :stream-start))))))
-                  (push (list n (let ((name (or (pdf-get value "/UF") (pdf-get value "/F"))))
-                                  (if (stringp name) name "(no name)")) size
-                              (and stream (written-in pdf revision (pdf-indirect-get stream :number))))
-                        files))))))))
+            (when (and (pdf-get value "/EF") (not (name-p (pdf-get value "/Type") "/EmbeddedFile")))
+              (let* ((ef (dref pdf revision value "/EF"))
+                     (stream-ref (or (pdf-get ef "/UF") (pdf-get ef "/F")))
+                     (stream (and (pdf-ref-p stream-ref) (revision-object pdf revision (second stream-ref))))
+                     (size (or (pdf-get (dref pdf revision (and stream (pdf-indirect-get stream :value)) "/Params")
+                                        "/Size")
+                               (and stream
+                                    (pdf-indirect-get stream :stream-start)
+                                    (- (pdf-indirect-get stream :stream-end)
+                                       (pdf-indirect-get stream :stream-start))))))
+                (push (list n (let ((name (or (pdf-get value "/UF") (pdf-get value "/F"))))
+                                (if (stringp name) name "(no name)")) size
+                            (and stream (written-in pdf revision (pdf-indirect-get stream :number))))
+                      files)))))))
     (append failed
      (loop for (strength kinds one many) in '((:look ("JavaScript"
                                                       "Launch"
@@ -591,7 +597,7 @@ object of its own and written inside another, as a link's /A is."
                                            collect (format nil "object ~d: ~a~@[ ~s~]" n kind what))
                             :evidence (loop for (n) in some
                                             repeat 10
-                                            append (nth-value 0 (object-evidence pdf revision n)))))
+                                            append (object-evidence pdf revision n))))
      (when files
        (setf files (nreverse files))
        (list (found (if (some (lambda (f) (and (fourth f) (plusp (revision-index (fourth f))))) files) :look :record)
@@ -610,7 +616,7 @@ object of its own and written inside another, as a link's /A is."
                                                         (1+ (revision-index written)))))
                     :evidence (loop for (n) in files
                                     repeat 10
-                                    append (nth-value 0 (object-evidence pdf revision n)))))))))
+                                    append (object-evidence pdf revision n))))))))
 
 (defun permission-words (p)
   "The permissions P, an encryption's /P, in words: what it does not allow."
@@ -619,7 +625,7 @@ object of its own and written inside another, as a link's /A is."
                                           (5 "copying")
                                           (6 "annotating")
                                           (9 "filling forms")
-                                           (10 "extracting for accessibility") (11 "assembling") (12 "printing well"))
+                                          (10 "extracting for accessibility") (11 "assembling") (12 "printing well"))
                       unless (logbitp (1- bit) p) collect words)))
     (if denied (format nil "it does not allow ~{~a~^, ~}" denied) "it allows everything")))
 

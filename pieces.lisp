@@ -485,8 +485,8 @@ way of laying them fits."
 (defparameter *light-sources-most* 40
   "How many of a page's characters, at most, a light copy is set beside for
 its source (LIGHT-COPIES): those it fits best at a glance
-(COARSE-REGREYED-DISTANCE). Each is laid under the
-copy 49 ways, so the most bounds the time a page of many light marks takes.")
+\(COARSE-REGREYED-DISTANCE). Each is laid under the copy 49 ways, so the most
+bounds the time a page of many light marks takes.")
 
 (defun light-copies (copies scans &optional (stamp-of (make-hash-table)))
   "COPIES (groups of COPIED-GLYPHS), each strong group all of whose characters
@@ -808,27 +808,27 @@ time grows with the pixels of the box."
             for j from inset below (- h inset)
             do (loop for i from inset below (- w inset)
                      do (when (clear-p i j)
-                         (let ((k 0) (paper t))
-                           (declare (type fixnum k))
-                           (loop for dj fixnum from -1 to 1
-                                 do (loop for di fixnum from -1 to 1
-                                          do (let* ((u (- (+ i di 0.5d0) (/ w 2d0)))
-                                                    (z (- (+ j dj 0.5d0) (/ h 2d0)))
-                                                    (g (cut-grey-at theirs across rows (+ mx (* c u) (* s z))
-                                                                    (+ my (- (* c z) (* s u))))))
-                                               (declare (type double-float u z g))
-                                               (unless (< theirs-light g white-grey) (setf paper nil))
-                                               (setf (aref nine k)
-                                                     (float (aref own (+ (* (+ j margin dj) own-across) i margin di))
-                                                      1d0)
-                                                     (aref theirs-nine k) g)
-                                               (incf k))))
-                           (when paper
-                             (let ((mine (aref nine 4)) (source-grey (aref theirs-nine 4)))
-                               (declare (type double-float mine source-grey))
-                               (setf (aref at n) (+ (* j w) i) (aref as n) (- mine (middle nine))
-                                     (aref bs n) (- source-grey (middle theirs-nine)) (sbit live n) 1)
-                               (incf n))))))))
+                          (let ((k 0) (paper t))
+                            (declare (type fixnum k))
+                            (loop for dj fixnum from -1 to 1
+                                  do (loop for di fixnum from -1 to 1
+                                           do (let* ((u (- (+ i di 0.5d0) (/ w 2d0)))
+                                                     (z (- (+ j dj 0.5d0) (/ h 2d0)))
+                                                     (g (cut-grey-at theirs across rows (+ mx (* c u) (* s z))
+                                                                     (+ my (- (* c z) (* s u))))))
+                                                (declare (type double-float u z g))
+                                                (unless (< theirs-light g white-grey) (setf paper nil))
+                                                (setf (aref nine k)
+                                                      (float (aref own (+ (* (+ j margin dj) own-across) i margin di))
+                                                       1d0)
+                                                      (aref theirs-nine k) g)
+                                                (incf k))))
+                            (when paper
+                              (let ((mine (aref nine 4)) (source-grey (aref theirs-nine 4)))
+                                (declare (type double-float mine source-grey))
+                                (setf (aref at n) (+ (* j w) i) (aref as n) (- mine (middle nine))
+                                      (aref bs n) (- source-grey (middle theirs-nine)) (sbit live n) 1)
+                                (incf n))))))))
     ;; pixels of columns or rows holding fewer than 3 left out, until none is; then the mean of each column, then
     ;; of each row, taken out of both, the pixels taken last first
     (let ((column-count (make-array w :element-type 'fixnum)) (row-count (make-array h :element-type 'fixnum))
@@ -903,25 +903,10 @@ the way across SOURCE's box)."
 that holds one or more: of an even count the upper of the two middle ones,
 as MEDIAN-OF gives it. The time grows with the numbers."
   (declare (type (simple-array double-float (*)) numbers))
-  (let* ((n (length numbers)) (away (make-array n :element-type 'double-float))
-         (k (floor n 2)) (lo 0) (hi (1- n)))
-    (declare (type fixnum n k lo hi))
+  (let* ((n (length numbers)) (away (make-array n :element-type 'double-float)))
+    (declare (type fixnum n))
     (dotimes (i n) (setf (aref away i) (abs (aref numbers i))))
-    ;; the Kth least, the vector parted about a pivot until K stands alone
-    (loop
-      (when (>= lo hi) (return (aref away k)))
-      (let ((pivot (aref away (ash (+ lo hi) -1))) (i lo) (j hi))
-        (declare (type double-float pivot) (type fixnum i j) (optimize speed))
-        (loop (loop while (< (aref away i) pivot) do (incf i))
-              (loop while (> (aref away j) pivot) do (decf j))
-              (when (<= i j)
-                (rotatef (aref away i) (aref away j))
-                (incf i)
-                (decf j))
-              (when (> i j) (return)))
-        (cond ((<= k j) (setf hi j))
-              ((>= k i) (setf lo i))
-              (t (return (aref away k))))))))
+    (nth-least away n (floor n 2))))
 
 (defun clipped-grain-correlations (own theirs apart)
   "The correlations, each from -1 to 1, of two vectors of double floats as
@@ -1436,9 +1421,10 @@ picture of fewer than 40 characters, too few to tell its blocks."
                                               inside))
                            (elsewhere (count-if (lambda (ws) (some (lambda (v) (near-ways-p v best)) ws)) outside))
                            ;; the characters about it: how many have a block there, and how many carry one
-                           (near (count-if (lambda (e) (loop for v below 64 thereis (and (near-ways-p v best)
-                                                                                         (>= (aref (first e) v) 0))))
-                                                                                         around))
+                           (near (count-if (lambda (e)
+                                             (loop for v below 64
+                                                   thereis (and (near-ways-p v best) (>= (aref (first e) v) 0))))
+                                           around))
                            (near-carrying (count-if (lambda (e) (some (lambda (v) (near-ways-p v best)) (second e)))
                                                     around))
                            ;; how flat the blocks about it typically are there

@@ -14,7 +14,8 @@ octets alone."))
 (declare-package-needs
  '("bwrap" "shuts in the examination of each file and the programs that read its pictures" :required t
    :install "install bubblewrap")
- '(("magick" "convert") "turns the pictures of scanned pages into pixels" :install "install ImageMagick")
+ '(("magick" "convert-im6.q16" "convert-im6.q16hdri" "gm") "turns the pictures of scanned pages into pixels"
+   :install "install ImageMagick or GraphicsMagick")
  '("pdftoppm" "reads fax (CCITT) and JBIG2 pictures" :install "install poppler-utils (poppler)"))
 
 (dolist (file '("groups" "pdf" "shut-in" "content" "covers" "findings" "metadata" "producers" "structure"

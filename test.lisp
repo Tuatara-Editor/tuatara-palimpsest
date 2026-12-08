@@ -9369,7 +9369,7 @@ changed."
                      scan))))
     (multiple-value-bind (ways scan) (characters 1.5)
       (is = 1 (length ways) "~s" ways)
-      (let ((glyph (fifth (first ways))))
+      (let ((glyph (seventh (first ways))))
         (true (< 1.2 (second (first ways)) 1.8) "~s" ways)
         (is = (+ 20 (* 9 19) 12 -1) (palimpsest::glyph-x0 glyph))
         (true (search "pixels below the line through its neighbours' feet"
@@ -10615,6 +10615,7 @@ as a picture editor's nearest-pixel scaling does."
   ;; for a JFIF header giving only how its pixels are shaped
   (flet ((jpeg (&rest segments) (coerce (append '(#xff #xd8) (apply #'append segments) '(#xff #xda 0 2))
                                         '(simple-array (unsigned-byte 8) (*))))
+         (density (octets) (values-list (palimpsest::jpeg-layout-density (palimpsest::jpeg-layout octets))))
          (jfif (unit x y) (list #xff #xe0 0 16 74 70 73 70 0 1 2 unit (ash x -8) (logand x 255) (ash y -8)
                                 (logand y 255) 0 0)))
     (let ((exif (append '(#xff #xe1 0 66 69 120 105 102 0 0)
@@ -10622,15 +10623,14 @@ as a picture editor's nearest-pixel scaling does."
                         ;; in inches
                         '(73 73 42 0 8 0 0 0 3 0 26 1 5 0 1 0 0 0 50 0 0 0 27 1 5 0 1 0 0 0 50 0 0 0)
                         '(40 1 3 0 1 0 0 0 2 0 0 0 0 0 0 0 88 2 0 0 1 0 0 0))))
-      (is equal '(300 300 "JFIF") (multiple-value-list (palimpsest::jpeg-density (jpeg (jfif 1 300 300)))))
-      (is = 300 (round (palimpsest::jpeg-density (jpeg (jfif 2 118 118)))))
-      (false (palimpsest::jpeg-density (jpeg (jfif 0 1 1))))
-      (false (palimpsest::jpeg-density (jpeg)))
-      (is equal '(600 600 "EXIF") (multiple-value-list (palimpsest::jpeg-density (jpeg exif))))
-      (is equal '(300 300 "JFIF") (multiple-value-list (palimpsest::jpeg-density (jpeg (jfif 1 300 300) exif))))
+      (is equal '(300 300 "JFIF") (multiple-value-list (density (jpeg (jfif 1 300 300)))))
+      (is = 300 (round (density (jpeg (jfif 2 118 118)))))
+      (false (density (jpeg (jfif 0 1 1))))
+      (false (density (jpeg)))
+      (is equal '(600 600 "EXIF") (multiple-value-list (density (jpeg exif))))
+      (is equal '(300 300 "JFIF") (multiple-value-list (density (jpeg (jfif 1 300 300) exif))))
       ;; a header cut short is read as far as it goes
-      (false (palimpsest::jpeg-density (coerce '(#xff #xd8 #xff #xe0 0 16 74 70 73 70)
-                                               '(simple-array (unsigned-byte 8) (*))))))))
+      (false (density (coerce '(#xff #xd8 #xff #xe0 0 16 74 70 73 70) '(simple-array (unsigned-byte 8) (*))))))))
 
 (define-test (palimpsest palimpsest-scan-resolution-told)
   ;; a page is of a paper size either way up, within 3 %
@@ -12920,6 +12920,17 @@ paper and all, or with DARKEN only where they are darker. TO, changed."
                                         (if darken (min g (aref to (+ (* y 600) x))) g))))))))))
     to))
 
+(defun pal-compared-files (paths)
+  "The PDFs at PATHS read in this process and set beside one another, as six values: the COMPARED-FILEs, then what
+FILES-COMPARED gives: the short route of what the command does with each PDF read shut in."
+  (let ((files '()) (room palimpsest::*compared-marks-pixels-most*))
+    (dolist (path paths)
+      (let ((file (palimpsest::compared-file path room)))
+        (decf room (loop for m in (palimpsest::compared-file-marks file) sum (length (palimpsest::ink-mark-pixels m))))
+        (push file files)))
+    (setf files (nreverse files))
+    (multiple-value-call #'values files (palimpsest::files-compared files))))
+
 (define-test (palimpsest palimpsest-signature-copied-resized-or-turned)
   ;; a signature lifted from one scanned page and laid on another smaller, larger or turned, paper and all or
   ;; only where it is darker, or so on its own page: worth a look, both places and the size and turn named
@@ -12985,7 +12996,7 @@ paper and all, or with DARKEN only where they are darker. TO, changed."
                              (put "questioned.pdf"
                                   (pal-scanned-pages (list (pal-signature-resized (pal-signed-page :seed 8) signed
                                                                                   295 335 160 400 0.8 0.05)))))))
-            (multiple-value-bind (files pictures pairs left turned) (palimpsest::compared-files paths)
+            (multiple-value-bind (files pictures pairs left turned) (pal-compared-files paths)
               (is = 0 (length pairs))
               (is = 1 (length turned))
               (when turned
@@ -12997,7 +13008,7 @@ paper and all, or with DARKEN only where they are darker. TO, changed."
                   (pal-has text "0 pairs of marks as large as a signature or a stamp the same in two, 1 alike at"))))
             ;; past the bound the list says what was not fitted
             (let ((palimpsest::*turned-pixels-read-most* -1))
-              (multiple-value-bind (files pictures pairs left turned untried) (palimpsest::compared-files paths)
+              (multiple-value-bind (files pictures pairs left turned untried) (pal-compared-files paths)
                 (false turned)
                 (is = 1 untried)
                 (pal-has (palimpsest::pieces-text
@@ -13029,7 +13040,7 @@ paper and all, or with DARKEN only where they are darker. TO, changed."
             do (false (turned (list signed again)) label)
                (when (string= label "fitted smaller")
                  (with-test-directory (dir)
-                   (is = 0 (length (nth-value 4 (palimpsest::compared-files
+                   (is = 0 (length (nth-value 4 (pal-compared-files
                                                  (list (put dir "known.pdf" (pal-scanned-pages (list signed)))
                                                        (put dir "again.pdf" (pal-scanned-pages (list again)))))))))))
       ;; a copy laid at its source's place on another page, smaller, larger or turned a little: the rest of the
@@ -13292,7 +13303,7 @@ points. An object named again draws the picture it was given first."
         (put "notes.txt" (pal-octets "not a PDF"))
         (let ((paths (palimpsest::directory-pdfs (namestring dir))))
           (is equal '("a.pdf" "b.PDF" "c.pdf" "d.pdf" "e.pdf") (mapcar #'file-namestring paths))
-          (multiple-value-bind (files pictures pairs) (palimpsest::compared-files paths)
+          (multiple-value-bind (files pictures pairs) (pal-compared-files paths)
             (is = 5 (length files))
             (is = 1 (length pictures))
             (is equal '("a.pdf" "b.PDF")
@@ -13380,7 +13391,7 @@ points. An object named again draws the picture it was given first."
              (c (put "c.pdf" (pal-picture-pages 1 (list (list 20 0 72 100 120 60 (pal-signature-picture 1))))))
              (d (put "d.pdf" (pal-picture-pages 1 (list (list 20 0 72 100 120 60 (pal-signature-picture 2))))))
              (broken (put "broken.pdf" (pal-octets "%PDF-1.7" 10 "not a PDF past its first line"))))
-        (multiple-value-bind (files pictures pairs) (palimpsest::compared-files (list a b c d broken))
+        (multiple-value-bind (files pictures pairs) (pal-compared-files (list a b c d broken))
           (is = 0 (length pictures))
           (is = 0 (length pairs))
           (dolist (file files)
@@ -13396,7 +13407,7 @@ points. An object named again draws the picture it was given first."
                    (format nil "Only the first ~d PDFs were compared (*compared-files-most*); 7 more found were not"
                            (length files))))
         (let ((palimpsest::*compared-marks-pixels-most* 1000))
-          (let ((files (palimpsest::compared-files (list a b))))
+          (let ((files (pal-compared-files (list a b))))
             (true (every (lambda (f) (and (null (palimpsest::compared-file-marks f))
                                           (search "not kept" (palimpsest::compared-file-why f))))
                          files))))))))
@@ -13786,7 +13797,9 @@ colours keeps them."
         (prints (loop for k below 2000
                       collect (list (format nil "/cases/~4,'0d-fingerprint.txt" k) (format nil "~d.pdf" k)
                                     (list (list :method (format nil "way-~d" (mod k 20))))))))
-    (pal-with-functions ((palimpsest::cases-alike-p (lambda (a b) (incf calls) (funcall alike a b))))
+    (pal-with-functions ((palimpsest::cases-alike-p (lambda (a b &optional shared)
+                                                      (incf calls)
+                                                      (funcall alike a b shared))))
       (is = 2000 (length (palimpsest::group-fingerprints prints))))
     (true (<= calls (* 20 (/ (* 100 99) 2))) "~:d pairs set beside each other" calls)))
 
@@ -13797,7 +13810,9 @@ colours keeps them."
          (prints (loop for k below 300
                        collect (list (format nil "/cases/~4,'0d-fingerprint.txt" k) (format nil "~d.pdf" k)
                                      '((:method "one-way"))))))
-    (pal-with-functions ((palimpsest::cases-alike-p (lambda (a b) (incf calls) (funcall alike a b)))
+    (pal-with-functions ((palimpsest::cases-alike-p (lambda (a b &optional shared)
+                                                      (incf calls)
+                                                      (funcall alike a b shared)))
                          (tuatara:job-check-stop (lambda ()
                                                    (if (eq sb-thread:*current-thread* here)
                                                        (when (> (incf checks) 2) (error "stopped"))
@@ -14392,3 +14407,672 @@ font object of its own, and the file names PRODUCER."
                                           (cons 3 (format nil "~a /Annots [12 0 R] >>" page))
                                           '(12 . #.(concatenate 'string "<< /Type /Annot /Subtype /Square /Rect "
                                                                         "[60 690 300 720] /IC [1 1 1] >>")))))))))
+
+(define-test (palimpsest palimpsest-tagged-picture-keeps-its-dictionary)
+  ;; a picture drawn inside a tag with /Alt, as a tagged PDF draws its figures: the picture keeps its dictionary,
+  ;; the tag's words are kept apart
+  (let ((pdf (palimpsest::read-pdf
+              (pal-page-of "/MediaBox [0 0 200 200] /Resources << /XObject << /Im1 7 0 R >> >> /Contents 4 0 R"
+                           "/Figure <</Alt (A photo) /MCID 0>> BDC q 100 0 0 100 50 50 cm /Im1 Do Q EMC"
+                           :more (list (list 7 :stream #.(concatenate 'string "/Type /XObject /Subtype /Image /Width 2 "
+                                                                    "/Height 2 /ColorSpace /DeviceGray "
+                                                                    "/BitsPerComponent 8")
+                                             "abcd")))
+              :name "test.pdf")))
+    (multiple-value-bind (revision page) (pal-first-page pdf)
+      (let ((picture (find :image (palimpsest::marks-of pdf revision page) :key #'palimpsest::mark-kind)))
+        (true picture)
+        (is eql 2 (palimpsest::pdf-get (palimpsest::mark-dict picture) "/Width"))
+        (is equal "A photo" (palimpsest::mark-actual picture))))))
+
+(define-test (palimpsest palimpsest-signature-in-folded-saves)
+  ;; an honest signature over its own save, and a later save: when the saves are read as one past
+  ;; *palimpsest-most-revisions*, the signature is not judged to stop short, and the report says the saves after
+  ;; it were not compared
+  (let ((octets (pal-save (pal-signed) '((6 . "<< /Producer (Kea Writer 1.1) >>")))))
+    (flet ((signature-findings (most)
+             (let ((tuatara-user:*palimpsest-most-revisions* most))
+               (palimpsest::check-signatures (palimpsest::read-pdf octets :name "test.pdf")))))
+      (false (find :strong (signature-findings 500) :key #'palimpsest::finding-strength))
+      (let ((found (signature-findings 1)))
+        (false (find :strong found :key #'palimpsest::finding-strength)
+               "~s" (mapcar #'palimpsest::finding-words found))
+        (true (pal-finding found :record "read as one"))))))
+
+(define-test (palimpsest palimpsest-page-tree-node-rewritten)
+  ;; a later save rewrites only the page-tree node, so that the page's inherited resources name another form the
+  ;; first save already held: the page is set beside the save before, and the node, with /Type or without, is
+  ;; taken as changing what the page shows
+  (flet ((node (form type)
+           (format nil "<< ~a/Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> ~
+                        /XObject << /X1 ~d 0 R >> >> >>" type form))
+         (form (total)
+           (list :stream "/Type /XObject /Subtype /Form /BBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >>"
+                 (format nil "BT /F1 12 Tf 72 600 Td (Total ~a) Tj ET" total))))
+    (dolist (type '("/Type /Pages " ""))
+      (let* ((first (pal-save #() (list '(1 . "<< /Type /Catalog /Pages 2 0 R >>")
+                                        (cons 2 (node 6 "/Type /Pages "))
+                                        '(3 . "<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>")
+                                        '(4 :stream "" "/X1 Do")
+                                        '(5 . "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+                                        (cons 6 (form "100.00"))
+                                        (cons 7 (form "900.00"))
+                                        '(8 . "<< /Keep 7 0 R >>"))
+                              :trailer "/Root 1 0 R /Info 8 0 R"))
+             (pdf (palimpsest::read-pdf (pal-save first (list (cons 2 (node 7 type)))
+                                                  :trailer "/Root 1 0 R /Info 8 0 R")
+                                        :name "test.pdf"))
+             (revisions (palimpsest::pdf-revisions pdf))
+             (changes (palimpsest::account-changes (palimpsest::compare-revision pdf (aref revisions 1)))))
+        (is = 1 (length changes) "~s" type)
+        (true (palimpsest::page-change-text (first changes)))
+        (is eq :content (palimpsest::change-kind pdf (aref revisions 0) (aref revisions 1) 2) "~s" type))))
+  ;; a save that only adds a page rewrites the node too: the page already there is not said to change
+  (let* ((pdf (palimpsest::read-pdf (pal-save (pal-original)
+                                              (list '(2 . "<< /Type /Pages /Kids [3 0 R 10 0 R] /Count 2 >>")
+                                                    '(10 . #.(concatenate 'string "<< /Type /Page /Parent 2 0 R "
+                                                                          "/MediaBox [0 0 612 792] /Contents 4 0 R "
+                                                                          "/Resources << /Font << /F1 5 0 R >> "
+                                                                          ">> >>"))))
+                                    :name "test.pdf"))
+         (changes (palimpsest::account-changes (palimpsest::compare-revision pdf (palimpsest::last-revision pdf)))))
+    (is = 1 (length changes))
+    (true (null (palimpsest::page-change-old (first changes))))))
+
+(define-test (palimpsest palimpsest-signature-of-a-negative-range-in-a-changed-file)
+  ;; a file naming LibreOffice whose /DocChecksum no longer holds, with a signature dictionary whose /ByteRange
+  ;; holds a negative number: the strong finding stands, and the metadata check finishes
+  (let ((findings (nth-value 2 (pal-read (pal-save #() (list '(1 . "<< /Type /Catalog /Pages 2 0 R >>")
+                                                           '(2 . "<< /Type /Pages /Kids [] /Count 0 >>")
+                                                           '(4 . #.(concatenate 'string "<< /Type /Sig /ByteRange "
+                                                                                "[0 -5 10 20] /Contents <00> >>"))
+                                                           '(6 . "<< /Producer (LibreOffice 26.8) >>"))
+                                                 :trailer (format nil "/Root 1 0 R /Info 6 0 R /ID [<AB12> <AB12>] ~
+                                                                       /DocChecksum /~32,'0d" 0))))))
+    (true (pal-finding findings :strong "changed where it lay") "~s" (mapcar #'palimpsest::finding-words findings))
+    (false (pal-finding findings nil "could not finish"))))
+
+(define-test (palimpsest palimpsest-forms-in-layers-and-boxes)
+  ;; a form drawn inside a layer that is off, a form whose own /OC names that layer, and one whose /OC is a
+  ;; membership dictionary of it: their text is hidden as text written there directly is; a form's text outside
+  ;; its /BBox is clipped away
+  (let* ((form (lambda (number oc text y)
+                 (list number :stream (format nil "/Type /XObject /Subtype /Form /BBox [0 0 300 300]~@[ /OC ~a~] ~
+                                                   /Resources << /Font << /F1 5 0 R >> >>" oc)
+                       (format nil "BT /F1 12 Tf 72 ~d Td (~a) Tj ET" y text))))
+         (pdf (palimpsest::read-pdf
+               (pal-save #() (list '(1 . #.(concatenate 'string "<< /Type /Catalog /Pages 2 0 R /OCProperties << "
+                                                        "/OCGs [7 0 R] /D << /OFF [7 0 R] >> >> >>"))
+                                   '(2 . "<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
+                                   '(3 . #.(concatenate 'string "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+                                                        "/Contents 4 0 R /Resources << /Font << /F1 5 0 R >> "
+                                                        "/XObject << /X1 6 0 R /X2 8 0 R /X3 9 0 R /X4 10 0 R >> "
+                                                        "/Properties << /L1 7 0 R >> >> >>"))
+                                   '(4 :stream "" #.(concatenate 'string "/OC /L1 BDC BT /F1 12 Tf 72 700 Td (direct) "
+                                                                 "Tj ET /X1 Do EMC /X2 Do /X3 Do /X4 Do BT /F1 12 Tf "
+                                                                 "72 500 Td (outside) Tj ET"))
+                                   '(5 . "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+                                   (funcall form 6 nil "inlayer" 100)
+                                   '(7 . "<< /Type /OCG /Name (L) >>")
+                                   (funcall form 8 "7 0 R" "ownlayer" 120)
+                                   (funcall form 9 "<< /Type /OCMD /OCGs [7 0 R] >>" "membership" 140)
+                                   (funcall form 10 nil "pastbox" 600)))
+               :name "test.pdf")))
+    (multiple-value-bind (revision page) (pal-first-page pdf)
+      (let ((marks (coerce (palimpsest::marks-of pdf revision page) 'list)))
+        (flet ((mark (text) (find text marks :key #'palimpsest::mark-text :test #'equal)))
+          (dolist (text '("direct" "inlayer" "ownlayer" "membership"))
+            (true (and (mark text) (palimpsest::mark-hidden (mark text))) "~a" text))
+          (false (palimpsest::mark-hidden (mark "outside")))
+          (false (palimpsest::mark-clipped (mark "inlayer")))
+          (true (palimpsest::mark-clipped (mark "pastbox"))))))))
+
+(define-test (palimpsest palimpsest-palette-read-as-written)
+  ;; a palette written as a string whose first octets look like the mark of UTF-16 or UTF-8, in the page's
+  ;; resources or in an object of its own: each colour is the octets the file writes
+  (loop for (palette entry) in '(("<FEFFFF000000>" (254 255 255)) ("<EFBBBF102030>" (239 187 191)))
+        do (dolist (inline '(t nil))
+             (let* ((space (format nil "[/Indexed /DeviceRGB 1 ~a]" palette))
+                    (pdf (palimpsest::read-pdf
+                          (pal-page-of (format nil "/MediaBox [0 0 200 200] /Resources << /ColorSpace << /CS0 ~a >> >> ~
+                                                    /Contents 4 0 R" (if inline space "7 0 R"))
+                                       "/CS0 cs 0 sc 10 10 50 50 re f"
+                                       :more (list (cons 7 space)))
+                          :name "test.pdf")))
+               (multiple-value-bind (revision page) (pal-first-page pdf)
+                 (let ((fill (find :fill (palimpsest::marks-of pdf revision page) :key #'palimpsest::mark-kind)))
+                   (is equal (mapcar (lambda (c) (/ c 255)) entry) (and fill (palimpsest::mark-colour fill))
+                       "~a ~a" palette inline)))))))
+
+(define-test (palimpsest palimpsest-offset-past-the-end)
+  ;; a cross-reference entry naming an offset past the end of the file: the check of cross-references
+  ;; finishes, and says the entry points at no object
+  (let* ((octets (pal-save #() (list '(1 . "<< /Type /Catalog /Pages 2 0 R >>")
+                                     '(2 . "<< /Type /Pages /Kids [] /Count 0 >>")
+                                     '(3 . "<< /Note (x) >>"))
+                           :trailer "/Root 1 0 R"))
+         (at (search (pal-octets "0000000000 65535 f") octets)))
+    (replace octets (pal-octets "9999999999") :start1 (+ at (* 3 20)))
+    (let ((findings (nth-value 2 (pal-read octets))))
+      (false (pal-finding findings nil "could not finish") "~s" (mapcar #'palimpsest::finding-words findings))
+      (true (find-if (lambda (f) (some (lambda (line) (search "past the end of the file" line))
+                                       (palimpsest::finding-evidence f)))
+                     findings)))))
+
+(define-test (palimpsest palimpsest-action-in-an-array-object)
+  ;; a page whose /Annots is an array object holding its annotation written in place: the annotation's Launch
+  ;; action is named, as it is when the annotation is an object of its own
+  (let ((findings (nth-value 2 (pal-read (pal-page-of "/MediaBox [0 0 612 792] /Annots 7 0 R" ""
+                                                      :more (list (cons 7 #.(concatenate 'string
+                                                                                         "[ << /Type /Annot /Subtype "
+                                                                                         "/Link /Rect [0 0 612 792] /A "
+                                                                                         "<< /S /Launch /F (cmd.exe) "
+                                                                                         ">> >> ]"))))))))
+    (true (pal-finding findings :look "(Launch)") "~s" (mapcar #'palimpsest::finding-words findings))))
+
+(define-test (palimpsest palimpsest-transport-as-freight)
+  ;; two pages that each list freight as "Transport" with its own amount, the total after it: no carried total
+  ;; disagrees; "Transport" as the last amount of one page and the first of the next is a carried total
+  (flet ((two-pages (first second)
+           (flet ((content (rows)
+                    (format nil "~:{BT /F1 10 Tf 72 ~d Td (~a) Tj ET BT /F1 10 Tf 400 ~:*~:*~d Td (~*~a) Tj ET~%~}"
+                            (loop for (label amount) in rows for y downfrom 700 by 20 collect (list y label amount)))))
+             (pal-save #() (list '(1 . "<< /Type /Catalog /Pages 2 0 R >>")
+                                 '(2 . #.(concatenate 'string "<< /Type /Pages /Kids [3 0 R 7 0 R] /Count 2 /MediaBox "
+                                                      "[0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> >>"))
+                                 '(3 . "<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>")
+                                 (list 4 :stream "" (content first))
+                                 '(5 . "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+                                 '(6 . "<< /Producer (Kea Writer) >>")
+                                 '(7 . "<< /Type /Page /Parent 2 0 R /Contents 8 0 R >>")
+                                 (list 8 :stream "" (content second)))))))
+    (let ((findings (nth-value 2 (pal-read (two-pages '(("Widgets" "100.00") ("Transport" "250.00") ("Total" "350.00"))
+                                                      '(("Gadgets" "500.00") ("Transport" "300.00")
+                                                        ("Total" "800.00")))))))
+      (false (pal-finding findings nil "forward: the two disagree") "~s" (mapcar #'palimpsest::finding-words findings)))
+    (let ((findings (nth-value 2 (pal-read (two-pages '(("Widgets" "100.00") ("Transport" "350.00"))
+                                                      '(("Transport" "450.00") ("Gadgets" "500.00")))))))
+      (true (pal-finding findings :look "Page 1 carries 350,00 forward and page 2 brings 450,00 forward")
+            "~s" (mapcar #'palimpsest::finding-words findings)))))
+
+(define-test (palimpsest palimpsest-xmp-unread-is-not-removed)
+  ;; a later save writing XMP this reader cannot take is put on record, not said to remove the XMP; a save
+  ;; dropping /Metadata removes it
+  (let ((original (pal-save #() (list '(1 . "<< /Type /Catalog /Pages 2 0 R /Metadata 7 0 R >>")
+                                      '(2 . "<< /Type /Pages /Kids [] /Count 0 >>")
+                                      (list 7 :stream "/Type /Metadata /Subtype /XML"
+                                            #.(concatenate 'string "<x:xmpmeta xmlns:x='adobe:ns:meta/'><rdf:RDF "
+                                                           "xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'>"
+                                                           "<rdf:Description xmlns:xmp='http://ns.adobe.com/xap/1.0/' "
+                                                           "xmp:CreatorTool='Kea Writer'/></rdf:RDF></x:xmpmeta>"))))))
+    (let ((findings (nth-value 2 (pal-read (pal-save original (list (list 7 :stream "/Type /Metadata /Subtype /XML"
+                                                                          "<x:xmpmeta <<<")))))))
+      (false (pal-finding findings nil "removes the XMP") "~s" (mapcar #'palimpsest::finding-words findings))
+      (true (pal-finding findings :record "XMP metadata that cannot be read")))
+    (true (pal-finding (nth-value 2 (pal-read (pal-save original '((1 . "<< /Type /Catalog /Pages 2 0 R >>")))))
+                       :look "removes the XMP"))
+    ;; the key kept, naming an object the file does not hold: removed
+    (let ((findings (nth-value 2 (pal-read (pal-save original
+                                                     '((1 . "<< /Type /Catalog /Pages 2 0 R /Metadata 99 0 R >>")))))))
+      (true (pal-finding findings :look "removes the XMP") "~s" (mapcar #'palimpsest::finding-words findings))
+      (false (pal-finding findings nil "cannot be read here")))))
+
+(define-test (palimpsest palimpsest-pages-past-the-most-noted)
+  ;; a page tree of more pages than *palimpsest-most-objects*, written inside their parent: the pages past it are
+  ;; left out, and the PDF says so
+  (let* ((tuatara-user:*palimpsest-most-objects* 3)
+         (node "<< /Type /Pages /Kids [<< /Type /Page >> << /Type /Page >>] /Count 2 >>")
+         (pdf (palimpsest::read-pdf (pal-save #() (list '(1 . "<< /Type /Catalog /Pages 2 0 R >>")
+                                                         (cons 2 (format nil "<< /Type /Pages /Kids [~a ~a] /Count 4 >>"
+                                                                         node node)))
+                                             :trailer "/Root 1 0 R")
+                                    :name "test.pdf")))
+    (is = 3 (length (palimpsest::pages-of pdf (palimpsest::last-revision pdf))))
+    (true (find-if (lambda (note) (search "more than 3 pages" note)) (palimpsest::pdf-notes pdf)))))
+
+(define-test (palimpsest palimpsest-pictures-unlike-what-most-share)
+  ;; six pictures, the first two each of a bit depth no other has, the other four sharing one: both odd ones
+  ;; named, the first as well as the second
+  (let* ((depths '(1 2 8 8 8 8))
+         (pdf (palimpsest::read-pdf
+               (pal-page-of (format nil "/MediaBox [0 0 612 792] /Resources << /XObject << ~{/Im~d ~:*~d 0 R ~} >> >> ~
+                                         /Contents 4 0 R" (loop for k from 10 below 16 collect k))
+                            (format nil "~{q 72 0 0 72 0 0 cm /Im~d Do Q ~}" (loop for k from 10 below 16 collect k))
+                            :more (loop for k from 10 for depth in depths
+                                        collect (list k :stream (format nil "/Type /XObject /Subtype /Image /Width 100 ~
+                                                                             /Height 100 /ColorSpace /DeviceGray ~
+                                                                             /BitsPerComponent ~d" depth)
+                                                      "x")))
+               :name "test.pdf"))
+         (findings (palimpsest::check-images pdf (palimpsest::last-revision pdf))))
+    (true (pal-finding findings nil "(object 10) on page 1 has a bit depth (1)")
+          "~s" (mapcar #'palimpsest::finding-words findings))
+    (true (pal-finding findings nil "(object 11) on page 1 has a bit depth (2)"))))
+
+(define-test (palimpsest palimpsest-copied-paper-to-the-edges)
+  ;; a line of words reaching the right and bottom edges of a picture: the blocks of 8 by 8 pixels starting
+  ;; at the last column and row they can are searched too
+  (let* ((width 100) (height 60)
+         (bands (palimpsest::word-bands (list (palimpsest::make-word-box :x0 10 :y0 40 :x1 100 :y1 60 :column 0))
+                                        0 width height)))
+    (is = 1 (sbit bands (+ (* 30 width) (- width 8))))
+    (is = 1 (sbit bands (+ (* (- height 8) width) 50)))
+    (is = 0 (sbit bands (+ (* 30 width) (- width 7))))))
+
+(define-test (palimpsest palimpsest-chat-trace-on-its-own-line)
+  ;; a phrase standing whole on the second line is shown with that line alone; a phrase part of a longer one
+  ;; found is not quoted again
+  (is equal '((:self "as of my knowledge cutoff"))
+      (palimpsest::chat-traces (palimpsest::chat-normal-text "As of my knowledge cutoff in 2023, the rate was 4%")))
+  (is equal '((:self "as of my knowledge cutoff") (:self "my knowledge cutoff"))
+      (palimpsest::chat-traces (palimpsest::chat-normal-text "As of my knowledge cutoff, and my knowledge cutoff")))
+  (let ((found (pal-finding (nth-value 2 (pal-read (pal-lines-page "Dear Sir," "As an AI language model, I cannot.")))
+                            :look "words a chatbot writes about itself")))
+    (true found)
+    (false (search "Dear Sir" (format nil "~{~a~%~}" (palimpsest::finding-evidence found))))))
+
+(define-test (palimpsest palimpsest-report-words-not-lisp)
+  ;; values put into the report's sentences as a reader writes them: an array in square brackets, no NIL, and
+  ;; "an" before a vowel
+  (let ((pdf (palimpsest::read-pdf (pal-original) :name "test.pdf")))
+    (is equal "[/A /B]" (palimpsest::field-value pdf (palimpsest::last-revision pdf) '(("/V" "/A" "/B")))))
+  (let ((findings (nth-value 2 (pal-read (pal-page-of "/MediaBox [0 0 612 792] /Annots [7 0 R]" ""
+                                                      :more '((7 . #.(concatenate 'string "<< /Type /Annot /Subtype "
+                                                                                  "/Ink /Rect [10 10 50 50] /F 2 "
+                                                                                  ">>"))))))))
+    (true (pal-finding findings nil "An Ink annotation") "~s" (mapcar #'palimpsest::finding-words findings))
+    (false (pal-finding findings nil "A Ink")))
+  ;; an annotation of no kind: "An annotation"
+  (let ((findings (nth-value 2 (pal-read (pal-page-of "/MediaBox [0 0 612 792] /Annots [7 0 R]" ""
+                                                      :more '((7 . "<< /Type /Annot /Rect [10 10 50 50] /F 2 >>")))))))
+    (true (pal-finding findings nil "An annotation on page 1") "~s" (mapcar #'palimpsest::finding-words findings)))
+  ;; four pictures alike and one that gives no bit depth: "none", not NIL
+  (let* ((pdf (palimpsest::read-pdf
+               (pal-page-of (format nil "/MediaBox [0 0 612 792] /Resources << /XObject << ~{/Im~d ~:*~d 0 R ~} >> >> ~
+                                         /Contents 4 0 R" (loop for k from 10 below 15 collect k))
+                            (format nil "~{q 72 0 0 72 0 0 cm /Im~d Do Q ~}" (loop for k from 10 below 15 collect k))
+                            :more (loop for k from 10 below 15
+                                        collect (list k :stream (format nil "/Type /XObject /Subtype /Image /Width 100 ~
+                                                                             /Height 100 /ColorSpace /DeviceGray~
+                                                                             ~:[ /BitsPerComponent 8~;~]" (= k 10))
+                                                      "x")))
+               :name "test.pdf"))
+         (findings (palimpsest::check-images pdf (palimpsest::last-revision pdf))))
+    (true (pal-finding findings nil "a bit depth (none)") "~s" (mapcar #'palimpsest::finding-words findings))
+    (false (find-if (lambda (f) (search "NIL" (palimpsest::finding-words f))) findings))))
+
+(define-test (palimpsest palimpsest-glyphs-shown-cheaply)
+  ;; the text matrix moved on along a line of 20,000 characters, and past TJ's numbers between them: the octets
+  ;; made for each character held low
+  (let* ((count 20000)
+         (pdf (palimpsest::read-pdf (pal-one-page (format nil "BT /F1 10 Tf 72 700 Td (~a) Tj [~{~a~}] TJ ET"
+                                                          (make-string count :initial-element #\a)
+                                                          (loop repeat count collect "(a) -20 ")))
+                                    :name "test.pdf")))
+    (multiple-value-bind (revision page) (pal-first-page pdf)
+      (let ((per-glyph (/ (pal-consed (lambda () (palimpsest::page-marks pdf revision page))) (* 2 count))))
+        (true (< per-glyph 1300) "~,1f octets a character" per-glyph)))))
+
+(define-test (palimpsest palimpsest-signatures-share-their-work)
+  ;; a file signed twice: what each later save changes and what the last save reaches are worked out once,
+  ;; not again for each signature
+  (let ((pdf (palimpsest::read-pdf (pal-save (pal-second-signature) '((6 . "<< /Producer (Kea Writer 1.2) >>")))
+                                   :name "test.pdf"))
+        (reaches 0) (kinds 0))
+    (sb-int:encapsulate 'palimpsest::reachable 'pal-count
+                        (lambda (function &rest arguments)
+                          ;; what a save's trailer leads to, not what a page draws with
+                          (when (= 2 (length arguments)) (incf reaches))
+                          (apply function arguments)))
+    (sb-int:encapsulate 'palimpsest::change-kind 'pal-count
+                        (lambda (function &rest arguments) (incf kinds) (apply function arguments)))
+    (unwind-protect (palimpsest::check-signatures pdf)
+      (sb-int:unencapsulate 'palimpsest::reachable 'pal-count)
+      (sb-int:unencapsulate 'palimpsest::change-kind 'pal-count))
+    (is = 2 (length (palimpsest::signatures pdf (palimpsest::last-revision pdf))))
+    (true (<= reaches (length (palimpsest::pdf-revisions pdf))) "~d" reaches)
+    ;; each later save's objects once: the save after both signatures is not worked out for each
+    (true (<= kinds (loop for r across (palimpsest::pdf-revisions pdf) for k from 0
+                          when (plusp k)
+                            sum (+ (length (palimpsest::revision-added r)) (length (palimpsest::revision-changed r)))))
+          "~d" kinds)))
+
+(define-test (palimpsest palimpsest-jpeg-head-within-its-limit)
+  ;; a JPEG whose segments before its picture data run on for 2.6 MB: no more of it is read than
+  ;; *credentials-store-most*
+  (let* ((segment (pal-octets #xff #xe1 #xfd #xe8 (make-array 64998 :element-type '(unsigned-byte 8)
+                                                                      :initial-element 65)))
+         (data (apply #'pal-octets #xff #xd8 (loop repeat 40 collect segment)))
+         (pdf (palimpsest::read-pdf (pal-page-of "/MediaBox [0 0 612 792] /Contents 4 0 R" ""
+                                                 :more (list (list 7 :stream #.(concatenate 'string "/Type /XObject "
+                                                                                          "/Subtype /Image /Width 8 "
+                                                                                          "/Height 8 /Filter "
+                                                                                          "/DCTDecode")
+                                                                   data)))
+                                    :name "test.pdf"))
+         (palimpsest::*credentials-store-most* 2000000))
+    (let ((head (palimpsest::jpeg-head pdf (palimpsest::revision-object pdf (palimpsest::last-revision pdf) 7))))
+      (true head)
+      (true (<= (length head) 2000000) "~:d" (length head)))))
+
+(define-test (palimpsest palimpsest-middles-one-way)
+  ;; the middle of the others, each left out in turn, of an even count halfway between the two middle ones; the
+  ;; middle distance from 0, the upper of two
+  (is equalp #(3 3 2 2) (palimpsest::middles-leaving-out #(1 2 3 4)))
+  (is equalp #(5/2 2 3/2) (palimpsest::middles-leaving-out #(1 2 3)))
+  (is = 3d0 (palimpsest::middle-skipping (coerce '(1d0 2d0 3d0 4d0 5d0) '(simple-array double-float (*))) 2 nil 5
+                                           :mean))
+  (is = 3d0 (palimpsest::middle-distance (coerce '(-1d0 3d0 -4d0 2d0) '(simple-array double-float (*))))))
+
+(define-test (palimpsest palimpsest-long-number-at-point)
+  ;; a number of eight digits at point, or ending just before it, read whole, not its last six digits
+  (let ((buffer (tuatara.buffer:make-buffer (tuatara.buffer:unique-buffer-name "*Palimpsest number test*"))))
+    (unwind-protect
+         (let ((text (format nil "object 12345678 there~%")))
+           (tuatara:set-made-text buffer text)
+           (setf (tuatara.buffer:buffer-point buffer) (+ (search "12345678" text) 8))
+           (is = 12345678 (palimpsest::number-at-point buffer))
+           (setf (tuatara.buffer:buffer-point buffer) (+ (search "12345678" text) 5))
+           (is = 12345678 (palimpsest::number-at-point buffer)))
+      (tuatara.buffer:kill-buffer buffer))))
+
+(define-test (palimpsest palimpsest-cases-of-many-traits-in-time)
+  ;; 300 prints sharing one way, each of 300 traits from a pool of 400, as a fingerprint made by hand might hold:
+  ;; grouped within three seconds; a print's traits are read once each and no more than *fingerprint-traits-most*
+  (let* ((random (sb-ext:seed-random-state 7))
+         (prints (loop for k below 300
+                       collect (list (format nil "/cases/~d-fingerprint.txt" k) (format nil "~d.pdf" k)
+                                     (cons '(:method "one-way")
+                                           (loop repeat 300
+                                                 collect (list :method (format nil "way-~d" (random 400 random))))))))
+         (start (get-internal-real-time)))
+    (palimpsest::group-fingerprints prints)
+    (true (< (/ (- (get-internal-real-time) start) internal-time-units-per-second) 3)))
+  (with-test-directory (dir)
+    (let ((path (format nil "~amany-fingerprint.txt" dir)))
+      (alexandria:write-string-into-file
+       (format nil "palimpsest fingerprint 1~%file: many.pdf~%~{method: way-~d~%~}method: way-1~%"
+               (loop for k below 500 collect k))
+       path)
+      (multiple-value-bind (name traits cut) (palimpsest::read-fingerprint path)
+        (declare (ignore name))
+        (is = palimpsest::*fingerprint-traits-most* (length traits))
+        (is = (length traits) (length (remove-duplicates traits :test #'equal)))
+        (true cut))
+      ;; and the list of cases says so
+      (pal-has (palimpsest::pieces-text (palimpsest::cases-pieces dir (list (list (list (list path "many.pdf" '()))
+                                                                                  '()))
+                                                                  0 1))
+               "1 fingerprint held more than 200 traits"))))
+
+(define-test (palimpsest palimpsest-jpeg-markers-named)
+  ;; a JPG or DAC segment is named as such, not as a frame; a table numbered 4 or more, which no frame can use,
+  ;; is not taken as the luminance table
+  (is equal "JPG" (palimpsest::marker-name #xc8))
+  (is equal "DAC" (palimpsest::marker-name #xcc))
+  (is equal "SOF2" (palimpsest::marker-name #xc2))
+  (let ((octets (coerce (append '(#xff #xd8 #xff #xdb 0 67 4) (loop repeat 64 collect 50) '(#xff #xda 0 2))
+                        '(simple-array (unsigned-byte 8) (*)))))
+    (false (third (palimpsest::jpeg-layout-tables (palimpsest::jpeg-layout octets))))))
+
+(define-test (palimpsest palimpsest-thumbnail-to-its-edges)
+  ;; a thumbnail 157 pixels across, its cells 15 wide: a change only in its last seven columns is found, in a
+  ;; cell flush with the right edge
+  (let* ((across 157) (down 100)
+         (picture (make-array (* across down) :element-type '(unsigned-byte 8)))
+         (thumbnail (make-array (* across down) :element-type '(unsigned-byte 8))))
+    (dotimes (y down)
+      (dotimes (x across)
+        (let ((g (+ 60 (mod (+ (* 7 x) (* 13 y) (* x y)) 120))))
+          (setf (aref picture (+ (* y across) x)) g
+                (aref thumbnail (+ (* y across) x)) (if (and (>= x 151) (< 30 y 70)) (min 255 (+ g 90)) g)))))
+    (let ((found (palimpsest::thumbnail-likeness thumbnail across down picture across down)))
+      (true (plusp (second found)) "~s" found)
+      (is = across (third (fourth found))))))
+
+(define-test (palimpsest palimpsest-greys-counted-one-way)
+  ;; the paper's middle grey and the ink's core read from a page's counts of grey levels, as a walk of the counts
+  ;; finds them
+  (let ((counts (make-array 256 :initial-element 0)))
+    (setf (aref counts 20) 10 (aref counts 40) 490 (aref counts 200) 100 (aref counts 230) 300)
+    (is = 230 (palimpsest::paper-grey counts 128))
+    (is = 20 (palimpsest::core-grey counts 128))
+    (is = 0 (palimpsest::core-grey (make-array 256 :initial-element 0) 128))
+    (is = 255 (palimpsest::paper-grey (make-array 256 :initial-element 0) 300))))
+
+(define-test (palimpsest palimpsest-font-uses-of-one-name-bounded)
+  ;; uses of fonts of one name past *same-name-uses-most*: only the first are set beside one another, and the
+  ;; PDF says so
+  (let ((pdf (palimpsest::read-pdf (pal-two-widths :width 520 :figures 556 :later t) :name "test.pdf")))
+    (true (palimpsest::same-name-unlike-widths pdf (palimpsest::last-revision pdf)))
+    (let ((palimpsest::*same-name-uses-most* 1))
+      (false (palimpsest::same-name-unlike-widths pdf (palimpsest::last-revision pdf))))
+    (true (find-if (lambda (note) (search "(*same-name-uses-most*)" note)) (palimpsest::pdf-notes pdf)))))
+
+(define-test (palimpsest palimpsest-outline-clips-read-once-a-height)
+  ;; a square's outline under a clip: the clip's spans worked out once for each height its corners share, two
+  ;; for four corners
+  (flet ((square (x0 y0 x1 y1)
+           (cons nil (list (coerce (list x0 y0 x1 y0 x1 y1 x0 y1) '(simple-array single-float (*)))))))
+    (let ((shape (palimpsest::make-mark :kind :fill :stroke '(0 0 0) :stroke-alpha 1 :stroke-width 1
+                                        :outline (square 10.0 10.0 50.0 50.0)
+                                        :clips (list (square 0.0 0.0 100.0 100.0))))
+          (calls 0))
+      (sb-int:encapsulate 'palimpsest::outline-spans 'pal-count
+                          (lambda (function &rest arguments) (incf calls) (apply function arguments)))
+      (unwind-protect (true (palimpsest::outline-shows-p shape))
+        (sb-int:unencapsulate 'palimpsest::outline-spans 'pal-count))
+      (is = 2 calls))))
+
+(define-test (palimpsest palimpsest-marks-untried-as-the-search-would-try-them)
+  ;; marks of one size past the bound of those each is set beside: counted as untried only where the two may be
+  ;; named, as the search would try them; a mark later in reading order that may not be named is no untried pair
+  (let* ((one (first (pal-page-marks (pal-signed-page :signed t))))
+         (marks (loop repeat 300 collect (copy-structure one)))
+         (named (list (first marks) (car (last marks))))
+         (palimpsest::*mark-candidates-most* 1))
+    (is = 0 (nth-value 1 (palimpsest::alike-marks marks (lambda (a b) (and (member a named) (member b named))))))
+    (true (plusp (nth-value 1 (palimpsest::alike-marks marks (constantly t)))))))
+
+(define-test (palimpsest palimpsest-rewriters-named-one-way)
+  ;; the programs that write a PDF anew are told by the one table of programs and its rule for words: iTextSharp
+  ;; is named, and named as one that rewrites
+  (is equal '("iTextSharp") (mapcar #'second (palimpsest::tools-in "iTextSharp 5.5.13" :libraries t)))
+  ;; named only to tell a file written anew, never as a program in the report
+  (false (palimpsest::tools-in "%MuPDF 1.23"))
+  (flet ((named (producer)
+           (palimpsest::rewriter-named-p
+            (palimpsest::read-pdf (pal-save #() (list '(1 . "<< /Type /Catalog /Pages 2 0 R >>")
+                                                      '(2 . "<< /Type /Pages /Kids [] /Count 0 >>")
+                                                      (cons 6 (format nil "<< /Producer (~a) >>" producer))))
+                                  :name "test.pdf"))))
+    (true (named "iTextSharp 5.5.13"))
+    (true (named "Apache PDFBox 2.0"))
+    ;; a name within a longer word names nothing, as the word rule reads names
+    (false (named "Kea PDFBoxer 1.0"))
+    (false (named "Kea Writer 1.0"))))
+
+(define-test (palimpsest palimpsest-layer-over-a-turned-picture-said)
+  ;; invisible text over a picture drawn a quarter turned: the layer is not judged, and the reading says why,
+  ;; not that the page holds no layer; a finding's lines capped, how many more said
+  (let* ((picture (palimpsest::make-mark :kind :image :x0 0 :y0 0 :x1 100 :y1 100 :matrix '(0 100 -100 0)))
+         (text (palimpsest::make-mark :kind :text :text "Total" :mode 3 :x0 10 :y0 10 :x1 40 :y1 20))
+         (reading (palimpsest::scan-layer (vector picture text) picture
+                                          (make-array (* 100 100) :element-type '(unsigned-byte 8)
+                                                                  :initial-element 255)
+                                          100 100 128 (make-array 256 :initial-element 0) '() 0)))
+    (true reading)
+    (true (and reading (search "turned or flipped" (palimpsest::layer-reading-unjudged reading)))))
+  (is equal '("a" "b" "and 2 more") (palimpsest::capped-lines '("a" "b" "c" "d") 2))
+  (is equal '("a" "b" "and 8 more") (palimpsest::capped-lines '("a" "b") 2 10))
+  (is equal '("a" "b") (palimpsest::capped-lines '("a" "b") 2)))
+
+(define-test (palimpsest palimpsest-covered-run-with-a-character-of-no-width)
+  ;; a run wholly under a white box, one of its characters of no width: the run is covered, not partly
+  (let* ((pdf (palimpsest::read-pdf
+               (pal-one-page "BT /F1 12 Tf 72 700 Td (ABAB) Tj ET 1 1 1 rg 60 690 120 30 re f"
+                             :fonts "/F1 7 0 R"
+                             :more (list (cons 7 #.(concatenate 'string "<< /Type /Font /Subtype /Type1 /BaseFont "
+                                                                "/Helvetica /FirstChar 65 /LastChar 66 /Widths "
+                                                                "[600 0] >>"))))
+               :name "test.pdf")))
+    (multiple-value-bind (revision page) (pal-first-page pdf)
+      (let ((covers (palimpsest::page-covers (palimpsest::marks-of pdf revision page))))
+        (true covers)
+        (is eq :covered (first (first covers)) "~s" (mapcar #'first covers))))))
+
+(define-test (palimpsest palimpsest-background-runs-set-against-the-page-once)
+  ;; whether a run is drawn under all the page's text is told from where the page's first text runs are drawn,
+  ;; not by setting it against every run
+  (let* ((runs (loop for k from 1 to 3
+                     collect (palimpsest::make-mark :kind :text :text (format nil "w~d" k) :order k
+                                                    :colour (if (= k 1) '(0.9 0.9 0.9) '(0 0 0)))))
+         (counts (palimpsest::text-counts runs)))
+    (is equal '(1 2 1) (palimpsest::run-orders runs counts))
+    (is equal '(nil nil nil) (palimpsest::run-orders '() counts))))
+
+(define-test (palimpsest palimpsest-ink-colour-by-counts)
+  ;; the colour of a character's darkest quarter of ink, told by counting its greys: 8 pixels of ink, the two
+  ;; darkest red; and a grey page kept in colours makes no cuts of its colours
+  (let* ((width 8) (grey (make-array width :element-type '(unsigned-byte 8)))
+         (octets (make-array (* 3 width) :element-type '(unsigned-byte 8)))
+         (glyph (palimpsest::make-glyph :x0 0 :y0 0 :x1 width :y1 1)))
+    (dotimes (x width)
+      (let ((g (if (< x 2) 20 (+ 60 x))))
+        (setf (aref grey x) g)
+        (setf (aref octets (* 3 x)) (if (< x 2) 200 g) (aref octets (+ 1 (* 3 x))) (if (< x 2) 0 g)
+              (aref octets (+ 2 (* 3 x))) (if (< x 2) 0 g))))
+    (is equal '(200 0 0) (palimpsest::ink-colour grey width 128 (cons octets 3) glyph)))
+  ;; a character of 1,600 pixels of ink: next to nothing made to tell its colour
+  (let* ((width 40) (grey (make-array (* width width) :element-type '(unsigned-byte 8)))
+         (colours (cons (make-array (* 3 width width) :element-type '(unsigned-byte 8) :initial-element 50) 3))
+         (glyph (palimpsest::make-glyph :x0 0 :y0 0 :x1 width :y1 width)))
+    (dotimes (k (length grey)) (setf (aref grey k) (mod k 100)))
+    (palimpsest::ink-colour grey width 128 colours glyph)
+    (true (< (pal-consed (lambda () (palimpsest::ink-colour grey width 128 colours glyph))) 1024)))
+  (let* ((pixels (make-array 16 :element-type '(unsigned-byte 8) :initial-element 90))
+         (glyph (palimpsest::make-glyph :pixels pixels :width 4 :x0 2 :y0 2 :x1 6 :y1 6))
+         (octets (make-array (* 3 8 8) :element-type '(unsigned-byte 8) :initial-element 90)))
+    (false (palimpsest::channel-cuts (cons octets 3) 8 glyph))
+    (setf (aref octets 0) 10)
+    (true (palimpsest::channel-cuts (cons octets 3) 8 glyph))))
+
+(define-test (palimpsest palimpsest-scan-marks-found-once)
+  ;; the scanned pictures of a revision are found once, however many checks ask
+  (let* ((pdf (palimpsest::read-pdf (pal-scanned (pal-scan)) :name "test.pdf"))
+         (revision (palimpsest::last-revision pdf))
+         (calls 0))
+    (sb-int:encapsulate 'palimpsest::pictures-of 'pal-count
+                        (lambda (function &rest arguments) (incf calls) (apply function arguments)))
+    (unwind-protect (dotimes (k 3) (palimpsest::scan-marks pdf revision))
+      (sb-int:unencapsulate 'palimpsest::pictures-of 'pal-count))
+    (is = 1 calls)))
+
+(define-test (palimpsest palimpsest-copy-rules-state-their-parameters)
+  ;; the rules of the copies check say the figures their parameters hold, not words fixed beside them
+  (flet ((rules () (loop for (nil nil nil nil rule) in palimpsest::*copy-reports*
+                         collect (if (functionp rule) (funcall rule) (format nil rule)))))
+    (let ((standard (format nil "~{~a~%~}" (rules))))
+      (pal-has standard "fewer than 40 of them have a print of their shape within 30 grey levels")
+      (pal-has standard "within 60 grey levels")
+      (pal-has standard "one in twelve or more")
+      (pal-has standard "when it lies half as far or less")
+      (pal-has standard "a third as near or nearer")
+      (pal-has standard "one is half as dark again"))
+    (let ((palimpsest::*alike-sampled-least* 45) (palimpsest::*uneven-within* 70)
+          (palimpsest::*doubled-share-least* 1/10) (palimpsest::*regreyed-copy-near* 1/4))
+      (let ((tuned (format nil "~{~a~%~}" (rules))))
+        (pal-has tuned "fewer than 45 of them")
+        (pal-has tuned "within 70 grey levels")
+        (pal-has tuned "one in ten or more")
+        (pal-has tuned "a quarter as near or nearer")))))
+
+(define-test (palimpsest palimpsest-font-added-late-to-a-merged-file)
+  ;; a file merged from 51 documents, each its own font object of one subset, then a subset of the name with
+  ;; other widths added by a later save: the late one is still set beside the others, and named
+  (let* ((numbers (loop for k from 20 below 71 collect k))
+         (fonts (format nil "~{/F~d ~:*~d 0 R~^ ~}" numbers))
+         (first (pal-save #() (append (list '(1 . "<< /Type /Catalog /Pages 2 0 R >>")
+                                            '(2 . "<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
+                                            (cons 3 (format nil "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 ~
+                                                                 792] /Resources << /Font << ~a >> >> /Contents 4 ~
+                                                                 0 R >>" fonts))
+                                            '(4 :stream "" "BT /F20 10 Tf 72 700 Td (Invoice 2026 for Kea) Tj ET")
+                                            '(6 . "<< /Producer (Kea Writer) >>")
+                                            '(9 :stream "" "font program"))
+                                      (loop for k in numbers collect (pal-width-font k "ABCDEF+KeaSans" :file 9)))))
+         (octets (pal-save first (list (cons 3 (format nil "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] ~
+                                                            /Resources << /Font << ~a /F8 8 0 R >> >> /Contents 4 ~
+                                                            0 R >>" fonts))
+                                       '(4 :stream "" #.(concatenate 'string "BT /F20 10 Tf 72 700 Td (Invoice 2026 "
+                                                                     "for Kea) Tj ET BT /F8 10 Tf 72 680 Td (Total "
+                                                                     "1834) Tj ET"))
+                                       (pal-width-font 8 "GHIJKL+KeaSans" :width 520 :figures 556 :file 10)
+                                       '(10 :stream "" "font program"))))
+         (pdf (palimpsest::read-pdf octets :name "test.pdf")))
+    (true (palimpsest::same-name-unlike-widths pdf (palimpsest::last-revision pdf)))
+    (false (find-if (lambda (note) (search "(*same-name-uses-most*)" note)) (palimpsest::pdf-notes pdf)))))
+
+(define-test (palimpsest palimpsest-palette-read-once-a-page)
+  ;; a page setting an /Indexed space of a string palette 5,000 times: the palette read again from its object
+  ;; once, not for each operator
+  (let* ((count 5000)
+         (pdf (palimpsest::read-pdf
+               (pal-page-of "/MediaBox [0 0 200 200] /Resources << /ColorSpace << /CS0 7 0 R >> >> /Contents 4 0 R"
+                            (format nil "~{~a~}" (loop repeat count collect "/CS0 cs 0 sc 10 10 5 5 re f "))
+                            :more (list (cons 7 "[/Indexed /DeviceRGB 1 <FEFFFF000000>]")))
+               :name "test.pdf"))
+         (reads 0))
+    (multiple-value-bind (revision page) (pal-first-page pdf)
+      (sb-int:encapsulate 'palimpsest::raw-object-value 'pal-count
+                          (lambda (function &rest arguments) (incf reads) (apply function arguments)))
+      (let ((consed (unwind-protect (pal-consed (lambda () (palimpsest::page-marks pdf revision page)))
+                      (sb-int:unencapsulate 'palimpsest::raw-object-value 'pal-count))))
+        (true (<= reads 2) "~:d reads" reads)
+        (true (< (/ consed count) 4000) "~,1f octets an operator" (/ consed count))))))
+
+(define-test (palimpsest palimpsest-report-written-in-the-background)
+  ;; writing the report as text is a job: the command returns before the file is written, and the job's work
+  ;; writes it and gives its SHA-256
+  (with-test-directory (dir)
+    (let* ((path (namestring (ensure-directories-exist (merge-pathnames "evidence/invoice.pdf" dir))))
+           (target (namestring (merge-pathnames "invoice-revision-report.txt" dir)))
+           (directory (tuatara.defaults::new-private-directory
+                       (tuatara.defaults::private-cache-directory "palimpsest/")))
+           (tuatara.command:*editor* (nth-value 1 (run-keys "" :text "")))
+           (started '()))
+      (with-open-file (o path :direction :output :element-type '(unsigned-byte 8)) (write-sequence (pal-edited) o))
+      (let ((job (palimpsest::make-palimpsest-job nil path directory))
+            (report (tuatara.buffer:make-buffer "*Palimpsest: invoice.pdf*")))
+        (unwind-protect
+             (progn
+               (palimpsest::examine job)
+               (setf (tuatara.buffer:buffer-local report 'palimpsest::analysis)
+                     (palimpsest::palimpsest-job-analysis job))
+               (let ((tuatara.command:*current-buffer* report))
+                 (pal-with-functions ((palimpsest::ask-write-target (lambda (&rest arguments)
+                                                                      (declare (ignore arguments))
+                                                                      target))
+                                      (tuatara:start-job-thread (lambda (job work &rest keys)
+                                                                  (declare (ignore keys))
+                                                                  (push (cons job work) started)
+                                                                  job)))
+                   (palimpsest::palimpsest-write-report)))
+               (is = 1 (length started))
+               (false (probe-file target))
+               (destructuring-bind (write-job . work) (first started)
+                 (true (palimpsest::palimpsest-write-job-p write-job))
+                 (funcall work write-job)
+                 (pal-has (uiop:read-file-string target) "* Summary")
+                 (is = 64 (length (palimpsest::palimpsest-write-job-result write-job)))))
+          (tuatara.buffer:kill-buffer report)
+          (tuatara.io:delete-tree directory))))))
+
+(define-test (palimpsest palimpsest-pictures-need-any-decoder)
+  ;; check-health finds the pictures need met by any program core turns pictures into pixels with, GraphicsMagick
+  ;; and ImageMagick 6 too, as DECODE-PICTURE does
+  (let* ((needs (rest (assoc "palimpsest" tuatara.packages::*package-needs* :test #'equal)))
+         (pictures (find-if (lambda (need) (search "scanned pages" (getf need :what))) needs)))
+    (true pictures)
+    (dolist (decoder tuatara.defaults::*image-decoders*)
+      (true (member (first (getf decoder :program)) (getf pictures :programs) :test #'equal)))))

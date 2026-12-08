@@ -16,11 +16,11 @@
     ("pdfelement" "PDFelement" :editor "a PDF editor (Wondershare)")
     ("wondershare" "Wondershare" :editor "the maker of the PDFelement editor")
     ("soda pdf" "Soda PDF" :editor "a PDF editor")
-    ("pdftk" "pdftk" :editor "a program that joins, splits and changes PDFs")
-    ("qpdf" "qpdf" :editor "a program that rewrites PDFs")
+    ("pdftk" "pdftk" :editor "a program that joins, splits and changes PDFs" :rewriter)
+    ("qpdf" "qpdf" :editor "a program that rewrites PDFs" :rewriter)
     ("%qdf-" "qpdf's QDF form" :editor "the form qpdf writes a file in for changing it by hand in a text editor")
     ("exiftool" "ExifTool" :editor "a program that reads and rewrites what files say of themselves")
-    ("pypdf" "PyPDF" :editor "a library for changing PDFs from Python")
+    ("pypdf" "PyPDF" :editor "a library for changing PDFs from Python" :rewriter)
     ("pdfsam" "PDFsam" :editor "a program that joins and splits PDFs")
     ("pdf24" "PDF24" :editor "a set of PDF tools, online and on the desktop")
     ("xodo" "Xodo" :editor "a PDF editor")
@@ -29,19 +29,19 @@
     ("inkscape" "Inkscape" :editor "a drawing program that opens and saves PDFs")
     ("photoshop" "Adobe Photoshop" :editor "a picture editor")
     ("gimp" "GIMP" :editor "a picture editor")
-    ("mutool" "MuPDF tools" :editor "a program that rewrites PDFs")
+    ("mutool" "MuPDF tools" :editor "a program that rewrites PDFs" :rewriter)
     ("bluebeam" "Bluebeam" :editor "a PDF editor")
     ("power pdf" "Kofax Power PDF" :editor "a PDF editor")
     ("acrobat" "Adobe Acrobat" :editor "Adobe's PDF editor")
-    ("ghostscript" "Ghostscript" :maker "a program that makes and rewrites PDFs")
+    ("ghostscript" "Ghostscript" :maker "a program that makes and rewrites PDFs" :rewriter)
     ("libreoffice" "LibreOffice" :maker "an office suite")
     ("openoffice" "OpenOffice" :maker "an office suite")
     ("microsoft: print to pdf" "Microsoft Print to PDF" :maker "Windows' printing to PDF")
     ("quartz" "Quartz" :maker "macOS's own PDF writer, used by Preview and printing")
     ("preview" "Preview" :editor "macOS's viewer, which can change PDFs")
-    ("itext" "iText" :maker "a library that makes and changes PDFs")
-    ("reportlab" "ReportLab" :maker "a library that makes PDFs")
-    ("aspose" "Aspose" :maker "a library that makes and changes PDFs")
+    ("itext" "iText" :maker "a library that makes and changes PDFs" :rewriter)
+    ("reportlab" "ReportLab" :maker "a library that makes PDFs" :rewriter)
+    ("aspose" "Aspose" :maker "a library that makes and changes PDFs" :rewriter)
     ("pdfium" "PDFium" :maker "the PDF library of Chrome")
     ("skia" "Skia" :maker "the drawing library of Chrome, which prints to PDF")
     ("distiller" "Acrobat Distiller" :maker "Adobe's program that makes PDFs from print files")
@@ -83,21 +83,42 @@
     ("black forest labs" "FLUX" :generator "an image generator")
     ("flux.1" "FLUX" :generator "an image generator")
     ("diffusionbee" "DiffusionBee" :generator "a program that runs image generators")
-    ("draw things" "Draw Things" :generator "a program that runs image generators"))
+    ("draw things" "Draw Things" :generator "a program that runs image generators")
+    ("itextsharp" "iTextSharp" :library "a library that makes and changes PDFs" :rewriter)
+    ("mupdf" "MuPDF" :library "a library that makes and rewrites PDFs" :rewriter)
+    ("pikepdf" "pikepdf" :library "a library for changing PDFs from Python" :rewriter)
+    ("pdfbox" "PDFBox" :library "a library that makes and changes PDFs" :rewriter)
+    ("hexapdf" "HexaPDF" :library "a library that makes and changes PDFs" :rewriter)
+    ("pdf-lib" "pdf-lib" :library "a library that makes and changes PDFs" :rewriter)
+    ("pdfsharp" "PDFsharp" :library "a library that makes and changes PDFs" :rewriter)
+    ("libharu" "libHaru" :library "a library that makes PDFs" :rewriter)
+    ("podofo" "PoDoFo" :library "a library that makes and changes PDFs" :rewriter)
+    ("fpdf" "FPDF" :library "a library that makes PDFs" :rewriter)
+    ("tcpdf" "TCPDF" :library "a library that makes PDFs" :rewriter)
+    ("pdfkit" "PDFKit" :library "a library that makes PDFs" :rewriter)
+    ("pdfcpu" "pdfcpu" :library "a program that changes PDFs" :rewriter)
+    ("unipdf" "UniPDF" :library "a library that makes and changes PDFs" :rewriter)
+    ("spire.pdf" "Spire.PDF" :library "a library that makes and changes PDFs" :rewriter)
+    ("apryse" "Apryse" :library "a library that makes and changes PDFs" :rewriter)
+    ("pdftron" "PDFTron" :library "a library that makes and changes PDFs" :rewriter))
   "Programs that make or change PDFs and pictures, as they name themselves:
-each (TEXT NAME KIND WORDS), TEXT what they write (in lower case), KIND
-:editor for one used to change PDFs or pictures, :maker for one that makes
-them, :generator for an image generator or a program that runs one.")
+each (TEXT NAME KIND WORDS [:REWRITER]), TEXT what they write (in lower case),
+KIND :editor for one used to change PDFs or pictures, :maker for one that
+makes them, :generator for an image generator or a program that runs one,
+:library for a library known only to tell a PDF written anew, never named
+as a program the file went through; :REWRITER for one that can write a PDF
+anew from another (REWRITER-NAMED-P).")
 
-(defun tools-in (text &key generators)
-  "The entries of *PDF-TOOLS* TEXT names, the first for each name; none for
-NIL. An entry named only within another named entry's name is that one's:
-\"Acrobat Distiller\" names Distiller, not Adobe Acrobat; \"Acrobat
-Distiller, then Adobe Acrobat Pro\" names both. Image generators only with
-GENERATORS, for a field that names a program: their names are words of
-everyday text too (draw things, firefly). A name that begins a word is read
-only where no letter follows it, so that canvas does not name Canva; within a
-word run together (BeginExifToolUpdate) it is read."
+(defun tools-in (text &key generators libraries)
+  "The entries of *PDF-TOOLS* TEXT names, the first for each name; none for NIL.
+An entry named only within another named entry's name is that one's: \"Acrobat
+Distiller\" names Distiller, not Adobe Acrobat; \"Acrobat Distiller, then Adobe
+Acrobat Pro\" names both. Image generators only with GENERATORS, for a field
+that names a program: their names are words of everyday text too (draw things,
+firefly). Libraries known only to tell a PDF written anew only with LIBRARIES
+\(REWRITER-NAMED-P). A name that begins a word is read only where no letter
+follows it, so that canvas does not name Canva; within a word run together
+\(BeginExifToolUpdate) it is read."
   (when text
     (let ((text (string-downcase text)))
       (labels ((places (words)
@@ -110,21 +131,22 @@ word run together (BeginExifToolUpdate) it is read."
                (named-p (words) (and (places words) t)))
         (let ((named (remove-duplicates (remove-if-not (lambda (tool)
                                                          (and (or generators (not (eq (third tool) :generator)))
+                                                              (or libraries (not (eq (third tool) :library)))
                                                               (named-p (first tool))))
                                                        *pdf-tools*)
                                         :key #'second :test #'string= :from-end t)))
-        (remove-if (lambda (tool)
-                     (let ((own (first tool)))
-                       (every (lambda (at)
-                                (some (lambda (other)
-                                        (let ((name (string-downcase (second other))))
-                                          (and (not (eq other tool))
-                                               (some (lambda (from)
-                                                       (<= from at (+ at (length own)) (+ from (length name))))
-                                                     (places name)))))
-                                      named))
-                              (places own))))
-                   named))))))
+          (remove-if (lambda (tool)
+                       (let ((own (first tool)))
+                         (every (lambda (at)
+                                  (some (lambda (other)
+                                          (let ((name (string-downcase (second other))))
+                                            (and (not (eq other tool))
+                                                 (some (lambda (from)
+                                                         (<= from at (+ at (length own)) (+ from (length name))))
+                                                       (places name)))))
+                                        named))
+                                (places own))))
+                     named))))))
 
 (defun program-names (pdf)
   "The programs each save of PDF names, from the first save, each (PLACE
@@ -153,24 +175,17 @@ again changes the second."
   (let ((id (revision-id pdf revision)))
     (or (null id) (equalp (first id) (second id)))))
 
-(defparameter *pdf-rewriters*
-  '("mupdf" "mutool" "qpdf" "pikepdf" "pypdf" "itext" "pdfbox" "hexapdf" "pdf-lib" "pdfsharp" "pdftk" "ghostscript"
-    "libharu" "podofo" "reportlab" "fpdf" "tcpdf" "pdfkit" "pdfcpu" "unipdf" "aspose" "spire.pdf" "apryse" "pdftron")
-  "Words naming a program or library that can write a PDF anew from another,
-as found in lower case in a file's producer, creator or comments. Any of
-them named takes away that a shape over text was drawn as the file was made
-\(DRAWN-AS-MADE-P). A file rewritten by one of them may have had a shape
-added before it was written.")
-
 (defun rewriter-named-p (pdf)
   "True when a save of PDF names, in its producer or creator, its XMP's
 producer or creator tool, or a comment between its objects
-\(FILE-COMMENTS), a program of *PDF-REWRITERS*."
+\(FILE-COMMENTS), a program of *PDF-TOOLS* that can write a PDF anew from
+another (TOOLS-IN). Any of them named takes away that a shape over text
+was drawn as the file was made (DRAWN-AS-MADE-P): a file rewritten by one
+of them may have had a shape added before it was written."
   (kept-for-pdf (pdf :rewriter-named)
     (let ((texts (append (mapcar #'third (program-names pdf)) (mapcar #'third (file-comments pdf)))))
       (some (lambda (text)
-              (and (stringp text)
-                   (let ((text (string-downcase text))) (some (lambda (w) (search w text)) *pdf-rewriters*))))
+              (and (stringp text) (find :rewriter (tools-in text :libraries t) :key #'fifth)))
             texts))))
 
 (defparameter *maker-trailer-marks*
@@ -197,8 +212,8 @@ save holds no such signature."
              (at (and object (not (pdf-indirect-get object :packed-in)) (pdf-indirect-get object :at)))
              (key (and at (octets-search (load-time-value (string-octets "/ByteRange")) octets
                                          :start at :end (min end (pdf-indirect-get object :end))))))
-        (when (and key (= (length range) 4) (every #'integerp range) (zerop (first range))
-                   (< (1+ (second range)) (third range) end) (= (aref octets (second range)) 60))
+        (when (and key (= (length range) 4) (every #'integerp range) (signed-gap-p octets range 0)
+                   (< (third range) end))
           (let* ((open (position 91 octets :start key :end end))
                  (close (and open (position 93 octets :start open :end end)))
                  ;; where the fourth number begins: past three runs of digits after the bracket

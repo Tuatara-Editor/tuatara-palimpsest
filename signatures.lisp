@@ -89,7 +89,10 @@ no page: an appearance's font or picture, say), or :content (anything a page
 draws with, a page, the page tree or the catalogue changed otherwise, which
 changes what the document shows or does)."
   (let* ((new (deref pdf after (list :ref number 0))) (old (deref pdf before (list :ref number 0)))
-         (type (pdf-get new "/Type")) (subtype (pdf-get new "/Subtype")))
+         (subtype (pdf-get new "/Subtype"))
+         (type (if (eql number (pdf-ref-p (pdf-get (revision-trailer after) "/Root")))
+                   "/Catalog"
+                   (pdf-get new "/Type"))))
     (flet ((without (dict keys) (remove-if (lambda (p) (member (car p) keys :test #'string=)) dict)))
       (multiple-value-bind (drawn security metadata) (save-reach pdf after)
         (cond ((name-p type "/DocTimeStamp") :time-stamp)
@@ -120,21 +123,38 @@ changes what the document shows or does)."
               ((let ((roles (roles-of pdf after))) (search "annotation" (or (gethash number roles) ""))) :annotation)
               (t :unseen))))))
 
+(defun save-change-kinds (pdf revision)
+  "What each object REVISION, a later save of PDF, adds or changes is to the
+document, as a list of (NUMBER . KIND) (CHANGE-KIND), worked out once for
+the save."
+  (kept-for-pdf (pdf :change-kinds revision)
+    (let ((before (aref (pdf-revisions pdf) (1- (revision-index revision)))))
+      (loop for n in (append (revision-changed revision) (revision-added revision))
+            collect (cons n (change-kind pdf before revision n))))))
+
 (defun string-octets-as-read (text)
   "The octets of TEXT, a PDF string read as one octet a character, a character for each octet."
   (map 'octets (lambda (c) (logand 255 (char-code c))) text))
 
+(defun ends-save-p (octets eof save-end end)
+  "True when END lies from EOF, where a save's %%EOF stands in OCTETS, to the
+end of its %%EOF line (SAVE-END) or of the white space after it, which
+signing programs may sign too."
+  (and (<= (+ eof 5) end)
+       (<= end (or (position-if-not #'pdf-white-p octets :start (min save-end (length octets))) (length octets)))))
+
 (defun signed-revision (pdf end)
   "The save of PDF a signature whose signed octets end at END covers to its
-end: END lies from the save's %%EOF to the end of its %%EOF line or of the
-white space after it, which signing programs may sign too. NIL when no save
-ends there."
+end (ENDS-SAVE-P). NIL when no save ends there."
   (let ((octets (pdf-octets pdf)))
-    (find-if (lambda (r)
-               (and (<= (+ (revision-eof r) 5) end)
-                    (<= end (or (position-if-not #'pdf-white-p octets :start (min (revision-end r) (length octets)))
-                                (length octets)))))
-             (pdf-revisions pdf))))
+    (find-if (lambda (r) (ends-save-p octets (revision-eof r) (revision-end r) end)) (pdf-revisions pdf))))
+
+(defun folded-save-end-p (pdf end)
+  "True when END ends one of the saves of PDF read into the last one kept,
+past *palimpsest-most-revisions* (ENDS-SAVE-P): a signature ending there
+covers a save of its own, which was not taken apart."
+  (let ((octets (pdf-octets pdf)))
+    (some (lambda (e) (ends-save-p octets (car e) (cdr e) end)) (getf (pdf-cache pdf) :folded-ends))))
 
 (defun signed-gap-p (octets range base)
   "True when RANGE, a signature's /ByteRange of four numbers counted from
@@ -157,9 +177,10 @@ which the range both leaves out only its /Contents and ends where a save
 ends, else the one under which it ends where a save ends, else 0."
   (let* ((octets (pdf-octets pdf)) (end (+ (third range) (fourth range)))
          (bases (remove-duplicates (list 0 (pdf-base pdf)))))
-    (or (find-if (lambda (b) (and (signed-gap-p octets range b) (signed-revision pdf (+ b end)))) bases)
-        (find-if (lambda (b) (signed-revision pdf (+ b end))) bases)
-        0)))
+    (flet ((ends-p (b) (or (signed-revision pdf (+ b end)) (folded-save-end-p pdf (+ b end)))))
+      (or (find-if (lambda (b) (and (signed-gap-p octets range b) (ends-p b))) bases)
+          (find-if #'ends-p bases)
+          0))))
 
 (defun permitted-rights-p (pdf revision number field)
   "True when the signature in the object NUMBER of REVISION is the document's
@@ -197,10 +218,10 @@ use later."
                  (permission (or (let ((p (pdf-get (dref pdf last (deref pdf last reference) "/TransformParams") "/P")))
                                    (and (integerp p) p))
                                  (and reference 2)))
-                 (evidence (append (nth-value 0 (object-evidence pdf last number))
+                 (evidence (append (object-evidence pdf last number)
                                    (key-evidence pdf last number "/ByteRange")))
-                 (steps (list (format nil "Read /ByteRange ~a in object ~d: the octets from ~a for ~a, and from ~a for ~
-                                           ~a, are what was signed."
+                 (steps (list (format nil "Read /ByteRange [~{~a~^ ~}] in object ~d: the octets from ~a for ~a, and ~
+                                           from ~a for ~a, are what was signed."
                                       range number (first range) (second range) (third range) (fourth range)))))
             (push (found :record (format nil "~a signature~@[ in field ~s~] (object ~d)~@[ by ~a~]~@[, dated ~a~]~
                                               ~@[, for ~s~]~@[, ~a~]; it is not checked here, only what it covers."
@@ -282,7 +303,19 @@ use later."
                                                                                           (+ base (second range) 16)))))
                                     :method :signature-bypassed)
                              out)))
-                   (cond ((null covered)
+                   (cond ((and (null covered) (folded-save-end-p pdf signed-end))
+                          (push (found :record (format nil "The signature in object ~d covers a save among those ~
+                                                            read as one (*palimpsest-most-revisions*): what the ~
+                                                            saves after it change was not compared." number)
+                                       :rule (concatenate 'string "Past the most saves taken apart, the last ones "
+                                                                  "are read as one, so a later change cannot be "
+                                                                  "told apart from what was signed.")
+                                       :revision (revision-index last)
+                                       :objects (list number)
+                                       :evidence evidence
+                                       :steps steps)
+                                out))
+                         ((null covered)
                           (push (found :strong (if (revision-of-offset pdf signed-end)
                                                    (format nil "The signature in object ~d stops short: its bytes end ~
                                                                 at ~a, before the save they fall in ends."
@@ -312,9 +345,8 @@ use later."
                    ;; what later saves change
                    (when covered
                      (loop for k from (1+ (revision-index covered)) below (length (pdf-revisions pdf))
-                           do (let* ((r (aref (pdf-revisions pdf) k)) (before (aref (pdf-revisions pdf) (1- k)))
-                                     (kinds (loop for n in (append (revision-changed r) (revision-added r))
-                                                  collect (cons n (change-kind pdf before r n))))
+                           do (let* ((r (aref (pdf-revisions pdf) k))
+                                     (kinds (save-change-kinds pdf r))
                                      (content (remove :content kinds :key #'cdr :test-not #'eq))
                                      (annotations (remove :annotation kinds :key #'cdr :test-not #'eq))
                                      (forms (remove-if-not (lambda (kind) (member kind '(:form :signature)))
@@ -347,7 +379,7 @@ use later."
                                                                                    (role-words pdf r n)))
                                                     :evidence (loop for (n) in content
                                                                     repeat 10
-                                                                    append (nth-value 0 (object-evidence pdf r n)))
+                                                                    append (object-evidence pdf r n))
                                                     :method (unless rights :signature-bypassed))
                                              out))
                                       ((or (and annotations (not allowed-annotations))
@@ -390,7 +422,8 @@ use later."
                                                     :revision k :objects (mapcar #'car kinds))
                                              out)))))
                      ;; shadow attacks: in the signed part, unused, then used
-                     (let ((signed-reach (reachable pdf covered)) (final-reach (reachable pdf last)) (shadows '()))
+                     (let ((signed-reach (revision-reach pdf covered)) (final-reach (revision-reach pdf last))
+                           (shadows '()))
                        (maphash (lambda (n v) (declare (ignore v))
                                   (unless (gethash n signed-reach)
                                     (let ((w (written-in pdf last n)))
@@ -413,7 +446,7 @@ use later."
                                       :revision (revision-index last) :objects shadows
                                       :evidence (loop for n in shadows
                                                       repeat 10
-                                                      append (nth-value 0 (object-evidence pdf last n)))
+                                                      append (object-evidence pdf last n))
                                       :method (unless rights :signature-bypassed))
                                out))))))))))
     out))

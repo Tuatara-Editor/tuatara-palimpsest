@@ -554,21 +554,6 @@ listed in the table too, so that a reader finds them. Returns TARGET."
 
 ;;; Objects written again as they were, a few values changed
 
-(defun object-source (pdf revision number)
-  "Where the object NUMBER of REVISION is written, as two values: the octets
-holding it (the file's, or its object stream's decoded octets) and where
-its value begins in them; NIL when it cannot be found."
-  (let ((object (revision-object pdf revision number)))
-    (when object
-      (if (pdf-indirect-get object :packed-in)
-          (let ((stream (revision-object pdf revision (pdf-indirect-get object :packed-in))))
-            (multiple-value-bind (pairs data) (and stream (packed-objects pdf stream))
-              (and pairs data (values data (pdf-indirect-get object :at)))))
-          (let* ((octets (pdf-octets pdf))
-                 (obj (octets-search (load-time-value (string-octets "obj")) octets :start (pdf-indirect-get object :at)
-                                     :end (min (length octets) (+ (pdf-indirect-get object :at) 64)))))
-            (and obj (values octets (+ obj 3))))))))
-
 (defun dictionary-text-with (octets at changes)
   "The dictionary written in OCTETS from AT, as text an octet a character,
 with the value of each key of CHANGES ((KEY . TEXT)...) put in place of its

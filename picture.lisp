@@ -86,11 +86,16 @@ last strips; else its own."
 
 ;;; Reading the picture
 
+(defun octets-picture-kind (octets)
+  "The kind of picture file OCTETS begin as, a key of *PICTURE-KINDS*, or NIL
+for any other file."
+  (car (assoc (nth-value 1 (octets-kind (subseq octets 0 (min (length octets) +binary-sample+)))) *picture-kinds*)))
+
 (defun picture-kind-of (path)
   "The kind of picture file at PATH, a key of *PICTURE-KINDS*, told by its
 first octets whatever its name; NIL for any other file."
   (let ((head (file-head path)))
-    (and head (car (assoc (nth-value 1 (octets-kind head)) *picture-kinds*)))))
+    (and head (octets-picture-kind head))))
 
 (defun read-picture-file (octets kind)
   "The picture file of KIND whose contents are OCTETS, read as a
@@ -261,9 +266,10 @@ that disagree (an honest picture turned in a phone's gallery or saved again
 by a viewer gives that too)."
   (let* ((fields (picture-fields (picture-file-sections file)))
          (name (cdr (assoc (picture-file-kind file) *picture-kinds*)))
-         (named (picture-programs fields))
-         (programs (nth-value 1 (picture-programs fields)))
-         (editors (remove :editor named :key #'third :test-not #'eq))
+         (named-programs (multiple-value-list (picture-programs fields)))
+         (named (first named-programs))
+         (programs (second named-programs))
+         (editors (editing-tools named))
          (device (picture-device fields))
          ;; each date once, the first of them: a file can hold a great many
          (made (dates-among fields *picture-made-labels*))
@@ -348,6 +354,11 @@ value held by many fields is looked into once."
                                        append (progn (setf (gethash value seen) t) (tools-in value)))
                                :key #'second :test #'string= :from-end t)
             programs)))
+
+
+(defun editing-tools (tools)
+  "Those of TOOLS, entries of *PDF-TOOLS*, that are editing programs."
+  (remove :editor tools :key #'third :test-not #'eq))
 
 (defun listed-words (items)
   "ITEMS, strings, as words: the first *PICTURE-FIELDS-LISTED* of them, joined

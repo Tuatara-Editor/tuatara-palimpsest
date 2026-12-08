@@ -30,7 +30,7 @@ In the report they are the headings =** Strong signs of editing=,
 =** Worth a look= and =** For the record=.
 
 The first is the one to read first. A strong sign is a fact of the file that an
-honest program does not produce, not a judgment about the document. A strong
+honest program does not produce, not a judgement about the document. A strong
 sign can still have an honest meaning in your case: a save after a signature
 that changes what a page draws is strong, yet the parties may have agreed to
 amend the signed draft and sign again. Say what was found, and say why it is or
@@ -88,10 +88,14 @@ A finding worth a look of a kind honest files show says so in a sentence of its
 own: how many of the 1,445 honest files measured show it, and its known honest
 causes. Weigh it against them before deciding.
 
-Strong signs need the file to contradict itself: a =startxref= naming a section
-outside its save, a length that runs over a save of the file, a date before the
-file was made. A file that does not contradict itself gets, at most, a worth a
-look.
+A finding is strong only for evidence an honest program does not leave: pixels
+the same to the grey level where no scanner makes them so, a white shape over
+text, or a file that contradicts itself (a =startxref= naming a section outside
+its save, a length that runs over a save of the file, a date before the file was
+made). Two measures apart from each other that agree on one place also make a
+strong sign, as a region carrying JPEG blocks of its own that another sign
+meets. Likeness alone, a word unlike its line, and the JPEG blocks of a region
+on their own are worth a look, however marked.
 
 ** The verdict and the order
 
@@ -111,7 +115,7 @@ it is about the file as a whole, in the latest.
    them, for example heavy type in a scan, a stamp or a clipped scanner. Open
    the place it points to and see whether one of them fits.
 4. Open the revision before (chapter 3) and compare it with the last. The
-   report sets the text of each changed page side by side.
+   report lists the lines of each changed page that are gone (-) and new (+).
 5. Open the log for the finding to see the rule, the evidence and the steps to
    check it by hand.
 6. Weigh what is outside the file: the other party's copy, the paper, how the

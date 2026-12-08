@@ -162,7 +162,7 @@ text."
 (defun picture-kept-words (pdf revision mark)
   "How the picture MARK of REVISION is kept, in words: its filters, its colour
 space and bits, and for a JPEG the tables it was saved with."
-  (let* ((dict (mark-actual mark))
+  (let* ((dict (mark-dict mark))
          (filters (mapcar #'car (pdf-stream-filters dict)))
          (space (let ((value (deref pdf revision (pdf-get dict "/ColorSpace"))))
                   (cond ((stringp value) value) ((consp value) (first (pdf-array-items value))))))

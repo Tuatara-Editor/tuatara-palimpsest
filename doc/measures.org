@@ -785,15 +785,14 @@ by 3) and put a line out of focus (twice a mean of 3 by 3).
   region needs 3 tiles (*flat-tiles-least*).
 - With these, 118 of the 284 forged pages are named at the painted place and
   none elsewhere: a white box 28 of 71, a box of the paper's grey 29, a brush
-  35, a box of faint grain 26; lossless pages 31 of 56, JPEGs 87
-  of 228. Asking for words on both sides cost 22 of the 140 named before, the boxes
-       over a line's last figure. Those missed lie on pages whose paper keeps
-       too little grain or too many smooth pieces (the phone pictures, a receipt
-       and a certificate saved at quality 82 and 90 named once in 8 to 16), or
-       are smaller than 3 tiles. The honest files gained no finding, worth a
-       look or strong, on any set; the forged set's own fills, done by a
-       content-aware fill from the paper about them, keep that paper's grain and
-       are not named.
+  35, a box of faint grain 26; lossless pages 31 of 56, JPEGs 87 of 228. Asking
+  for words on both sides cost 22 of the 140 named before, the boxes over a
+  line's last figure. Those missed lie on pages whose paper keeps too little
+  grain or too many smooth pieces (the phone pictures, a receipt and a
+  certificate saved at quality 82 and 90 named once in 8 to 16), or are smaller
+  than 3 tiles. The honest files gained no finding, worth a look or strong, on
+  any set; the forged set's own fills, done by a content-aware fill from the
+  paper about them, keep that paper's grain and are not named.
 - It costs a pass over the picture's pixels to mark the ink and its reach and
   one to sum each tile: about 0.04 seconds for a page of 1240 by 1754 pixels
   (the 60-page scans took 85.9 and 148.4 seconds before, 88.3 and 148.5 after,
@@ -2400,7 +2399,7 @@ The search, cheapest first.
   of the two, summed. A pair under 0.35 at half fineness is left there.
 - Where 0.6 of the ink is shared, the grain of the two is set beside each
   other as it is for copied characters (FIT-GRAIN, by CUT-GRAIN-PAIRS and
-  CLIPPED-CORRELATIONS of pieces.lisp): what a pixel lies from the middle
+  CLIPPED-GRAIN-CORRELATIONS of pieces.lisp): what a pixel lies from the middle
   grey of its 9, on the paper of the smaller mark 4 pixels clear of its ink
   (8 where either mark is or was kept as a JPEG) that falls on paper of the
   larger, read between its pixels. What chance
@@ -3527,3 +3526,27 @@ honest file shows a finding of the new figure rules, so no kind was added. The
 comparison beside genuine files makes no finding without genuine files given, so
 it is not in the honest run; its honest cost is measured on the reference sets,
 above.
+
+** Review fixes (2026-12-08)
+
+The fixes of a full review of the package were measured against the code
+before them, both on one frozen Tuatara, file for file, finding for
+finding:
+
+| Set                    | Before                    | After              |
+|------------------------+---------------------------+--------------------|
+| Honest files (1,445)   | 0 STRONG, 1,253 LOOK      | the same           |
+| Honest re-saves (651)  | 1 STRONG, 850 LOOK        | 1 STRONG, 851 LOOK |
+| Reviewer's honest (54) | 0 STRONG, 10 LOOK         | the same           |
+| Made-up forgeries (72) | 8+32 at, 3 off, 29 missed | the same           |
+| Real-based (41)        | 0+18 at, 5 off, 18 missed | the same           |
+| Hand, samples, two-ink | as before                 | the same           |
+| Structure sets         | as before                 | the same           |
+| Blind set 3 (40)       | 1 STRONG, 101 LOOK        | the same           |
+
+The one LOOK more among the re-saves is on the file qpdf drew another page
+under: text of that page's form lies outside the form's box, and a form is now
+clipped to its box as every reader clips it, so the text is named as never
+seen; the same file's strong finding is unchanged. A chatbot's phrase found
+inside a longer one is no longer quoted twice, which changes the words of 16
+findings and their number not at all.

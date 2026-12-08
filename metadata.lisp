@@ -327,7 +327,7 @@ for none."
              :revision (revision-index last)
              :objects (remove nil (list (metadata-reading-xmp-number reading)))
              :evidence (and (metadata-reading-xmp-number reading)
-                            (nth-value 0 (object-evidence pdf last (metadata-reading-xmp-number reading))))
+                            (object-evidence pdf last (metadata-reading-xmp-number reading)))
              :method :metadata-edited))))
 
 (defun metadata-programs (reading)
@@ -405,10 +405,18 @@ removed, another first ID."
                        :revision (revision-index revision) :method :metadata-removed :kind :metadata-removed)
                 out))))
     (when (and (xmp-of pdf before) (not (xmp-of pdf revision)))
-      (push (found :look (format nil "~@(~a~) removes the XMP metadata." (revision-name revision))
-                   :rule (format nil "A save that drops the catalogue's /Metadata has removed what the file said of ~
-                                      itself.")
-                   :revision (revision-index revision) :method :metadata-removed :kind :metadata-removed)
+      (push (if (let* ((ref (pdf-ref-p (pdf-get (catalogue pdf revision) "/Metadata")))
+                       (object (and ref (revision-object pdf revision ref))))
+                  ;; a stream there that cannot be read, not a name for nothing
+                  (and object (pdf-indirect-get object :stream-start)))
+                (found :record (format nil "~@(~a~) writes XMP metadata that cannot be read here (not well formed, ~
+                                            too large, or its stream cannot be decoded)." (revision-name revision))
+                       :rule "XMP metadata is a stream of XML the catalogue's /Metadata names."
+                       :revision (revision-index revision))
+                (found :look (format nil "~@(~a~) removes the XMP metadata." (revision-name revision))
+                       :rule (format nil "A save that drops the catalogue's /Metadata has removed what the file said ~
+                                          of itself.")
+                       :revision (revision-index revision) :method :metadata-removed :kind :metadata-removed))
             out))
     (let ((a (first (revision-id pdf before))) (b (first (revision-id pdf revision))))
       (when (and a b (not (equalp a b)))
@@ -439,11 +447,10 @@ once, differing; NIL when they do not."
 
 (defun check-metadata (pdf)
   "The signs in the document information and XMP metadata of PDF: the two
-disagreeing, impossible dates, edit histories, programs that edit PDFs,
-IDs changed and metadata removed between saves. The two are said to give
-different dates when more than a minute apart; a file is changed before it
-was made when by more than a minute; a date is in the future when more than
-a day after today."
+disagreeing, impossible dates, edit histories and programs that edit PDFs.
+The two are said to give different dates when more than a minute apart; a
+file is changed before it was made when by more than a minute; a date is in
+the future when more than a day after today."
   (let ((last (last-revision pdf)))
     (multiple-value-bind (info info-number) (info-of pdf last)
       (multiple-value-bind (fields tree xmp-number) (xmp-of pdf last)
@@ -453,12 +460,15 @@ a day after today."
                                        (file-date-order reading)
                                        (metadata-history reading)
                                        (metadata-programs reading)
-                                       (list (metadata-toolkit reading) (maker-mark-finding pdf))
-                                       (loop for r across (pdf-revisions pdf)
-                                             for before = nil then previous
-                                             for previous = r
-                                             when before append (save-metadata-changes pdf before r))
-                                       (list (id-parts-finding pdf))))))))))
+                                       (list (metadata-toolkit reading))))))))))
+
+(defun saves-metadata-changes (pdf)
+  "What each save of PDF changes in its metadata (SAVE-METADATA-CHANGES), the
+first save's first."
+  (loop for r across (pdf-revisions pdf)
+        for before = nil then previous
+        for previous = r
+        when before append (save-metadata-changes pdf before r)))
 
 (defun revision-id (pdf revision)
   "The parts of REVISION's /ID as the trailer writes them, each a vector of

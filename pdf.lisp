@@ -261,8 +261,8 @@ begins."
       (and data (null why) (subseq data 0 (min count (length data)))))))
 
 (defun stream-data (pdf object &key (limit *palimpsest-largest-stream*))
-  "The decoded octets of OBJECT's stream (a PDF-INDIRECT), as two values: the octets
-\(the picture data itself for a picture, undecoded), and NIL, the name of
+  "The decoded octets of OBJECT's stream (a PDF-INDIRECT), as two values: the
+octets (the picture data itself for a picture, undecoded), and NIL, the name of
 the picture's filter, or why it could not be decoded, in words. NIL for an
 object with no stream. Kept, so that a stream is decoded once, and one that
 cannot be decoded tried once. A stream that fails is counted against
@@ -301,12 +301,13 @@ encrypted, or is a picture's data, which is kept undecoded."
 
 (defun forget-workings (pdf)
   "Let go of what PDF keeps while it is examined so as not to work it out
-again: its decoded streams, object streams, the marks its pages draw and its
+again: its decoded streams, object streams and the objects read from them,
+the marks its pages draw, its scanned pictures and JPEG layouts and its
 fonts, and how much was decoded in all. What is asked for later is read
 again."
   (setf (pdf-decoded pdf) (make-hash-table :test 'eq) (pdf-decoded-size pdf) 0
         (pdf-packed pdf) (make-hash-table :test 'eq))
-  (dolist (key '(:marks :marks-queue :marks-kept :fonts :decoded-read))
+  (dolist (key '(:marks :marks-queue :marks-kept :fonts :decoded-read :scan-marks :jpeg-layouts :palettes))
     (remf (pdf-cache pdf) key)))
 
 (defun raw-stream (pdf object &optional most)
@@ -328,23 +329,65 @@ them when given; NIL for one with none."
           (setf (gethash at (pdf-objects pdf)) (pdf-indirect-object-at (pdf-octets pdf) at))))))
 
 (defun packed-objects (pdf stream)
-  "What the object stream STREAM (a PDF-INDIRECT) holds, as two values: a vector of
-\(NUMBER . OFFSET), each object's number and where it is in the decoded
-octets, and those octets; NIL when it cannot be read."
+  "What the object stream STREAM (a PDF-INDIRECT) holds, as three values: a
+vector of (NUMBER . OFFSET), each object's number and where it is in the
+decoded octets, those octets, and a table of the objects read from it
+\(PACKED-OBJECT); NIL when it cannot be read."
   (let ((kept (gethash stream (pdf-packed pdf))))
     (if kept
-        (values (car kept) (cdr kept))
+        (values-list kept)
         (let* ((data (decoded-data pdf stream))
                (pairs (and data (pdf-object-stream-offsets (pdf-indirect-get stream :value) data))))
           (when pairs
-            (setf (gethash stream (pdf-packed pdf)) (cons pairs data))
-            (values pairs data))))))
+            (values-list (setf (gethash stream (pdf-packed pdf))
+                               (list pairs data (make-hash-table :test 'equal)))))))))
 
 (defun packed-object (pdf stream index number)
   "The object NUMBER the object stream STREAM (a PDF-INDIRECT) holds, at INDEX
-among them or, when another is there, wherever it is; a PDF-INDIRECT, or NIL."
-  (multiple-value-bind (pairs data) (packed-objects pdf stream)
-    (and pairs (pdf-packed-object data pairs number :index index :in (pdf-indirect-get stream :number)))))
+among them or, when another is there, wherever it is; a PDF-INDIRECT, or NIL.
+Each is read once while PDF keeps its workings (FORGET-WORKINGS)."
+  (multiple-value-bind (pairs data objects) (packed-objects pdf stream)
+    (when pairs
+      (let ((key (cons number index)))
+        (multiple-value-bind (kept there) (gethash key objects)
+          (if there
+              kept
+              (setf (gethash key objects)
+                    (pdf-packed-object data pairs number :index index :in (pdf-indirect-get stream :number)))))))))
+
+(defun object-source (pdf revision number)
+  "Where the object NUMBER of REVISION is written, as two values: the octets
+holding it (the file's, or its object stream's decoded octets) and where
+its value begins in them; NIL when it cannot be found."
+  (let ((object (revision-object pdf revision number)))
+    (when object
+      (if (pdf-indirect-get object :packed-in)
+          (let ((stream (revision-object pdf revision (pdf-indirect-get object :packed-in))))
+            (multiple-value-bind (pairs data) (and stream (packed-objects pdf stream))
+              (and pairs data (values data (pdf-indirect-get object :at)))))
+          (let* ((octets (pdf-octets pdf))
+                 (obj (octets-search (load-time-value (string-octets "obj")) octets :start (pdf-indirect-get object :at)
+                                     :end (min (length octets) (+ (pdf-indirect-get object :at) 64)))))
+            (and obj (values octets (+ obj 3))))))))
+
+(defun raw-object-value (pdf revision number)
+  "The value of the object NUMBER of REVISION read again with each string in
+it as its octets, nothing decoded as text (PDF-RAW-VALUE-AT); NIL when it
+cannot be found."
+  (multiple-value-bind (octets at) (object-source pdf revision number)
+    (and octets (values (pdf-raw-value-at octets at)))))
+
+(defun raw-twin (cooked raw target &optional (depth 0))
+  "The part of RAW, a value as PDF-RAW-VALUE-AT reads it, that stands where
+TARGET stands in COOKED, the same value as PDF-OBJECT-AT reads it, TARGET
+found by identity; NIL when COOKED does not hold it within 32 levels."
+  (cond ((eq cooked target) raw)
+        ((> depth 32) nil)
+        (t (loop for c = cooked then (cdr c) for r = raw then (cdr r)
+                 while (and (consp c) (consp r))
+                 do (let ((found (raw-twin (car c) (car r) target (1+ depth))))
+                      (when found (return found)))
+                 finally (return (and (eq c target) r))))))
 
 (defun saves-by-number (pdf)
   "For each object number, the indexes of the revisions of PDF whose
@@ -402,10 +445,10 @@ object stream."
            (equal (pdf-indirect-get a :value) (pdf-indirect-get b :value)))))
 
 (defun revision-object (pdf revision number)
-  "The object NUMBER as REVISION has it (a PDF-INDIRECT): where its cross-reference
-says, else, when that holds no such object, the last of that number written
-before REVISION ends; NIL when it has none, or it is free. Noted in
-*OBJECTS-READ* while a reading is kept for the objects it follows."
+  "The object NUMBER as REVISION has it (a PDF-INDIRECT): where its
+cross-reference says, else, when that holds no such object, the last of that
+number written before REVISION ends; NIL when it has none, or it is free. Noted
+in *OBJECTS-READ* while a reading is kept for the objects it follows."
   (let ((object (revision-object-at pdf revision number)))
     (when (and *objects-read* (integerp number))
       (push (cons number object) (car *objects-read*)))
@@ -468,8 +511,8 @@ make sense in it, each a PROBLEM; NIL when there is no table at AT."
         (values entries trailer (nreverse problems))))))
 
 (defun read-xref-stream (pdf object)
-  "The entries of OBJECT, a cross-reference stream (a PDF-INDIRECT), as a hash table
-of number to ENTRY, and what does not make sense in it, each a PROBLEM, as
+  "The entries of OBJECT, a cross-reference stream (a PDF-INDIRECT), as a hash
+table of number to ENTRY, and what does not make sense in it, each a PROBLEM, as
 two values; NIL when it is no such stream or cannot be decoded."
   (let ((dict (pdf-indirect-get object :value)))
     (when (name-p (pdf-get dict "/Type") "/XRef")
@@ -726,16 +769,16 @@ first, as readers do; it is LINEARISED, and when its two parts disagree
                                   (pdf-get trailer "/Prev"))))
                       (and (integerp p) (+ p (pdf-base pdf))))))
           (when (and (integerp prev) (< place prev) (< prev eof))
-            (let ((rest (nth-value 0 (read-section pdf prev))))
+            (let ((rest (read-section pdf prev)))
               (when rest
                 (multiple-value-bind (reasons two-documents) (web-parts-disagree pdf entries place rest end named)
-                 (let ((both (make-hash-table :size (+ (hash-table-count entries) (hash-table-count rest)))))
-                  (setf (getf (pdf-cache pdf) :first-page-entries) entries)
-                  (maphash (lambda (number entry) (setf (gethash number both) entry)) rest)
-                  (maphash (lambda (number entry) (setf (gethash number both) entry)) entries)
-                  (setf entries both
-                        (revision-linearised revision) t)
-                  (when reasons (push (web-disagreement reasons two-documents) problems))))))))
+                  (let ((both (make-hash-table :size (+ (hash-table-count entries) (hash-table-count rest)))))
+                    (setf (getf (pdf-cache pdf) :first-page-entries) entries)
+                    (maphash (lambda (number entry) (setf (gethash number both) entry)) rest)
+                    (maphash (lambda (number entry) (setf (gethash number both) entry)) entries)
+                    (setf entries both
+                          (revision-linearised revision) t)
+                    (when reasons (push (web-disagreement reasons two-documents) problems))))))))
         (unless trailer
           (let ((at (octets-search (load-time-value (string-octets "trailer")) octets :start start :end eof
                                    :from-end t)))
@@ -885,6 +928,8 @@ PDF read from within another, counted against the same limits."
                  (let ((revision (section-revision pdf (min k (1- most)) start eof end
                                                    :first-page (and web (= k 0))
                                                    :after-first-page (and web (= k 1) (first revisions)))))
+                   (when (and (>= k (1- most)) (< k (1- (length ends))))
+                     (push (cons eof end) (getf (pdf-cache pdf) :folded-ends)))
                    (if (>= k most)
                        (fold-revision (first revisions) revision)
                        (push revision revisions)))
@@ -899,15 +944,15 @@ PDF read from within another, counted against the same limits."
                    (integerp (revision-prev (first revisions)))
                    (eql (revision-prev (first revisions)) (revision-xref-at (second revisions))))
           (let ((first (first revisions)) (second (second revisions)))
-           (multiple-value-bind (reasons two-documents)
-               (web-parts-disagree pdf (revision-entries first) (revision-xref-at first)
-                                   (nth-value 0 (read-section pdf (revision-prev first)))
-                                   (revision-end second) (revision-startxref second))
-            (if reasons
-                (push (web-disagreement reasons two-documents) (revision-problems first))
-                (progn
-                  (setf (getf (pdf-cache pdf) :first-page-entries) (revision-entries first))
-                  (setf revisions (cons (merge-revisions first second) (cddr revisions))))))))
+            (multiple-value-bind (reasons two-documents)
+                (web-parts-disagree pdf (revision-entries first) (revision-xref-at first)
+                                    (read-section pdf (revision-prev first))
+                                    (revision-end second) (revision-startxref second))
+              (if reasons
+                  (push (web-disagreement reasons two-documents) (revision-problems first))
+                  (progn
+                    (setf (getf (pdf-cache pdf) :first-page-entries) (revision-entries first))
+                    (setf revisions (cons (merge-revisions first second) (cddr revisions))))))))
         (setf (pdf-revisions pdf) (coerce revisions 'vector))
         (loop for revision across (pdf-revisions pdf) for k from 0
               do (setf (revision-index revision) k
@@ -991,3 +1036,8 @@ lies further not looked at."
                                                      value)))
                          (unless (gethash n seen) (push n queue)))))))))
     (values seen nil)))
+
+(defun revision-reach (pdf revision)
+  "The numbers of the objects REVISION's trailer leads to (REACHABLE), as a
+hash table, worked out once for the revision. Not to be changed."
+  (kept-for-pdf (pdf :reach revision) (reachable pdf revision)))

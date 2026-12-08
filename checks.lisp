@@ -216,14 +216,15 @@ not named."
   (check-lengths pdf))
 
 (define-check :comments "Comments between the objects"
-  "Lines beginning with % between a PDF's objects are comments, which no reader
-shows. Some editing tools write their name there, and some people hide notes
-in them. The check lists the comments and the programs they name. Several
-honest writers leave a comment of their own as well. Two are named as editors:
-ExifTool, which marks each change it makes to what a file says of itself with
-a pair of comments, and the QDF form of qpdf, a way of writing a file out so
-that its pages can be changed by hand in a text editor. A finished document
-left in that form was opened for that."
+  "Lines beginning with % between a PDF's objects are comments, which no
+reader shows. Some editing tools write their name there, and some people
+hide notes in them. The check lists the comments and the programs they
+name. Several honest writers leave a comment of their own as well. Two
+are named as editors: ExifTool, which marks each change it makes to what
+a file says of itself with a pair of comments, and the QDF form of qpdf,
+a way of writing a file out so that its pages can be changed by hand in
+a text editor. A finished document left in that form was opened for
+that."
   (:on (:pdf))
   (check-comments pdf))
 
@@ -238,7 +239,10 @@ zone, and a picture turned or cropped in a phone's gallery is saved again
 with a new date, so these are worth a look at most unless they cannot be
 true."
   ()
-  (if file (check-picture-metadata file) (check-metadata pdf)))
+  (if file (check-picture-metadata file) (check-metadata pdf))
+  (and (not file) (remove nil (list (maker-mark-finding pdf))))
+  (and (not file) (saves-metadata-changes pdf))
+  (and (not file) (remove nil (list (id-parts-finding pdf)))))
 
 (define-check :making "Content credentials and generator marks"
   "Some programs record how a picture or a document was made: content
@@ -251,18 +255,18 @@ nothing."
   (if file (check-picture-making file) (check-made-by-generator pdf last)))
 
 (define-check :page-content "What the pages draw"
-  "A page is drawn by a list of instructions. Editing text in a PDF often
-leaves the old text under a white box, makes it invisible, clips it away,
-moves it off the page, or adds new text drawn a character at a time in a
-font of its own. The check reads every page's instructions and looks for
-text covered, hidden or clipped, text appended later, figures placed unlike
-their font's widths, table cells set apart from their column, tagged text
-unlike what shows, words a chatbot leaves in pasted text, and figures that
-no longer agree: check digits, totals, balances, a figure stated twice, a
-weekday beside its date. Some honest
-programs also draw a character at a time or leave text under shapes, so
-most of these are worth a look rather than strong; a file that sets more
-than two lines, runs or figures apart sets its text so throughout, and they
+  "A page is drawn by a list of instructions. Editing text in a PDF
+often leaves the old text under a white box, makes it invisible, clips
+it away, moves it off the page, or adds new text drawn a character at a
+time in a font of its own. The check reads every page's instructions and
+looks for text covered, hidden or clipped, text appended later, figures
+placed unlike their font's widths, table cells set apart from their
+column, tagged text unlike what shows, words a chatbot leaves in pasted
+text, and figures that no longer agree: check digits, totals, balances,
+a figure stated twice, a weekday beside its date. Some honest programs
+also draw a character at a time or leave text under shapes, so most of
+these are worth a look rather than strong; a file that sets more than
+two lines, runs or figures apart sets its text so throughout, and they
 are said once for the record."
   (:on (:pdf) :unless (and (null (pages-of pdf last)) "no pages"))
   (let* ((pages (pages-of pdf last)) (count (length pages)) (out '()))
@@ -343,18 +347,19 @@ record."
   (check-unlike-words pdf last))
 
 (define-check :copied-characters "Characters copied, grain and all"
-  "To change a figure on a scanned page, an editor copies another character
-of the page over it, so that the ink and grain match. But a scanner never
-prints a character twice alike: each print differs in its grain and in
-where the blur falls on the pixels. The check sets every character beside
-the others of its shape and names those that share a block of pixels the
-same, grey level for grey level, with the grain of a print, and those
-copied and then saved again as a JPEG, which stay nearer each other than
-prints come. Near pairs of pieces, pairs in running text or boilerplate
-and the pairs of a page naming more than five are for the record.
-A stamp or a signature laid on each page by software is the
-same every time honestly, and clean prints on a page kept as a JPEG can
-come near each other by chance; those are named worth a look."
+  "To change a figure on a scanned page, an editor copies another
+character of the page over it, so that the ink and grain match. But a
+scanner never prints a character twice alike: each print differs in its
+grain and in where the blur falls on the pixels. The check sets every
+character beside the others of its shape and names those that share a
+block of pixels the same, grey level for grey level, with the grain of a
+print, and those copied and then saved again as a JPEG, which stay
+nearer each other than prints come. Near pairs of pieces, pairs in
+running text or boilerplate and the pairs of a page naming more than
+five are for the record. A stamp or a signature laid on each page by
+software is the same every time honestly, and clean prints on a page
+kept as a JPEG can come near each other by chance; those are named worth
+a look."
   (:unless (scanned-reason pdf last))
   (check-copied-characters pdf last))
 
@@ -393,30 +398,31 @@ honestly, so this is worth a look at most."
   (check-text-layer pdf last))
 
 (define-check :jpeg-grid "Pieces off the JPEG grid"
-  "A JPEG stores a picture in blocks of 8 by 8 pixels on a grid. A piece cut
-from one picture, saved as a JPEG of its own and laid into another keeps
-its own blocks, off the page's grid; a piece laid in after the page was
-saved lacks the blocks the rest carries. The check measures each region's
-blocks against the page's grid. A region is strong only when another sign
-agrees on it, since honest software that lays a logo or a stamp on a scan
-leaves the same; one lacking the page's blocks that no other sign meets is
-for the record. A word turned as a stamp is, or in a stamp's other ink, is no
-such sign: a stamp laid by software explains its sharp edges, its turn and the
-blocks alike."
+  "A JPEG stores a picture in blocks of 8 by 8 pixels on a grid. A piece
+cut from one picture, saved as a JPEG of its own and laid into another
+keeps its own blocks, off the page's grid; a piece laid in after the
+page was saved lacks the blocks the rest carries. The check measures
+each region's blocks against the page's grid. A region is strong only
+when another sign agrees on it, since honest software that lays a logo
+or a stamp on a scan leaves the same; one lacking the page's blocks that
+no other sign meets is for the record. A word turned as a stamp is, or
+in a stamp's other ink, is no such sign: a stamp laid by software
+explains its sharp edges, its turn and the blocks alike."
   (:unless (scanned-reason pdf last))
   (check-scan-pieces pdf last))
 
 (define-check :jpeg-traces "Regions without the JPEG's traces"
-  "Every part of a page saved as a JPEG carries the traces of that save. Paint
-laid over the page afterwards, or a region pasted from a picture never saved
-so, lacks them; a page joined from strips can have one strip saved with other
-tables than the rest. The check measures the traces tile by tile and names
-regions that lack them or were painted flat. Very smooth paper, or a scanner
-that sets its quality strip by strip, can look the same, so these are worth a
-look, and a strong sign only where a copy or a character off its line backs
-them (below). Where a later save wrote a page's picture again, the pictures it
-replaced are still in the file: the check sets the picture beside them tile by
-tile and names the regions the saves changed, worth a look and never more."
+  "Every part of a page saved as a JPEG carries the traces of that save.
+Paint laid over the page afterwards, or a region pasted from a picture
+never saved so, lacks them; a page joined from strips can have one strip
+saved with other tables than the rest. The check measures the traces
+tile by tile and names regions that lack them or were painted flat. Very
+smooth paper, or a scanner that sets its quality strip by strip, can
+look the same, so these are worth a look, and a strong sign only where a
+copy or a character off its line backs them (below). Where a later save
+wrote a page's picture again, the pictures it replaced are still in the
+file: the check sets the picture beside them tile by tile and names the
+regions the saves changed, worth a look and never more."
   (:unless (scanned-reason pdf last))
   (check-local-traces pdf last))
 

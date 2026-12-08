@@ -52,8 +52,10 @@ writes cannot grow without end as its operators are followed.")
 it is referred to by; INDEX from 0; MEDIA and CROP,
 its boxes (x0 y0 x1 y1); ROTATE in degrees; RESOURCES, its resource
 dictionary; CONTENTS, the object numbers of its content streams; ANNOTS,
-its annotations' values (references or dictionaries); DICT, its dictionary."
-  number (generation 0) index media crop (rotate 0) resources contents annots dict)
+its annotations' values (references or dictionaries); DICT, its dictionary;
+ANCESTORS, the object numbers of the page-tree nodes above it, nearest
+first, whose /Resources, /MediaBox, /CropBox and /Rotate it inherits."
+  number (generation 0) index media crop (rotate 0) resources contents annots dict ancestors)
 
 (setf (documentation 'page-p 'function) "True when OBJECT is a PAGE.")
 
@@ -80,7 +82,7 @@ each with what it inherits from the nodes above it. A node met twice, or
 deeper than 64, is passed over and noted."
   (when (eq (revision-pages revision) :unread)
     (let ((pages '()) (seen (make-hash-table)) (count 0))
-      (labels ((walk (value inherited depth)
+      (labels ((walk (value inherited depth chain)
                  (let* ((number (pdf-ref-p value))
                         (node (deref pdf revision value)))
                    (cond ((not (pdf-dictionary-p node)))
@@ -89,7 +91,10 @@ deeper than 64, is passed over and noted."
                                     (problem :look "its page tree meets object ~d twice, or goes deeper than 64" number)
                                     (problem :look "its page tree goes deeper than 64"))
                                 (revision-problems revision)))
-                         ((> count *palimpsest-most-objects*))
+                         ((>= count *palimpsest-most-objects*)
+                          (note pdf "In revision ~d, its page tree holds more than ~:d pages ~
+                                     (*palimpsest-most-objects*): the rest were not read"
+                                (1+ (revision-index revision)) *palimpsest-most-objects*))
                          (t
                           (when number (setf (gethash number seen) t))
                           (let ((inherited (append (loop for key in '("/Resources" "/MediaBox" "/CropBox" "/Rotate")
@@ -100,7 +105,8 @@ deeper than 64, is passed over and noted."
                             ;; a node of kids, even of none, is no page
                             (if (and (assoc "/Kids" node :test #'equal) (listp kids)
                                      (not (name-p (pdf-get node "/Type") "/Page")))
-                                (dolist (kid kids) (walk kid inherited (1+ depth)))
+                                (dolist (kid kids)
+                                  (walk kid inherited (1+ depth) (if number (cons number chain) chain)))
                                 (flet ((inherited-value (key)
                                          (deref pdf revision (cdr (assoc key inherited :test #'string=)))))
                                   (incf count)
@@ -110,6 +116,7 @@ deeper than 64, is passed over and noted."
                                                                    0)
                                                    :index (1- count)
                                                    :dict node
+                                                   :ancestors chain
                                                    :media (or (box-of (inherited-value "/MediaBox")) (list 0 0 612 792))
                                                    :crop (box-of (inherited-value "/CropBox"))
                                                    :rotate (let ((r (inherited-value "/Rotate")))
@@ -132,7 +139,7 @@ deeper than 64, is passed over and noted."
                                                              (and (listp a) (not (pdf-dictionary-p a)) a)))
                                         pages)))))))))
         (let ((root (catalogue pdf revision)))
-          (when root (walk (pdf-get root "/Pages") '() 0))))
+          (when root (walk (pdf-get root "/Pages") '() 0 '()))))
       (setf (revision-pages revision) (nreverse pages))))
   (revision-pages revision))
 
@@ -157,11 +164,22 @@ it stopped so or at LIMIT, so that the page may draw with more."
 
 (defun drawn-numbers (pdf revision)
   "The numbers of the objects some page of REVISION draws with, its
-annotations left out (PAGE-REACH), as a hash table: what changes what the
-pages show when it changes."
+annotations left out (PAGE-REACH), and of the page-tree nodes the pages
+inherit from, as a hash table: what changes what the pages show when it
+changes."
   (let ((seen (make-hash-table)))
     (dolist (page (pages-of pdf revision) seen)
-      (page-reach pdf revision page :limit nil :annotations nil :seen seen))))
+      (page-reach pdf revision page :limit nil :annotations nil :seen seen)
+      (dolist (n (page-ancestors page)) (setf (gethash n seen) t)))))
+
+(defun inherited-changed-p (page old touched)
+  "True when a page-tree node above PAGE is among TOUCHED, a hash table of
+object numbers a save adds or changes, and what PAGE inherits or holds
+\(its boxes, its turn, its resources) is not what OLD, the page before
+that save, had."
+  (and old (some (lambda (n) (gethash n touched)) (page-ancestors page))
+       (not (and (equal (page-media page) (page-media old)) (equal (page-crop page) (page-crop old))
+                 (eql (page-rotate page) (page-rotate old)) (equal (page-resources page) (page-resources old))))))
 
 ;;; What each object is to the document
 
@@ -267,7 +285,9 @@ what widths are multiplied by (a Type 3 font's matrix). FILE, the reference
 to the font file kept in the PDF (/FontFile, /FontFile2 or /FontFile3), or NIL.
 NUMBER, its object's number, NIL for a font written inside its resources.
 MISNAMED, its codes whose glyph its encoding names as one figure or letter
-while its ToUnicode map copies them as another (MISNAMED-CODES)."
+while its ToUnicode map copies them as another (MISNAMED-CODES). TEXTS, the
+characters of TABLE each as a string, made once when first asked for
+\(FONT-CODE-TEXT)."
   base
   subset
   subtype
@@ -280,7 +300,8 @@ while its ToUnicode map copies them as another (MISNAMED-CODES)."
   (scale 1)
   file
   number
-  misnamed)
+  misnamed
+  texts)
 
 (setf (documentation 'font-p 'function) "True when OBJECT is a FONT.")
 
@@ -635,16 +656,24 @@ revision in which any of them is another reads its own."
           (push (cons font (remove-duplicates (car *objects-read*) :key #'car :from-end t)) (gethash key cache))
           font))))
 
+(defun font-code-text (font code)
+  "The text CODE stands for in FONT: by its ToUnicode map, else by its
+encoding for a code below 256; NIL when neither gives one."
+  (or (and (font-unicode font) (gethash code (font-unicode font)))
+      (let ((table (font-table font)))
+        (and table (< code 256) (aref table code)
+             (aref (or (font-texts font)
+                       (setf (font-texts font) (map 'simple-vector (lambda (c) (and c (string c))) table)))
+                   code)))))
+
 (defun font-codes (font octets)
-  "The character codes OCTETS hold in FONT, each (CODE . TEXT): TEXT by its
-ToUnicode map, else its encoding, else the code in hex (<0041>)."
+  "The character codes OCTETS hold in FONT, each (CODE . TEXT): TEXT by
+FONT-CODE-TEXT, else the code in hex (<0041>)."
   (let ((step (if (font-two-octet font) 2 1)))
     (loop for i from 0 to (- (length octets) step) by step
-          collect (let* ((code (if (= step 2) (+ (* 256 (aref octets i)) (aref octets (1+ i))) (aref octets i)))
-                         (text (or (and (font-unicode font) (gethash code (font-unicode font)))
-                                   (and (font-table font) (let ((c (aref (font-table font) code))) (and c (string c))))
-                                   (if (= step 2) (format nil "<~4,'0x>" code) (format nil "<~2,'0x>" code)))))
-                    (cons code text)))))
+          collect (let ((code (if (= step 2) (+ (* 256 (aref octets i)) (aref octets (1+ i))) (aref octets i))))
+                    (cons code (or (font-code-text font code)
+                                   (if (= step 2) (format nil "<~4,'0x>" code) (format nil "<~2,'0x>" code))))))))
 
 ;;; Drawing followed
 
@@ -664,7 +693,7 @@ draws them at its height (the horizontal scale and the text matrix). SPACING,
 the space put after each character, in sizes. CLIPPED, true when it lies outside
 what is clipped to, for a picture when any of it does, :WHOLE when all of it
 does. HIDDEN, true when it is in a layer that is off. ACTUAL, the text a tag
-says it stands for (for a picture, its dictionary). OBJECT, a picture's object
+says it stands for. DICT, a picture's dictionary. OBJECT, a picture's object
 number. SOURCE is the object number of the stream whose operators draw it (a
 content stream, or a form's), FROM and TO where those operators are in its
 decoded octets, COLOUR-AT where the operator setting its colour is there (FROM .
@@ -703,6 +732,7 @@ a font some of whose codes draw one figure or letter and copy as another
   clipped
   hidden
   actual
+  dict
   object
   source
   from
@@ -781,6 +811,13 @@ each entry BOUNDED."
             (bounded (+ (* c a2) (* d c2))) (bounded (+ (* c b2) (* d d2)))
             (bounded (+ (* e a2) (* f c2) e2)) (bounded (+ (* e b2) (* f d2) f2))))))
 
+(defun translated (m dx dy)
+  "The matrix M, (a b c d e f) as a PDF writes it, moved by DX DY in its own
+units: (1 0 0 1 DX DY) times M, its new entries BOUNDED, its first four the
+same, so that text moved on along its line makes no more than it must."
+  (destructuring-bind (a b c d e f) m
+    (list a b c d (bounded (+ (* dx a) (* dy c) e)) (bounded (+ (* dx b) (* dy d) f)))))
+
 (defun apply-matrix (m x y)
   "The point X Y moved by the matrix M, as two values, each BOUNDED."
   (destructuring-bind (a b c d e f) m
@@ -801,15 +838,54 @@ yellow black), as (red green blue); NIL for another kind."
            (list (* (- 1 c) (- 1 k)) (* (- 1 m) (- 1 k)) (* (- 1 y) (- 1 k)))))
       (t nil))))
 
+(defun palette-octets (pdf revision lookup size &optional holders)
+  "The octets of LOOKUP, the table of an /Indexed colour space as written there:
+a stream's decoded octets, or a string's when it holds SIZE octets at least;
+else NIL. A string is read again as the file writes it, from the object it is
+written in, LOOKUP's own or one of HOLDERS (object numbers, or a function giving
+them, called only when needed), so that octets that look like the mark of UTF-16
+or UTF-8 are not read as text; one found in none of them is taken an octet a
+character when it can be. A string's octets are kept for PDF, so that a page
+setting its colour space many times reads them once."
+  (let* ((number (pdf-ref-p lookup))
+         (object (and number (revision-object pdf revision number)))
+         (value (deref pdf revision lookup))
+         (octets (cond ((and object (pdf-indirect-get object :stream-start))
+                        (return-from palette-octets (decoded-data pdf object)))
+                       ((stringp value)
+                        ;; kept for the PDF read; a palette read of no PDF, as a test does, kept nowhere
+                        (let ((kept (if pdf (kept-for-pdf (pdf :palettes) (make-hash-table :test 'eq))
+                                        (make-hash-table :test 'eq))))
+                          (multiple-value-bind (octets there) (gethash value kept)
+                            (if there
+                                octets
+                                (setf (gethash value kept)
+                                      (or (if number
+                                              (let ((raw (raw-object-value pdf revision number)))
+                                                (and (vectorp raw) raw))
+                                              (loop for holder in (if (functionp holders) (funcall holders) holders)
+                                                    for cooked = (let ((o (revision-object pdf revision holder)))
+                                                                   (and o (pdf-indirect-get o :value)))
+                                                    for raw = (and cooked
+                                                                   (raw-twin cooked
+                                                                             (raw-object-value pdf revision holder)
+                                                                             value))
+                                                    when (vectorp raw) return raw))
+                                          (and (every (lambda (c) (< (char-code c) 256)) value)
+                                               (map 'octets #'char-code value)))))))))))
+    (and octets (>= (length octets) size) octets)))
+
 (defun colour-space (pdf revision value lookup &optional (depth 0))
   "VALUE, a colour space as a content stream names it or a resource gives it,
 as a list: (:DEVICE N), N components read as grey, red green blue, or cyan
 magenta yellow black; (:SEPARATION NAME ALTERNATE FUNCTION) and (:DEVICEN
 NAMES ALTERNATE FUNCTION), colorants and the space and function that show
-them; (:LAB WHITE RANGE); (:INDEXED BASE HIGHEST LOOKUP); (:PATTERN BASE).
-LOOKUP, called with a resource kind and a name, gives what the page's
-resources name so. NIL when not known."
-  (let ((value (deref pdf revision value)))
+them; (:LAB WHITE RANGE); (:INDEXED BASE HIGHEST OCTETS), OCTETS the
+palette's (PALETTE-OCTETS); (:PATTERN BASE). LOOKUP, called with a resource
+kind and a name, gives what the page's resources name so, and called with
+:HOLDERS, the numbers of the objects those resources may be written in. NIL
+when not known."
+  (let ((written value) (value (deref pdf revision value)))
     (cond ((> depth 4) nil)
           ((stringp value)
            (cond ((member value '("/DeviceGray" "/G" "/CalGray") :test #'string=) (list :device 1))
@@ -842,13 +918,17 @@ resources name so. NIL when not known."
                                                                                               (second items))))
                                                      (inner (third items)) (deref pdf revision (fourth items))))
                      ((or (name-p kind "/Indexed") (name-p kind "/I"))
-                      (list :indexed (inner (second items)) (deref pdf revision (third items))
-                            (let ((lookup (fourth items)))
-                              (if (pdf-ref-p lookup)
-                                  (let ((object (revision-object pdf revision (pdf-ref-p lookup))))
-                                    (or (and object (pdf-indirect-get object :stream-start) (decoded-data pdf object))
-                                        (deref pdf revision lookup)))
-                                  lookup))))
+                      (let* ((base (inner (second items)))
+                             (highest (deref pdf revision (third items)))
+                             (width (case (first base) (:device (second base)) (:lab 3) (t nil))))
+                        (list :indexed base highest
+                              (and width (typep highest '(integer 0 255))
+                                   (palette-octets pdf revision (fourth items) (* width (1+ highest))
+                                                   (lambda ()
+                                                     (let ((own (pdf-ref-p written)))
+                                                       (if own
+                                                           (cons own (funcall lookup :holders nil))
+                                                           (funcall lookup :holders nil)))))))))
                      ((name-p kind "/Pattern") (list :pattern (and (second items) (inner (second items)))))
                      (t (and (stringp kind) (= (length items) 1) (inner kind)))))))
           (t nil))))
@@ -1177,8 +1257,7 @@ way are taken as a thousand, as no colour space reaches them."
       (:indexed (destructuring-bind (base highest lookup-table) (rest space)
                   (let* ((index (and (first numbers) (round (first numbers))))
                          (width (case (first base) (:device (second base)) (:lab 3) (t nil)))
-                         (octets (cond ((stringp lookup-table) (map 'vector #'char-code lookup-table))
-                                       ((vectorp lookup-table) lookup-table))))
+                         (octets lookup-table))
                     (when (and (integerp index) width octets (integerp highest) (<= 0 index highest)
                                (<= (* (1+ index) width) (length octets)))
                       ;; each octet spans its component's range: 0 to 1 for a device's, L* 0 to 100 and a*
@@ -1331,6 +1410,29 @@ are off as it opens, as a list, worked out once for each revision."
                         (dolist (n on) (setf (gethash n shown) t))
                         (append off (remove-if (lambda (n) (gethash n shown)) all)))
                       off)))))
+
+(defun layer-off-p (pdf revision hidden value)
+  "True when VALUE, an /OC entry or what marked content's /OC names, keeps
+what it marks from showing as the file opens: a layer (optional content
+group) among HIDDEN, or a membership dictionary (/OCMD) whose layers are
+off by its /P: /AllOn when any is off, /AnyOff when none is, /AllOff when
+not all are, and /AnyOn, the standard, when all are."
+  (let ((number (pdf-ref-p value)))
+    (if (and number (member number hidden))
+        t
+        (let ((dict (deref pdf revision value)))
+          (when (and (pdf-dictionary-p dict) (name-p (pdf-get dict "/Type") "/OCMD"))
+            (let* ((groups (pdf-get dict "/OCGs"))
+                   (numbers (remove nil (mapcar #'pdf-ref-p (if (pdf-dictionary-p (deref pdf revision groups))
+                                                                (list groups)
+                                                                (pdf-array-items (deref pdf revision groups))))))
+                   (off (count-if (lambda (n) (member n hidden)) numbers))
+                   (policy (pdf-get dict "/P")))
+              (and numbers
+                   (cond ((name-p policy "/AllOn") (plusp off))
+                         ((name-p policy "/AnyOff") (zerop off))
+                         ((name-p policy "/AllOff") (< off (length numbers)))
+                         (t (= off (length numbers)))))))))))
 
 (defun note-all-operators (pdf)
   "Note in PDF that its pages were read no further, *MOST-OPERATORS-IN-ALL* followed."
@@ -1488,8 +1590,27 @@ many times over."
 
 (defun content-resource-function (reading)
   "A function of a kind and a name giving that resource of READING
-\(CONTENT-RESOURCE), for the colour readers."
-  (lambda (kind name) (content-resource reading kind name)))
+\(CONTENT-RESOURCE), for the colour readers; of :HOLDERS, the numbers of
+the objects READING's resources may be written in (READING-HOLDERS)."
+  (lambda (kind name)
+    (if (eq kind :holders) (reading-holders reading) (content-resource reading kind name))))
+
+(defun reading-holders (reading)
+  "The numbers of the objects what READING draws with may be written in: the
+form drawing it, its page and the page-tree nodes above, and the objects
+their resources and colour spaces are kept in."
+  (let* ((drawing (content-reading-drawing reading)) (page (page-drawing-page drawing))
+         (pdf (page-drawing-pdf drawing)) (revision (page-drawing-revision drawing))
+         (source (content-reading-source reading))
+         (form (and (integerp source) (deref pdf revision (list :ref source 0))))
+         (nodes (cons (page-number page) (page-ancestors page))))
+    (remove-duplicates
+     (remove nil (append (list (and (integerp source) source)
+                               (pdf-ref-p (pdf-get (content-reading-resources reading) "/ColorSpace"))
+                               (pdf-ref-p (pdf-get form "/Resources")))
+                         nodes
+                         (mapcar (lambda (n) (pdf-ref-p (pdf-get (deref pdf revision (list :ref n 0)) "/Resources")))
+                                 (remove nil nodes)))))))
 
 (defun content-segment (reading at)
   "The segment of READING's joined content streams (START END NUMBER INDEX)
@@ -1596,7 +1717,7 @@ their text added (TEXT-MARK) when the font is known and shows any."
                          ((plusp (fill-pointer nudges))
                           (incf (aref nudges (1- (fill-pointer nudges))) nudge))))
                  (when start (incf pos (* (/ (- item) 1000) size scale)))
-                 (setf tm (times (list 1 0 0 1 (* (/ (- item) 1000) size scale) 0) tm)))
+                 (setf tm (translated tm (* (/ (- item) 1000) size scale) 0)))
                 ((typep item 'octets)
                  (let ((codes (font-codes font item)))
                    (incf shows)
@@ -1623,7 +1744,7 @@ their text added (TEXT-MARK) when the font is known and shows any."
                          (vector-push-extend (float (+ pos (/ (* glyph k) count)) 1d0) stops)
                          (vector-push-extend (float (+ pos (/ (* glyph (1+ k)) count)) 1d0) stops))
                        (incf pos advance)
-                       (setf tm (times (list 1 0 0 1 advance 0) tm)))))))))
+                       (setf tm (translated tm advance 0)))))))))
       (let ((words (get-output-stream-string text)))
         (when (and start (plusp (length words)))
           (add-mark reading (let ((m (text-mark reading words start pos shows singles wide)))
@@ -1681,7 +1802,7 @@ in the unit square of its CTM."
          (box (box-around (loop for (x y) in '((0 0) (1 0) (0 1) (1 1))
                                 collect (multiple-value-bind (px py) (apply-matrix ctm x y) (cons px py))))))
     (add-mark reading (make-mark :kind :image :text name :x0 (first box) :y0 (second box) :x1 (third box)
-                                 :y1 (fourth box) :object object :actual (and (pdf-dictionary-p dict) dict)
+                                 :y1 (fourth box) :object object :dict (and (pdf-dictionary-p dict) dict)
                                  :alpha (state-alpha state)
                                  ;; a picture reaching past what it is clipped to shows only in part, or not at all
                                  :clipped (and clip (not (and (inside-box-p clip (first box) (second box))
@@ -1795,7 +1916,7 @@ READING's content, when it builds, clips to or paints a path."
 READING's content, when it sets the text state, moves the text or shows it."
   (with-accessors ((state content-reading-state) (tm content-reading-tm) (tlm content-reading-tlm)) reading
     (flet ((n (k) (operand-number operands k))
-           (next-line () (setf tlm (times (list 1 0 0 1 0 (- (state-leading state))) tlm) tm tlm))
+           (next-line () (setf tlm (translated tlm 0 (- (state-leading state))) tm tlm))
            (strings () (remove-if-not (lambda (o) (typep o 'octets)) operands)))
       (case key
         (:|BT| (setf tm (list 1 0 0 1 0 0) tlm (list 1 0 0 1 0 0)))
@@ -1810,8 +1931,8 @@ READING's content, when it sets the text state, moves the text or shows it."
         (:|TL| (setf (state-leading state) (n 0)))
         (:|Tr| (setf (state-mode state) (let ((m (first operands))) (if (and (integerp m) (<= 0 m 7)) m 0))))
         (:|Ts| (setf (state-rise state) (n 0)))
-        (:|Td| (setf tlm (times (list 1 0 0 1 (n 0) (n 1)) tlm) tm tlm))
-        (:|TD| (setf (state-leading state) (- (n 1)) tlm (times (list 1 0 0 1 (n 0) (n 1)) tlm) tm tlm))
+        (:|Td| (setf tlm (translated tlm (n 0) (n 1)) tm tlm))
+        (:|TD| (setf (state-leading state) (- (n 1)) tlm (translated tlm (n 0) (n 1)) tm tlm))
         (:|Tm| (when (matrix-p operands) (setf tlm operands tm operands)))
         (:|T*| (next-line))
         (:|Tj| (show-text reading (strings) from end))
@@ -1839,14 +1960,16 @@ counted, not kept."
       (:|BDC| (let* ((drawing (content-reading-drawing reading))
                      (named (let ((p (second operands))) (if (stringp p) (content-resource reading "/Properties" p) p)))
                      (properties (deref (page-drawing-pdf drawing) (page-drawing-revision drawing) named))
-                     (layer (and (name-p (first operands) "/OC") (pdf-ref-p named)))
                      (actual (or (pdf-get properties "/ActualText") (pdf-get properties "/Alt"))))
-                (open-tag (first operands) (and layer (member layer (page-drawing-hidden drawing)) t)
+                (open-tag (first operands)
+                          (and (name-p (first operands) "/OC")
+                               (layer-off-p (page-drawing-pdf drawing) (page-drawing-revision drawing)
+                                            (page-drawing-hidden drawing) named))
                           (and (stringp actual) actual)
                           (let ((mcid (pdf-get properties "/MCID"))) (and (integerp mcid) mcid)))))
       (:|EMC| (cond ((plusp (second (content-reading-depth-past reading)))
                      (decf (second (content-reading-depth-past reading))))
-                    ((content-reading-tags reading)
+                    ((plusp (content-reading-tag-depth reading))
                      (decf (content-reading-tag-depth reading))
                      (pop (content-reading-tags reading))))))))
 
@@ -1886,8 +2009,11 @@ FROM to END: a filled shape where it reaches within what is clipped to
 
 (defun object-operator (reading key operands from end)
   "Follow the operator KEY, a keyword, with OPERANDS, written FROM to END in
-READING's content, when it draws a picture, a shading or a form; a form's
-own content is read in its turn, no deeper than *DEEPEST-FORM*."
+READING's content, when it draws a picture, a shading or a form. A form's
+own content is read in its turn, no deeper than *DEEPEST-FORM*, within the
+marked content around it and clipped to its /BBox. A picture or a form
+whose /OC keeps it from showing (LAYER-OFF-P) is drawn as in a layer that
+is off."
   (case key
     (:|BI| (place-picture reading "(inline)" nil (first operands) from end))
     (:|sh| (shading-mark reading (first operands) from end))
@@ -1895,20 +2021,40 @@ own content is read in its turn, no deeper than *DEEPEST-FORM*."
                   (pdf (page-drawing-pdf drawing)) (revision (page-drawing-revision drawing))
                   (number (pdf-ref-p (content-resource reading "/XObject" (first operands))))
                   (object (and number (revision-object pdf revision number)))
-                  (dict (and object (pdf-indirect-get object :value))))
+                  (dict (and object (pdf-indirect-get object :value)))
+                  (outer (content-reading-tags reading))
+                  (tags (if (and (pdf-get dict "/OC")
+                                 (layer-off-p pdf revision (page-drawing-hidden drawing) (pdf-get dict "/OC")))
+                            (cons (list "/OC" t (third (first outer)) (fourth (first outer))) outer)
+                            outer)))
              (cond ((name-p (pdf-get dict "/Subtype") "/Image")
-                    (place-picture reading (subseq (first operands) 1) number dict from end))
+                    (setf (content-reading-tags reading) tags)
+                    (unwind-protect (place-picture reading (subseq (first operands) 1) number dict from end)
+                      (setf (content-reading-tags reading) outer)))
                    ((and (name-p (pdf-get dict "/Subtype") "/Form") (< (content-reading-depth reading) *deepest-form*))
                     (let ((data (decoded-data pdf object))
                           (inner (copy-state (content-reading-state reading))))
                       (when data
                         (let ((matrix (pdf-get dict "/Matrix")))
                           (when (matrix-p matrix) (setf (state-ctm inner) (times matrix (state-ctm inner)))))
+                        (form-clip inner (box-of (dref pdf revision dict "/BBox")))
                         (read-content drawing data
                                       (or (let ((r (dref pdf revision dict "/Resources"))) (and (pdf-dictionary-p r) r))
                                           (content-reading-resources reading))
                                       inner (content-stream-at reading from) number
-                                      (1+ (content-reading-depth reading)))))))))))
+                                      (1+ (content-reading-depth reading)) nil tags)))))))))
+
+(defun form-clip (state box)
+  "Clip STATE, the graphics state a form is drawn in, to BOX, the form's
+/BBox (x0 y0 x1 y1) in its own units, as every reader clips a form; nothing
+when BOX is NIL."
+  (when box
+    (destructuring-bind (x0 y0 x1 y1) box
+      (let ((corners (loop for (x y) in (list (list x0 y0) (list x1 y0) (list x1 y1) (list x0 y1))
+                           collect (multiple-value-bind (px py) (apply-matrix (state-ctm state) x y) (cons px py)))))
+        (setf (state-clip state) (box-intersection (state-clip state) (box-around corners)))
+        (let ((outline (outline-of (reverse corners) '(0) '() nil)))
+          (when outline (push outline (state-clips state))))))))
 
 (defun count-operator (drawing)
   "Count one operator more read into DRAWING; NIL when that is past the most
@@ -1922,15 +2068,17 @@ spent, else among the page's problems."
                           (page-drawing-problems drawing) :test #'string=))
              nil)))
 
-(defun read-content (drawing data resources state stream source depth &optional segments)
-  "Read into DRAWING (PAGE-DRAWING) what the content DATA draws with
-RESOURCES from the graphics STATE: the content stream index STREAM, drawn
-by the object SOURCE (:page for a page's own), DEPTH forms deep; SEGMENTS,
-for a page's content streams joined, a vector of (START END NUMBER INDEX)
-of DATA, in order. Nothing is read once the octets decoded in all are
-spent (SPEND-DECODED), and no more once the operators are (COUNT-OPERATOR)."
+(defun read-content (drawing data resources state stream source depth &optional segments tags)
+  "Read into DRAWING (PAGE-DRAWING) what the content DATA draws with RESOURCES
+from the graphics STATE: the content stream index STREAM, drawn by the object
+SOURCE (:page for a page's own), DEPTH forms deep; SEGMENTS, for a page's
+content streams joined, a vector of (START END NUMBER INDEX) of DATA, in order;
+TAGS, the marked content open around it, as CONTENT-READING keeps it, for a
+form. Nothing is read once the octets decoded in all are spent (SPEND-DECODED),
+and no more once the operators are (COUNT-OPERATOR)."
   (when (spend-decoded (page-drawing-pdf drawing) (length data))
     (let ((reading (make-content-reading drawing resources state stream source depth segments)))
+      (setf (content-reading-tags reading) tags)
       (block reading
         (map-pdf-content
          (lambda (operator operands from end)

@@ -77,12 +77,12 @@
     (:pasted-on-scan 2 "Words pasted into a scan, or printed apart"
      #.(concatenate 'string "Words of another ink, edge or paper than the words beside them: pasted onto the scan, or "
                             "printed in another pass, as honest pages have too."))
-    (:structure-by-hand 3 "The file's structure written by hand"
-     #.(concatenate 'string "Cross-references, lengths or objects that do not agree with the file: its octets edited "
-                            "directly, or by a careless program."))
     (:moved-in-scan 2 "Words of a scan moved or turned"
      #.(concatenate 'string "Words of the scan's own ink set off their line or turned: cut out and put back, the "
                             "scan's look kept, or set so by the paper's curl or the print."))
+    (:structure-by-hand 3 "The file's structure written by hand"
+     #.(concatenate 'string "Cross-references, lengths or objects that do not agree with the file: its octets edited "
+                            "directly, or by a careless program."))
     (:characters-composed 3 "Characters cut out of the scan and composed"
      #.(concatenate 'string "Characters copied from the scan itself, the grain of their ink and all, to make new "
                             "figures or words that match it."))
@@ -221,6 +221,15 @@ pictures tell more of who edited a file than a way of editing many use. The
 program that made the original tells of the document's source, not of its
 editor, and counts little.")
 
+(defun trait-kind-named (name)
+  "The kind of trait of *TRAIT-WEIGHTS* NAME names, case not counting
+(\"editor\" names :EDITOR); NIL for none."
+  (car (find name *trait-weights* :key (lambda (weight) (symbol-name (car weight))) :test #'string-equal)))
+
+(defparameter *fingerprint-traits-most* 200
+  "The most traits of one fingerprint read: a fingerprint holds some twenty,
+and one of many more is made by hand, not by palimpsest.")
+
 (defun fingerprint-text (analysis)
   "ANALYSIS's fingerprint as the text of its file: a line naming what it is,
 the PDF and its SHA-256, then one line for each trait, KIND: VALUE; each
@@ -238,46 +247,58 @@ control character shown as the editor shows one (ESCAPE-CONTROLS)."
   (format nil "~a-fingerprint.txt" (native-file-stem (analysis-name analysis))))
 
 (defun read-fingerprint (path)
-  "The fingerprint written at PATH (FINGERPRINT-TEXT) as two values: the name
-of the PDF it is of, and its traits, each (KIND VALUE); NIL when it is no
-fingerprint."
-  (let* ((text (ignore-errors (octets-string (file-octets path :limit (* 1024 1024)))))
+  "The fingerprint written at PATH (FINGERPRINT-TEXT) as three values: the name
+of the PDF it is of, its traits, each (KIND VALUE), each once and
+*FINGERPRINT-TRAITS-MOST* at most, and true when it held more; NIL when it is
+no fingerprint. A link there is not followed."
+  (let* ((text (ignore-errors (octets-string (file-octets path :limit (* 1024 1024) :follow nil))))
          (lines (and text (mapcar (lambda (line) (string-right-trim '(#\Return) line))
                                   (uiop:split-string text :separator '(#\Newline))))))
     (when (and lines (string= (first lines) "palimpsest fingerprint 1"))
-      (let ((name nil) (traits '()))
+      (let ((name nil) (traits '()) (cut nil))
         (dolist (line (rest lines))
           (let ((colon (search ": " line)))
             (when colon
-              (let ((kind (subseq line 0 colon)) (value (subseq line (+ colon 2))))
-                (cond ((string= kind "file") (setf name value))
-                      ((find kind '("method" "editor" "made-by" "index" "jpeg") :test #'string=)
-                       (push (list (intern (string-upcase kind) :keyword) value) traits)))))))
-        (values (or name (native-file-name path)) (nreverse traits))))))
+              (let* ((name-part (subseq line 0 colon)) (value (subseq line (+ colon 2)))
+                     (kind (and (every #'lower-case-or-dash-p name-part) (trait-kind-named name-part))))
+                (cond ((string= name-part "file") (setf name value))
+                      ((and kind (< (length traits) *fingerprint-traits-most*))
+                       (pushnew (list kind value) traits :test #'equal))
+                      ((and kind (not (member (list kind value) traits :test #'equal)))
+                       (setf cut t)))))))
+        (values (or name (native-file-name path)) (nreverse traits) cut)))))
 
-(defun fingerprint-likeness (a b)
-  "How alike the traits A and B of two fingerprints are, from 0 to 1: the
-weight (*TRAIT-WEIGHTS*) of the traits they share over that of all either
-has."
-  (flet ((weight (traits) (loop for (kind) in traits sum (cdr (assoc kind *trait-weights*)))))
-    (let ((both (intersection a b :test #'equal)) (either (union a b :test #'equal)))
-      (if either (/ (weight both) (weight either)) 0))))
+(defun lower-case-or-dash-p (char)
+  "True when CHAR is a small letter or a dash, as a fingerprint's kinds of trait are written."
+  (or (char<= #\a char #\z) (char= char #\-)))
+
+(defun traits-weight (traits)
+  "The weight (*TRAIT-WEIGHTS*) of TRAITS, each (KIND VALUE), together."
+  (loop for (kind) in traits sum (cdr (assoc kind *trait-weights*))))
+
+(defun fingerprint-likeness (a b &optional (shared (intersection a b :test #'equal)))
+  "How alike the traits A and B of two fingerprints are, each trait once in
+each, from 0 to 1: the weight (TRAITS-WEIGHT) of the traits they share,
+SHARED, over that of all either has."
+  (let ((both (traits-weight shared)))
+    (if (or a b) (/ both (- (+ (traits-weight a) (traits-weight b)) both)) 0)))
 
 (defparameter *cases-alike* 1/2
   "How alike (FINGERPRINT-LIKENESS) two fingerprints must be for their files
 to be grouped as one case.")
 
-(defun cases-alike-p (a b)
+(defun cases-alike-p (a b &optional shared)
   "True when the files of the fingerprints A and B (their traits) are one
 case. They share a way of editing (two files of one source, edited by no
 one, are no case) and one thing more, another way or a tool (a program a
 later save names, the JPEG tables of a picture), a way alone being one many
-use. They are also *CASES-ALIKE* alike (FINGERPRINT-LIKENESS)."
-  (let ((shared (intersection a b :test #'equal)))
+use. They are also *CASES-ALIKE* alike (FINGERPRINT-LIKENESS). SHARED, the
+traits they share, when worked out already."
+  (let ((shared (or shared (intersection a b :test #'equal))))
     (and (find :method shared :key #'first)
          (or (> (count :method shared :key #'first) 1)
              (find-if (lambda (trait) (member (first trait) '(:editor :jpeg))) shared))
-         (>= (fingerprint-likeness a b) *cases-alike*))))
+         (>= (fingerprint-likeness a b shared) *cases-alike*))))
 
 (defun group-fingerprints (prints)
   "PRINTS, each (PATH NAME TRAITS), in groups: two that are one case
@@ -288,22 +309,29 @@ case shares a way of editing, only the prints of each way are set beside
 one another, and each pair once, under the first way of the one before it
 that the other has."
   (let* ((items (coerce prints 'simple-vector)) (sets (make-disjoint-sets (length items)))
-         (ways (make-hash-table :test 'equal)))
+         (ways (make-hash-table :test 'equal))
+         ;; each print's traits once, and as a table to ask of
+         (traits (map 'simple-vector (lambda (item) (remove-duplicates (third item) :test #'equal)) items))
+         (tables (map 'simple-vector (lambda (list)
+                                       (let ((table (make-hash-table :test 'equal)))
+                                         (dolist (trait list table) (setf (gethash trait table) t))))
+                      traits)))
     (dotimes (k (length items))
-      (dolist (trait (third (svref items k)))
+      (dolist (trait (svref traits k))
         (when (eq (first trait) :method) (push k (gethash trait ways)))))
     (loop for way being the hash-keys of ways using (hash-value members)
           do (loop for (j . rest) on members
                    do (job-check-stop)
                       (dolist (i rest)
                         ;; MEMBERS run from the last print down: I comes before J
-                        (let ((a (third (svref items i))) (b (third (svref items j))))
-                          (when (and (equal way (find-if (lambda (trait) (and (eq (first trait) :method)
-                                                                              (member trait b :test #'equal)))
-                                                         a))
-                                     (/= (set-root sets i) (set-root sets j))
-                                     (cases-alike-p a b))
-                            (join-sets sets i j))))))
+                        (when (/= (set-root sets i) (set-root sets j))
+                          (let ((a (svref traits i)) (b (svref tables j)))
+                            (when (equal way (find-if (lambda (trait)
+                                                        (and (eq (first trait) :method) (gethash trait b)))
+                                                      a))
+                              (when (cases-alike-p a (svref traits j)
+                                                   (loop for trait in a when (gethash trait b) collect trait))
+                                (join-sets sets i j))))))))
     (stable-sort (loop for members in (set-groups sets items)
                        collect (list members
                                      (reduce (lambda (a b) (intersection a b :test #'equal)) (mapcar #'third members))))
@@ -315,9 +343,10 @@ those found after are counted, not read.")
 
 (defun fingerprints-under (directory &key (cancel (list nil)))
   "The fingerprints in DIRECTORY and the directories under it, each (PATH NAME
-TRAITS), as many as *CASES-PRINTS-MOST* of them; as a second value, how many
-more were found and not read."
-  (let ((prints '()) (read 0) (left 0))
+TRAITS), as many as *CASES-PRINTS-MOST* of them; as more values, how many
+more were found and not read, and how many held more traits than were read
+\(READ-FINGERPRINT)."
+  (let ((prints '()) (read 0) (left 0) (cut 0))
     (walk-directory (slash-ended directory)
                     (lambda (dir path entry)
                       (declare (ignore path))
@@ -332,17 +361,19 @@ more were found and not read."
                                    (cond ((>= read *cases-prints-most*) (incf left))
                                          ((eq (path-kind path :follow nil) :regular)
                                           (incf read)
-                                          (multiple-value-bind (pdf traits) (read-fingerprint path)
+                                          (multiple-value-bind (pdf traits more) (read-fingerprint path)
+                                            (when more (incf cut))
                                             (when pdf (push (list path pdf traits) prints))))))
                                  nil)))))
                     :cancel cancel)
-    (values (sort prints #'string< :key #'first) left)))
+    (values (sort prints #'string< :key #'first) left cut)))
 
 (define-major-mode palimpsest-cases-mode special-mode
   "The files whose fingerprints palimpsest set beside one another
 \(\\[palimpsest-group-cases]), grouped as one case when they share enough of
 their ways of editing and their tools, with what each group shares.
-\\<palimpsest-cases-mode>\\[push-button] on a fingerprint opens it; \\[quit-window] leaves."
+\\<palimpsest-cases-mode>\\[push-button] on a fingerprint opens it;
+\\[quit-window] leaves."
   :lighter "Palimpsest cases" :interactive nil)
 
 (defun trait-words (trait)
@@ -360,17 +391,18 @@ their ways of editing and their tools, with what each group shares.
 (defparameter *cases-pairs-shown* 30
   "The most pairs of one case whose likeness the list of cases shows.")
 
-(defun cases-pieces (directory groups &optional (left 0))
+(defun cases-pieces (directory groups &optional (left 0) (cut 0))
   "The pieces of the list of GROUPS (GROUP-FINGERPRINTS) of the fingerprints
 found under DIRECTORY: the groups of two or more, then the files alike to
-none. LEFT, how many more fingerprints were found and not read, is said."
+none. LEFT, how many more fingerprints were found and not read, and CUT, how
+many held more traits than were read, are said."
   (let ((cases (remove-if-not #'rest groups :key #'first))
         (alone (loop for (members) in groups unless (rest members) collect (first members))))
     (collecting-pieces (put)
       (flet ((file (m)
                (destructuring-bind (path name traits) m
                  (put "  ")
-                 (put (escape-controls name) :link (let ((path path)) (lambda () (visit-path path))))
+                 (put (escape-controls name) :link (lambda () (visit-path path)))
                  (put (format nil "  ~:d way~:p of editing, in ~a~%" (count :method traits :key #'first)
                               (escape-controls (abbreviated-path (parent-path path))))
                       :list-note))))
@@ -383,6 +415,11 @@ none. LEFT, how many more fingerprints were found and not read, is said."
           (put (format nil "Only the first ~:d fingerprints were read and grouped (*cases-prints-most*); ~:d more ~
                             found were not.~%"
                        *cases-prints-most* left)
+               :list-note))
+        (when (plusp cut)
+          (put (format nil "~:d fingerprint~:p held more than ~:d traits; the rest were not read ~
+                            (*fingerprint-traits-most*).~%"
+                       cut *fingerprint-traits-most*)
                :list-note))
         (loop for (members shared) in cases for k from 1
               do (put (format nil "~%* Case ~d: ~:d files~%" k (length members)) :heading)
@@ -409,8 +446,8 @@ none. LEFT, how many more fingerprints were found and not read, is said."
 
 (defstruct (palimpsest-cases-job (:include job) (:constructor make-palimpsest-cases-job (buffer directory))
                                  (:copier nil))
-  "Setting beside one another the fingerprints under DIRECTORY, for BUFFER, a job;
-GROUPS, what was found (GROUP-FINGERPRINTS); SHOWN, the list's text, faces
+  "Setting beside one another the fingerprints under DIRECTORY, for BUFFER, a
+job; GROUPS, what was found (GROUP-FINGERPRINTS); SHOWN, the list's text, faces
 and buttons, made in the background (PIECES-TEXT)."
   directory groups shown)
 
@@ -460,11 +497,11 @@ path that is no directory is said."
   "What a job grouping the fingerprints under DIRECTORY as cases does
 \(PALIMPSEST-CASES-JOB): the fingerprints read and grouped, and the list of
 the groups made."
-  (multiple-value-bind (prints left) (fingerprints-under directory :cancel (job-cancel job))
+  (multiple-value-bind (prints left cut) (fingerprints-under directory :cancel (job-cancel job))
     (let ((groups (and prints (group-fingerprints prints))))
       (setf (palimpsest-cases-job-groups job) groups
             (palimpsest-cases-job-shown job)
-            (and groups (multiple-value-list (pieces-text (cases-pieces directory groups left))))))))
+            (and groups (multiple-value-list (pieces-text (cases-pieces directory groups left cut))))))))
 
 (define-command palimpsest-group-cases (:cursors :once)
   "Group the PDFs examined so far as cases. The fingerprints palimpsest saved

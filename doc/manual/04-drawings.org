@@ -171,8 +171,8 @@ once, as ~C-x b~ does.
 
 #+table: commands palimpsest-quit
 
-The keys of the report are the letters after ~C-c~. Closing is ~C-c Q~ and
-not ~C-c q~, which closes any read-only buffer.
+The keys of the report are the letters after ~C-c~. Closing is ~C-c Q~. ~q~
+leaves the report's window, as in any read-only buffer.
 
 #+begin_try Try it, drawing a page
 1. Examine a PDF of your own with ~M-x palimpsest~.

@@ -169,8 +169,9 @@ name tables cut short as no whole set is named."
                                             collect (if wide
                                                         (octets-integer octets (+ at 1 (* 2 k)) 2 :big-endian t)
                                                         (aref octets (+ at 1 k))))))
-                           (when (< number 4) (setf (svref numbered number) table))
-                           (unless first-read (setf first-read table)))
+                           (when (< number 4)
+                             (setf (svref numbered number) table)
+                             (unless first-read (setf first-read table))))
                          (incf at (1+ size)))))
              ((start-of-frame-p marker)
               (when (and (null (jpeg-layout-frame layout)) (<= (+ start 6) end))
@@ -211,15 +212,6 @@ and true when it is libjpeg's own table at that quality. One who has the
 JPEG's layout reads them from it (JPEG-LAYOUT-TABLES) instead."
   (values-list (jpeg-layout-tables (jpeg-layout octets))))
 
-(defun jpeg-density (octets)
-  "The pixels to the inch across and down the JPEG in OCTETS says it was made
-at, as two values: by its JFIF header when that gives inches or centimetres,
-else by the resolution of its EXIF; NIL when it says none (a JFIF header
-giving only how its pixels are shaped says none). A third value says which,
-\"JFIF\" or \"EXIF\". One who has the JPEG's layout reads it from it
-\(JPEG-LAYOUT-DENSITY) instead."
-  (values-list (jpeg-layout-density (jpeg-layout octets))))
-
 (defun jpeg-tables-words (tables)
   "TABLES, a JPEG's quantisation tables as JPEG-LAYOUT-TABLES gives them, in
 words for a fingerprint: a short name for their octets (FNV-HEX) and the
@@ -233,9 +225,15 @@ when there are none."
 (defun picture-head-layout (pdf revision mark)
   "The layout (JPEG-LAYOUT) of the JPEG picture MARK of REVISION of PDF
 draws, its last filter a JPEG's, read from its segments however far they
-reach (JPEG-PICTURE-HEAD); NIL for any other picture, or one whose layout
-cannot be read."
-  (let ((filters (mapcar #'car (pdf-stream-filters (mark-actual mark)))))
-    (when (and filters (jpeg-filter-p (car (last filters))))
-      (let ((head (jpeg-picture-head pdf revision mark)))
-        (and head (handler-case (jpeg-layout head) (error () nil)))))))
+reach (JPEG-PICTURE-HEAD), once for each picture object; NIL for any other
+picture, or one whose layout cannot be read."
+  (let ((filters (mapcar #'car (pdf-stream-filters (mark-dict mark))))
+        (object (revision-object pdf revision (mark-object mark))))
+    (when (and filters object (jpeg-filter-p (car (last filters))))
+      (let ((kept (kept-for-pdf (pdf :jpeg-layouts) (make-hash-table :test 'eq))))
+        (multiple-value-bind (layout there) (gethash object kept)
+          (if there
+              layout
+              (setf (gethash object kept)
+                    (let ((head (jpeg-picture-head pdf revision mark)))
+                      (and head (handler-case (jpeg-layout head) (error () nil)))))))))))

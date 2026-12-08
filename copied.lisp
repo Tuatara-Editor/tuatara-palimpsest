@@ -117,10 +117,10 @@ over is still among them."
                (destructuring-bind (x0 x1 y1) line
                  (let* ((y0 (cdr key)) (high (- y1 y0))
                         (fall0 (round (* slope x0))) (fall1 (round (* slope x1)))
-                        (left (max 0 (- x0 high))) (right (min (- width 8) (+ x1 high))))
+                        (left (max 0 (- x0 high))) (right (min (- width 7) (+ x1 high))))
                    (when (< left right)
                      (loop for y from (max 0 (+ y0 (min fall0 fall1) (- high)))
-                             below (min (- height 8) (+ y1 (max fall0 fall1) high))
+                             below (min (- height 7) (+ y1 (max fall0 fall1) high))
                            do (fill bands 1 :start (+ (* y width) left) :end (+ (* y width) right)))))))
              lines)
     bands))
@@ -184,19 +184,20 @@ page's grain (NIL when no paper was found to measure it on)."
                  (declare (type fixnum sum square ink white row))
                  (dotimes (x 8) (incf sum (aref sums x)) (incf square (aref squares x))
                    (incf ink (aref inks x)) (incf white (aref whites x)))
-                 (loop for x of-type fixnum from 0 below last
+                 (loop for x of-type fixnum from 0 to last
                        do (when (and (zerop (mod x every)) (= 1 (sbit bands (+ row x))))
                             (funcall fn x sum square ink white))
-                          (incf sum (- (aref sums (+ x 8)) (aref sums x)))
-                          (incf square (- (aref squares (+ x 8)) (aref squares x)))
-                          (incf ink (- (aref inks (+ x 8)) (aref inks x)))
-                          (incf white (- (aref whites (+ x 8)) (aref whites x))))))
+                          (when (< x last)
+                            (incf sum (- (aref sums (+ x 8)) (aref sums x)))
+                            (incf square (- (aref squares (+ x 8)) (aref squares x)))
+                            (incf ink (- (aref inks (+ x 8)) (aref inks x)))
+                            (incf white (- (aref whites (+ x 8)) (aref whites x)))))))
              (spread (sum square)
                (declare (type (integer 0 16320) sum) (type (integer 0 4161600) square))
                (/ (float (- (* 64 square) (* sum sum)) 1.0) 4096.0)))
       ;; the page's grain: the middle spread of blocks of plain paper, every 16 pixels
       (let ((spreads '()))
-        (loop for y from 0 below (- height 8) by 16
+        (loop for y from 0 to (- height 8) by 16
               do (fill sums 0) (fill squares 0) (fill inks 0) (fill whites 0)
                  (loop for k from y below (+ y 8) do (add-row k 1))
                  (blocks-along y 16 (lambda (x sum square ink white)
@@ -215,7 +216,7 @@ page's grain (NIL when no paper was found to measure it on)."
             (fill sums 0) (fill squares 0) (fill inks 0) (fill whites 0)
             (dotimes (k 8) (add-row k 1))
             (dotimes (k 6) (add-pairs k))
-            (dotimes (y (- height 8))
+            (dotimes (y (- height 7))
               (job-check-stop)
               (when (plusp y) (add-row (1- y) -1) (add-row (+ y 7) 1))
               (add-pairs (+ y 6))
@@ -459,11 +460,11 @@ record; for one whose measuring failed, that it could not finish. Never
 strong: a form's printed pattern repeating at one shift can match too."
   (let ((out '()))
     (dolist (scan (remove-if #'scan-picture-twin (scan-reading-scans (scans-read pdf revision))) (nreverse out))
-      (let ((found (scan-picture-copied scan)) (page (1+ (page-index (scan-picture-page scan))))
+      (let ((regions (scan-picture-copied scan)) (page (1+ (page-index (scan-picture-page scan))))
             (m (scan-picture-mark scan)) (width (scan-picture-width scan)) (height (scan-picture-height scan)))
-        (cond ((typep found 'condition)
-               (push (unfinished (format nil "the copied paper of page ~d" page) found) out))
-              ((eq found :too-large)
+        (cond ((typep regions 'condition)
+               (push (unfinished (format nil "the copied paper of page ~d" page) regions) out))
+              ((eq regions :too-large)
                (push (found :record (format nil "Page ~d was not searched for paper copied from elsewhere on it: ~
                                                  its picture of ~:d by ~:d pixels is too large to search."
                                             page width height)
@@ -472,7 +473,7 @@ strong: a form's printed pattern repeating at one shift can match too."
                                                "part.")
                             :revision (revision-index revision) :page page)
                      out))
-              ((eq found :too-many)
+              ((eq regions :too-many)
                (push (found :record (format nil "Page ~d was not searched for paper copied from elsewhere on it: ~
                                                  its paper near the words holds more than ~:d blocks to set ~
                                                  beside one another."
@@ -482,22 +483,22 @@ strong: a form's printed pattern repeating at one shift can match too."
                                                "allowed is left unsearched rather than searched in part.")
                             :revision (revision-index revision) :page page)
                      out))
-              (found
+              (regions
                (flet ((places (r)
                         (let ((x0 (copied-region-x0 r)) (y0 (copied-region-y0 r))
                               (x1 (copied-region-x1 r)) (y1 (copied-region-y1 r))
                               (dx (copied-region-dx r)) (dy (copied-region-dy r)))
                           (list (pixels-place m (- x0 dx) (- y0 dy) (- x1 dx) (- y1 dy) width height)
                                 (pixels-place m x0 y0 x1 y1 width height)))))
-                 (let ((first (first found)))
+                 (let ((first (first regions)))
                    (push (found :look
                                 (cond
-                                  ((rest found)
+                                  ((rest regions)
                                     (format nil "~d patches of page ~d's paper, in ~a, are alike pixel for pixel ~
                                                  with paper elsewhere on it: one copied over the other, as a ~
                                                  clone stamp or a content-aware fill copies paper over what was ~
                                                  there."
-                                            (length found) page (scan-named m)))
+                                            (length regions) page (scan-named m)))
                                   ((> (copied-region-shifts first) 1)
                                     (format nil "A patch of page ~d's paper, about ~d by ~d pixels, in ~a, is ~
                                                  pieced together from ~d blocks alike pixel for pixel with paper ~
@@ -534,15 +535,15 @@ strong: a form's printed pattern repeating at one shift can match too."
                                                    printed pattern repeating at one shift gives the same sign."
                                               *copied-paper-blocks-least* *patched-paper-pieces-least*
                                               *patched-paper-reach* *patched-paper-shifts-least*)
-                                :revision (revision-index revision) :page page :tally (list (length found) "patch")
-                                :objects (objects-at m (loop for r in found
+                                :revision (revision-index revision) :page page :tally (list (length regions) "patch")
+                                :objects (objects-at m (loop for r in regions
                                                              collect (cons (copied-region-y0 r) (copied-region-y1 r))
                                                              when (= (copied-region-shifts r) 1)
                                                                collect (cons (- (copied-region-y0 r)
                                                                                 (copied-region-dy r))
                                                                              (- (copied-region-y1 r)
                                                                                 (copied-region-dy r)))))
-                                :details (loop for r in found
+                                :details (loop for r in regions
                                                collect (destructuring-bind (upper lower) (places r)
                                                          (if (> (copied-region-shifts r) 1)
                                                              (format nil "~a: ~d blocks of 8 by 8 pixels the same ~

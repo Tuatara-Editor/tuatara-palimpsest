@@ -28,19 +28,28 @@ number.")
   "The first and last year a date in a page's text is taken with: a figure
 of four digits outside them is not read as a year.")
 
+(defun name-word-at (text start table short &optional (taken (constantly t)))
+  "The entry of TABLE, a list of (NUMBER NAME ...), one of whose names is
+written whole at START of TEXT (case not counting, ten letters at most), as
+two values: its NUMBER and where the name ends, past a full stop after a
+name of SHORT letters or fewer; NIL when none is there, or when TAKEN, a
+function of TEXT, START and where the word ends, is false."
+  (let* ((end (or (position-if-not #'alpha-char-p text :start start) (length text)))
+         (entry (and (< start end (+ start 10))
+                     (funcall taken text start end)
+                     (find-if (lambda (e) (member-if (lambda (name) (string-equal name text :start2 start :end2 end))
+                                                     (rest e)))
+                              table))))
+    (when entry
+      (values (first entry)
+              (if (and (< end (length text)) (char= (char text end) #\.) (<= (- end start) short)) (1+ end) end)))))
+
 (defun month-word-at (text start)
   "The month whose name (*TEXT-MONTH-NAMES*, case not counting) is written
 whole at START of TEXT, as two values: the month, 1 to 12, and where its
 name ends, past a full stop after a short name; NIL when no month's name is
-there."
-  (let* ((end (or (position-if-not #'alpha-char-p text :start start) (length text)))
-         (entry (and (< start end (+ start 10))
-                     (find-if (lambda (e) (member-if (lambda (name) (string-equal name text :start2 start :end2 end))
-                                                     (rest e)))
-                              *text-month-names*))))
-    (when entry
-      (values (first entry)
-              (if (and (< end (length text)) (char= (char text end) #\.) (<= (- end start) 4)) (1+ end) end)))))
+there (NAME-WORD-AT)."
+  (name-word-at text start *text-month-names* 4))
 
 (defun date-year-at (text start)
   "The year written in four digits at START of TEXT, within
@@ -423,7 +432,7 @@ else more than *PICTURE-ZONES-APART*; NIL otherwise."
                                   zone are compared to the minute; others, as EXIF's name none, within ~d hours."
                              (round *picture-zones-apart* 3600))
                :revision (revision-index revision) :page (1+ (page-index page)) :objects (list (mark-object mark))
-               :evidence (nth-value 0 (object-evidence pdf revision (mark-object mark))))))))
+               :evidence (object-evidence pdf revision (mark-object mark)))))))
 
 ;;; The check of a page
 

@@ -894,20 +894,15 @@ and where the name ends, past a full stop after a short name; NIL when none
 is there. A short name of five letters or fewer is taken only when written
 with a capital, followed by a full stop or a comma, or in brackets, as
 \"wed\", \"sat\" and \"mån\" are words of their own too."
-  (let* ((n (length text))
-         (end (or (position-if-not #'alpha-char-p text :start start) n))
-         (entry (and (< start end (+ start 10))
-                     (or (zerop start) (not (alpha-char-p (char text (1- start)))))
-                     (or (> (- end start) 5)
-                         (upper-case-p (char text start))
-                         (and (< end n) (find (char text end) ".,"))
-                         (and (plusp start) (char= (char text (1- start)) #\() (< end n) (char= (char text end) #\))))
-                     (find-if (lambda (e) (member-if (lambda (name) (string-equal name text :start2 start :end2 end))
-                                                     (rest e)))
-                              *weekday-words*))))
-    (when entry
-      (values (first entry)
-              (if (and (< end (length text)) (char= (char text end) #\.) (<= (- end start) 5)) (1+ end) end)))))
+  (name-word-at text start *weekday-words* 5
+                (lambda (text start end)
+                  (let ((n (length text)))
+                    (and (or (zerop start) (not (alpha-char-p (char text (1- start)))))
+                         (or (> (- end start) 5)
+                             (upper-case-p (char text start))
+                             (and (< end n) (find (char text end) ".,"))
+                             (and (plusp start) (char= (char text (1- start)) #\() (< end n)
+                                  (char= (char text end) #\)))))))))
 
 (defun wrong-weekdays (text)
   "The weekdays written beside a date in TEXT, a line as written, that are
@@ -1005,7 +1000,7 @@ Worth a look for text drawn, for the record for a scan's text recognition."
       (check-numbers read)
       (when (find-if #'mark-drawn (page-check-texts check))
         (check-numbers (mapcar (lambda (line) (multiple-value-list (figure-line line t))) lines))))
-    (flet ((found (read failed marks)
+    (flet ((add-failed (read failed marks)
              (figure-finding check read
                              (format nil "Page ~d has ~:[a number~;numbers~] whose check fails: ~{~a~^; ~}."
                                      (page-check-number check) (rest failed)
@@ -1019,8 +1014,8 @@ Worth a look for text drawn, for the record for a scan's text recognition."
                                                     "as such numbers are, are taken.")
                              (sort (copy-list marks) #'> :key #'mark-y0)
                              (loop for (nil nil text) in failed collect (format nil "~s" text)))))
-      (when drawn (found nil (nreverse drawn) drawn-marks))
-      (when recognised (found t (nreverse recognised) recognised-marks)))))
+      (when drawn (add-failed nil (nreverse drawn) drawn-marks))
+      (when recognised (add-failed t (nreverse recognised) recognised-marks)))))
 
 (defun net-and-vat-finding (check lines texts)
   "Add to CHECK a net and VAT of its page that do not add up to its total
@@ -1181,6 +1176,12 @@ record for a scan's text recognition, which may misread a digit."
                                  "från föregående sida")
   "Words in a line's label that say its amount is brought from the page before.")
 
+(defparameter *edge-only-labels* '("transport")
+  "Words of *CARRIED-LABELS* and *BROUGHT-LABELS* that also name a line of
+its own, as transport names freight on an invoice: a line so labelled is
+taken as carried only when its amount is the last of its page, and as
+brought only when it is the first.")
+
 (defparameter *single-figure-labels*
   '("total amount due" "amount due" "total due" "balance due" "total to pay" "amount to pay" "invoice total"
     "order total" "grand total" "net pay" "closing balance" "summa att betala" "att betala" "slutsumma"
@@ -1245,7 +1246,7 @@ text recognition."
          (out '()))
     (labels ((entry-words (number entry mark)
                (format nil "page ~d: ~s, ~a~a" number
-                       (string-trim " " (substitute #\Space #\Tab (first entry)))
+                       (figure-line-words (first entry))
                        (mark-words (nth (1- number) pages) mark) (figure-place-words mark)))
              (found-here (words rule places)
                ;; PLACES: each (PAGE-NUMBER ENTRY MARK), the first the place the finding is put at
@@ -1269,12 +1270,19 @@ text recognition."
                               :method :figure-unchecked :place :field)
                        out)))
              (labelled (number phrases &key from-end)
-               ;; the first (or last) amount of page NUMBER whose label says one of PHRASES: (ENTRY VALUE MARK)
-               (let ((all (loop for entry in (nth (1- number) figures)
-                                append (loop for (label value mark) in (third entry)
-                                             when (and mark (label-says-p label phrases))
-                                               collect (list entry value mark)))))
-                 (if from-end (car (last all)) (first all)))))
+               ;; the first (or last) amount of page NUMBER whose label says one of PHRASES, one of
+               ;; *EDGE-ONLY-LABELS* only when it is the page's first (or last) amount: (ENTRY VALUE MARK)
+               (let* ((all (loop for entry in (nth (1- number) figures)
+                                 append (loop for (label value mark) in (third entry)
+                                              when mark collect (list entry value mark label))))
+                      (edge (if from-end (car (last all)) (first all)))
+                      (plain (set-difference phrases *edge-only-labels* :test #'string=))
+                      (said (remove-if-not (lambda (one)
+                                             (or (label-says-p (fourth one) plain)
+                                                 (and (eq one edge) (label-says-p (fourth one) phrases))))
+                                           all))
+                      (one (if from-end (car (last said)) (first said))))
+                 (and one (butlast one)))))
       ;; carried from page to page
       (loop for number from 1 below (length figures)
             do (let ((carried (labelled number *carried-labels* :from-end t))
@@ -1300,7 +1308,7 @@ text recognition."
                 for (number . entry) = (nth index lines)
                 unless (member entry own :test #'eq)
                   do (multiple-value-bind (words cause)
-                         (balance-break-words number kind (string-trim " " (substitute #\Space #\Tab (first entry)))
+                         (balance-break-words number kind (figure-line-words (first entry))
                                               before amount)
                        (found-here (format nil "~a~a The balance before it stands on the page before: a page put ~
                                                 in from another copy does this too, and so does another account ~

@@ -76,14 +76,14 @@ than made them.
 Strength: Strong for a save prepared for the web whose two parts both list an
 object in use, so that readers can show two documents, and for a =startxref=
 naming a section of a later save, written after it. A first page's =startxref=
-in a file prepared for the web is passed over by readers: naming the section
-its =/Prev= names it is nothing, naming another is worth a look. Worth a look for a
+in a file prepared for the web is passed over by readers: naming the section its
+=/Prev= names it is nothing, naming another is worth a look. Worth a look for a
 =startxref= that names no section, a section before its save or none, two parts
 of a save prepared for the web that disagree only on a length or a =startxref=,
 entries that do not point at the object they name, other problems with the
-sections and a save indexed another way than the first. For the record for
-empty slots in the first save's index, a linearised file changed later, hybrid
-files and changes kept in object streams.
+sections and a save indexed another way than the first. For the record for empty
+slots in the first save's index, a linearised file changed later, hybrid files
+and changes kept in object streams.
 
 Runs on: a PDF.
 
@@ -137,9 +137,10 @@ counts the kinds.
 
 Strength: Strong for 16 octets or more after the last =%%EOF= that are not
 shaped as a printing system's banner or printer job lines, for another file
-there (=%PDF-=), and for a kilobyte of white space. Worth a look for PDF objects
-with no =%%EOF= after them (a later save cut short leaves them too), a few
-octets, printer job lines, padding of one octet repeated, and octets before
+there (=%PDF-=), for 64 octets or more of white space mixing its kinds, and for a
+kilobyte of white space. Worth a look for PDF objects with no =%%EOF= after them
+(a later save cut short leaves them too), a few octets, printer job lines,
+padding of one octet repeated, less white space than that, and octets before
 =%PDF-=. For the record for a banner.
 
 Runs on: a PDF.
@@ -355,18 +356,19 @@ A white shape of any outline over text is strong, and the covered text is named.
 A shape of another colour is worth a look (a black one is a redaction drawn over
 text, the text still in the file). Worth a look too, with its cause named, is an
 office program's text box drawn as the file was made, a panel over a watermark,
-an outlined callout, labels over labels and a stamp at a slant. The text box
-and the panel are told only in a file as its maker wrote it, not in one a PDF
-editor or a program that writes PDFs anew has written; the other causes are
-told whoever wrote the file. Invisible text is text in render mode 3 or 7; over a picture of the whole page it is a scan's
-text recognition, recorded and set against the picture. Tagged text unlike what
-shows is =/ActualText= or =/Alt= saying that the text stands for something else.
-A page of several content streams, one appended later, had something laid over
-it by a later save. The finding lists the first six things the appended stream
-draws, itself or through a form it draws, each with the object whose operators
-draw it and its place on the page, and how many more there are. Things one
-object draws alike, as a form that draws itself does, are listed once with how
-many times.
+an outlined callout, labels over labels and a stamp at a slant. The text box and
+the panel are told only in a file as its maker wrote it, not in one a PDF editor
+or a program that writes PDFs anew (named as a whole word in its producer,
+creator or comments) has written; the other causes are told whoever wrote the
+file. Invisible text is text in render mode 3 or 7; over a picture of the whole
+page it is a scan's text recognition, recorded and set against the picture.
+Tagged text unlike what shows is =/ActualText= or =/Alt= saying that the text
+stands for something else. A page of several content streams, one appended
+later, had something laid over it by a later save. The finding lists the first
+six things the appended stream draws, itself or through a form it draws, each
+with the object whose operators draw it and its place on the page, and how many
+more there are. Things one object draws alike, as a form that draws itself does,
+are listed once with how many times.
 
 A figure placed unlike its own font's widths is worth a look, never strong: four
 or more characters of a figure in a row, two different pairs or more among them
@@ -485,18 +487,20 @@ change follows throughout and shows nothing.
 
 Figures are set against each other across the document as well, on its first 50
 pages. A total carried forward at the foot of a page (Carried forward, C/f,
-Transport) is the total brought forward at the head of the next. A statement's
-running balance is followed from page to page: a row or a closing balance that
-does not follow from the last balance of the page before is named, with the
-honest cause that another account may begin on the page. A figure the document
-states as its one result (Amount due, Total due, Total to pay, Net pay, Closing
-balance, Att betala and their like) is the same wherever it is stated: a label
-stated with exactly two amounts is named, with each line. And where the document
-labels what is to pay, a sentence naming a sum to be collected or paid (by
-Direct Debit, please pay) names an amount the document states. A sentence is a
-line of running text, of five words or more, with no gap between columns and
-no amount ending it: a statement's row that names a direct debit is none. A file
-holding two documents, or a sentence naming an instalment, gives the same signs.
+Transport) is the total brought forward at the head of the next; Transport,
+which also names freight, counts only as the last amount of a page and the first
+of the next. A statement's running balance is followed from page to page: a row
+or a closing balance that does not follow from the last balance of the page
+before is named, with the honest cause that another account may begin on the
+page. A figure the document states as its one result (Amount due, Total due,
+Total to pay, Net pay, Closing balance, Att betala and their like) is the same
+wherever it is stated: a label stated with exactly two amounts is named, with
+each line. And where the document labels what is to pay, a sentence naming a sum
+to be collected or paid (by Direct Debit, please pay) names an amount the
+document states. A sentence is a line of running text, of five words or more,
+with no gap between columns and no amount ending it: a statement's row that
+names a direct debit is none. A file holding two documents, or a sentence naming
+an instalment, gives the same signs.
 
 A weekday written beside a date that is not that date's is worth a look: Monday,
 14 March 2026, when that day was a Saturday. The weekday stands right before the
@@ -566,7 +570,11 @@ Text never seen (invisible, clipped, outside the page, in a layer that is off,
 white on white or under a point tall) of fewer than three letters and figures
 in all is for the record: specks of a text recognition layer, a mark a program
 left, or text of no characters. On the honest run 21 of the 29 such findings
-held fewer, 7 of them none.
+held fewer, 7 of them none. What a form draws is read within the marked content
+around it, so text a form draws inside a layer that is off is in that layer, as
+is a form or picture whose own =/OC= names a layer that is off (or a membership
+dictionary whose layers are off); and a form is clipped to its =/BBox=, as every
+reader clips it.
 
 Strength: Strong for a white shape or shading over text. Worth a look for
 invisible or white text and a content stream added in a later save (a form
@@ -893,6 +901,20 @@ one in bold, come as near) are left out. A copy whose darkest ink was clipped
 flat to the new colour no longer lies on one line with its source and is missed.
 It adds up to about a second to a dense page.
 
+A stamp drawn by software is told from copies of the page's characters by the
+grain of its ink and of the paper within its figures. In a thin face the ink's
+core is mostly the stroke's smoothed edge, so the paper decides; on a scan whose
+paper was whitened it cannot, and such a stamp on a page whose ink strays by 6
+grey levels or more is named copies, a strong sign. Real scanners leave 1 to 3
+grey levels, where it is worth a look at most.
+
+On a page drawn by a program and saved as a JPEG, characters the same pixel for
+pixel are worth a look, never a strong sign, when the page repeats its prints so
+at many places (8 or more moves between pairs besides the pair's own), however
+wide the pair. A word copied whole blocks of 8 pixels from its source on such a
+page is named worth a look too; one copied at any other offset stays a strong
+sign.
+
 Characters nearer one another than prints are stay worth a look, but three kinds
 are said once for the record instead, each pair with its place: pairs holding a
 piece cut at a neck, or a mark wider than a letter; pairs lying in running text
@@ -961,20 +983,6 @@ smoothed, faint grain); and marks without grain that repeat exactly. Honest
 stamps, light printed forms and a scanner that clips dark ink to one grey make
 prints alike in the same way, so this is worth a look.
 
-A stamp drawn by software is told from copies of the page's characters by the
-grain of its ink and of the paper within its figures. In a thin face the ink's
-core is mostly the stroke's smoothed edge, so the paper decides; on a scan whose
-paper was whitened it cannot, and such a stamp on a page whose ink strays by 6
-grey levels or more is named copies, a strong sign. Real scanners leave 1 to 3
-grey levels, where it is worth a look at most.
-
-On a page drawn by a program and saved as a JPEG, characters the same pixel for
-pixel are worth a look, never a strong sign, when the page repeats its prints so
-at many places (8 or more moves between pairs besides the pair's own), however
-wide the pair. A word copied whole blocks of 8 pixels from its source on such a
-page is named worth a look too; one copied at any other offset stays a strong
-sign.
-
 On a black and white page, kept as fax (CCITT) or made black and white, three
 characters or more from one line the same pixel for pixel as as many others,
 each the same distance away, are worth a look: a word or a figure copied within
@@ -1018,8 +1026,10 @@ over 60 scanned pages neither was found. A figure changed in place keeps its ink
 and is not told; nor is a layer whose words were changed and not moved. A page
 kept in layers (a background picture and the masks of its text) is not judged
 where another picture lies over the layer's words, nor at all when the picture
-is drawn through a mask of its own (=/SMask=, =/Mask=), nor is a page whose
-paper is not 40 grey levels lighter than its ink.
+is drawn through a mask of its own (=/SMask=, =/Mask=) or turned or flipped, nor
+is a page whose paper is not 40 grey levels lighter than its ink; each such page
+is said for the record. A finding lists the first 20 words over blank paper and
+the first 20 words of ink with none of the layer's, and how many more.
 
 Strength: Worth a look. For the record for OCR text over a scan.
 
@@ -1540,33 +1550,34 @@ approval or certification. It is not checked cryptographically: what is reported
 is what it claims and what octets it covers. A =/ByteRange= that stops short,
 leaves out more than its value, or covers another save than its own means the
 signature does not vouch for its whole revision. A save after a signature that
-changes what a page draws, a page, the page tree or the catalogue is strong: the
-signature does not vouch for what is shown. What a later save changes is judged
-by what uses it: annotations, form values, signatures, document time stamps,
-validation data (what the catalogue's =/DSS= leads to), the document information
-and XMP metadata, and objects no page draws (a second signature's appearance,
-its font and picture) are reported as allowed or not by the certification's
-=/P=; validation data and document time stamps are allowed under every =/P=, and
-objects no page draws are worth a look under every =/P=, as they change nothing
-signed. A signature whose octets reach past the end of the file says the file
-was cut short after it was signed. A signature may cover the white space after
-its =%%EOF= line, and its offsets may count from the =%PDF-= header when octets
-come before it, as signing programs differ there. A =/ByteRange= of only zeros
-is the value written before signing: the signature was never completed. A usage rights signature (=/UR3=), which a form's
-publisher writes so that a reader's program may save the form filled in, vouches
-for nothing the form shows: the publisher's later saves change forms so
-honestly, and changes after it are for the record. A program that writes such a
-form anew (pdftk filling it in, qpdf, a file joined to another) moves every
-object and keeps the =/ByteRange= as it was, so the range fits nothing in the
-file: it leaves out no =/Contents= and ends where no save ends. That is for the
-record too, for the signature the catalogue's =/Perms= names as its usage rights
+changes what a page draws, a page, the page tree (a node is known by the pages
+under it, written with =/Type= or not) or the catalogue (the trailer's =/Root=)
+is strong: the signature does not vouch for what is shown. What a later save
+changes is judged by what uses it: annotations, form values, signatures,
+document time stamps, validation data (what the catalogue's =/DSS= leads to),
+the document information and XMP metadata, and objects no page draws (a second
+signature's appearance, its font and picture) are reported as allowed or not by
+the certification's =/P=; validation data and document time stamps are allowed
+under every =/P=, and objects no page draws are worth a look under every =/P=,
+as they change nothing signed. A signature whose octets reach past the end of
+the file says the file was cut short after it was signed. A signature may cover
+the white space after its =%%EOF= line, and its offsets may count from the
+=%PDF-= header when octets come before it, as signing programs differ there. A
+=/ByteRange= of only zeros is the value written before signing: the signature
+was never completed. A usage rights signature (=/UR3=), which a form's publisher
+writes so that a reader's program may save the form filled in, vouches for
+nothing the form shows: the publisher's later saves change forms so honestly,
+and changes after it are for the record. A program that writes such a form anew
+(pdftk filling it in, qpdf, a file joined to another) moves every object and
+keeps the =/ByteRange= as it was, so the range fits nothing in the file: it
+leaves out no =/Contents= and ends where no save ends. That is for the record
+too, for the signature the catalogue's =/Perms= names as its usage rights
 (=/UR3= or =/UR=) and no form field holds. A signature that only says of itself
 that it is usage rights is judged as an approval signature here: a forger can
 write that into any signature. A usage rights range that leaves out its own
-=/Contents= and stops short was made over the file as it lies, and stays
-strong. A shadow attack is
-an object in the signed octets that the signed document does not use, brought
-into use by a later save (hide, replace, hide and replace).
+=/Contents= and stops short was made over the file as it lies, and stays strong.
+A shadow attack is an object in the signed octets that the signed document does
+not use, brought into use by a later save (hide, replace, hide and replace).
 
 Strength: Strong for a =/ByteRange= that is unreadable, leaves out more than the
 signature's value, stops short or covers another save, for a later save that

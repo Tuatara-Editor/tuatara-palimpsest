@@ -25,12 +25,13 @@ some 700 MB at the most allowed by default.
 
 ;;; Grey levels
 
-(defun colour-space-of (pdf revision value &key (palette t))
+(defun colour-space-of (pdf revision value &key (palette t) holders)
   "The colour space VALUE names, as three values: :grey, :rgb, :cmyk or
 :indexed; for :indexed (BASE HIGHEST TABLE), BASE the kind of its colours and
 TABLE their octets; and, for a space not read here (NIL), why not in words.
 With PALETTE false, as for the colours a palette is made of, a palette is not
-read."
+read. HOLDERS, the numbers of the objects a palette written as a string may
+be in (PALETTE-OCTETS), the picture's own first."
   (let ((space (deref pdf revision value)))
     (cond ((null space) nil)
           ((stringp space)
@@ -49,24 +50,18 @@ read."
                    ((member name '("/Separation" "/DeviceN") :test #'equal)
                     (values nil nil (format nil "its colours are the named inks of a ~a space" (subseq name 1))))
                    ((and palette (member name '("/Indexed" "/I") :test #'equal))
-                    (palette-of pdf revision items))))))))
+                    (palette-of pdf revision items holders))))))))
 
-(defun palette-of (pdf revision items)
+(defun palette-of (pdf revision items &optional holders)
   "The palette the ITEMS of an /Indexed colour space make, as COLOUR-SPACE-OF
 gives it: :indexed and (BASE HIGHEST TABLE); or NIL, NIL and why not, in
-words. Its base is never a palette itself, and a palette written as a string
-must hold an octet for each part of each of its colours."
+words. Its base is never a palette itself, and its table must hold an octet
+for each part of each of its colours (PALETTE-OCTETS, with HOLDERS)."
   (let* ((base (colour-space-of pdf revision (second items) :palette nil))
          (highest (deref pdf revision (third items)))
-         (lookup (deref pdf revision (fourth items)))
          (parts (case base (:grey 1) (:rgb 3) (:cmyk 4)))
-         (table (cond ((not (and parts (typep highest '(integer 0 255)))) nil)
-                      ((stringp lookup)
-                       (and (>= (length lookup) (* parts (1+ highest)))
-                            (every (lambda (c) (< (char-code c) 256)) lookup)
-                            (map '(simple-array (unsigned-byte 8) (*)) #'char-code lookup)))
-                      ((and (pdf-ref-p (fourth items)) (revision-object pdf revision (second (fourth items))))
-                       (decoded-data pdf (revision-object pdf revision (second (fourth items))))))))
+         (table (and parts (typep highest '(integer 0 255))
+                     (palette-octets pdf revision (fourth items) (* parts (1+ highest)) holders))))
     (if table
         (values :indexed (list base highest table))
         (values nil nil "its palette cannot be read"))))
@@ -456,7 +451,7 @@ examined as a page, those of the picture file, read once (*PICTURE-FILE*)."
         (stream-data pdf object
                      :limit (+ 1024 (* height (1+ (ceiling (* width (picture-sample-bits pdf revision dict)) 8)))))
       (cond ((null data) (values nil (or why "its data cannot be read")))
-            ((member why '("/DCTDecode" "/DCT" "/JPXDecode") :test #'equal)
+            ((lossy-filter-p why)
              ;; a JPEG 2000 kept in a PDF is a bare codestream or a JP2 file: either is read as :j2k
              (multiple-value-bind (image notes)
                  (decode-picture data (if (equal why "/JPXDecode") :j2k :jpeg) width height)
@@ -487,7 +482,7 @@ examined as a page, those of the picture file, read once (*PICTURE-FILE*)."
                            (cond (why 1) ((integerp b) b))))
                    (decode (deref pdf revision (pdf-get dict "/Decode"))))
                (multiple-value-bind (kind table refused)
-                   (if mask :grey (colour-space-of pdf revision (pdf-get dict "/ColorSpace")))
+                   (if mask :grey (colour-space-of pdf revision (pdf-get dict "/ColorSpace") :holders (list number)))
                  (if (and kind (member (if mask 1 bits) '(1 2 4 8 16))
                           (>= (length data) (raw-length width height (if mask 1 bits) kind)))
                      (let* ((colours (and (not mask)
@@ -556,16 +551,18 @@ picture of black and white alone, 128."
 reach or stay under.")
 
 (declaim (inline counted-level))
-(defun counted-level (counts wanted)
+(defun counted-level (counts wanted &optional (start 0))
   "The least value at or below which WANTED of the values COUNTS counts lie,
 a vector whose Kth holds how many are K (of the pixels of a picture, how
-many are of grey K); the last when fewer are counted."
-  (declare (type vector counts) (type fixnum wanted))
+many are of grey K), counting from the value START; the last when fewer are
+counted."
+  (declare (type vector counts) (type fixnum wanted start))
   (let ((seen 0) (last (1- (length counts))))
     (declare (type fixnum seen last))
-    (dotimes (k last last)
-      (incf seen (aref counts k))
-      (when (>= seen wanted) (return k)))))
+    (loop for k of-type fixnum from start below last
+          do (incf seen (aref counts k))
+             (when (>= seen wanted) (return-from counted-level k)))
+    last))
 
 (defun counted-fine-middle (counts)
   "The middle of the values COUNTS counts, a vector whose Kth holds how many
@@ -787,31 +784,29 @@ OTHERS for those after it, as where one character was cut from two marks."
                (* (max 0 (- (min (glyph-x1 a) (glyph-x1 b)) (max (glyph-x0 a) (glyph-x0 b))))
                   (max 0 (- (min (glyph-y1 a) (glyph-y1 b)) (max (glyph-y0 a) (glyph-y0 b)))))))
       (mapc #'add others)
-      (remove-if (lambda (g)
-                   (let ((near '()) (in 0))
+      ;; in order, each kept glyph added before the next is tried
+      (loop for g in glyphs
+            unless (let ((near '()) (in 0))
                      (each-cell g (lambda (cell) (dolist (o (gethash cell cells)) (pushnew o near :test #'eq))))
                      (or (loop for o in near
                                for both = (overlap g o)
                                do (incf in both)
                                thereis (>= (* 2 both) (area o)))
-                         (>= (* 2 in) (area g))
-                         (progn (when apart (add g)) nil))))
-                 glyphs))))
+                         (>= (* 2 in) (area g))))
+              collect (progn (when apart (add g)) g)))))
 
 (defun faint-glyphs (marks original unruled straight slope width height paper level core)
-  "The characters of MARKS, marks of a scanned picture too faint to be
-letters, each cut at a level of its own (WORD-GLYPHS): as far from the
-mark's paper towards its ink as LEVEL, the grey parting the page's ink from
-its PAPER, lies from that paper towards CORE, its darkest ink. So a
-character of the page made lighter by a constant is cut as its source is
-and its copies are found. Only marks 6 rows tall or more whose ink lies as
-far from their paper as LEVEL lies from PAPER are cut; each character is
-told its mark, which is marked FAINT. The mark is widened to the columns of
-ink at its own level beside it, as far as its line is tall: the lighter
-edges of its characters fall outside the mark as read at LEVEL. ORIGINAL,
-UNRULED, STRAIGHT, SLOPE,
-WIDTH and HEIGHT are as WORD-GLYPHS takes them; none when MARKS are more
-than *SCAN-WORDS-MOST*."
+  "The characters of MARKS, marks of a scanned picture too faint to be letters,
+each cut at a level of its own (WORD-GLYPHS): as far from the mark's paper
+towards its ink as LEVEL, the grey parting the page's ink from its PAPER, lies
+from that paper towards CORE, its darkest ink. So a character of the page made
+lighter by a constant is cut as its source is and its copies are found. Only
+marks 6 rows tall or more whose ink lies as far from their paper as LEVEL lies
+from PAPER are cut; each character is told its mark, which is marked FAINT. The
+mark is widened to the columns of ink at its own level beside it, as far as its
+line is tall: the lighter edges of its characters fall outside the mark as read
+at LEVEL. ORIGINAL, UNRULED, STRAIGHT, SLOPE, WIDTH and HEIGHT are as
+WORD-GLYPHS takes them; none when MARKS are more than *SCAN-WORDS-MOST*."
   (when (and (<= (length marks) *scan-words-most*) (< core level paper))
     (loop for mark in marks
           for ink = (word-box-ink mark)
@@ -1385,33 +1380,24 @@ bound of the work, not of judgement: some sixty pages of small print.")
 \(PAGE-TILT). GLYPHS is the words' characters (WORD-GLYPHS) and those of the
 marks standing alone, those joined by the blur cut apart (SPLIT-JOINED). PAPER
 is how far its blank paper strays and PAPER-GRAIN how far it strays pixel by
-pixel (BLANK-PAPER-NOISE), RULED whether it was drawn on a grid
-\(RULED-GRID-P), RULES how many pixels
-of rules were taken out of it (WITHOUT-RULES), INK how many pixels of ink are
-left once they are, and TALL-BANDS how many bands of rows were too tall to be
-lines and left unread."
+pixel (BLANK-PAPER-NOISE), RULED whether it was drawn on a grid (RULED-GRID-P),
+RULES how many pixels of rules were taken out of it (WITHOUT-RULES), INK how
+many pixels of ink are left once they are, and TALL-BANDS how many bands of rows
+were too tall to be lines and left unread."
   words tilt glyphs paper paper-grain ruled rules ink tall-bands)
 
 (defun paper-grey (counts level)
   "The grey of a scanned page's paper: the middle grey of its pixels lighter
 than LEVEL, COUNTS its pixels counted by grey level (GREY-HISTOGRAM)."
-  (let ((half (floor (loop for g from level below 256 sum (aref counts g)) 2)) (seen 0))
-    (loop for g from level below 256
-          do (incf seen (aref counts g))
-          when (>= seen half)
-            return g
-          finally (return 255))))
+  (counted-level counts (floor (loop for g from level below 256 sum (aref counts g)) 2) level))
 
 (defun core-grey (counts level)
   "The grey of the core of a scanned page's ink: the grey below which the
 darkest fiftieth of its pixels darker than LEVEL lie, COUNTS its pixels
-counted by grey level (GREY-HISTOGRAM)."
-  (let ((wanted (max 1 (floor (loop for g below level sum (aref counts g)) 50))) (seen 0))
-    (loop for g below 256
-          do (incf seen (aref counts g))
-          when (>= seen wanted)
-            return g
-          finally (return 0))))
+counted by grey level (GREY-HISTOGRAM); 0 when it counts none."
+  (if (some #'plusp counts)
+      (counted-level counts (max 1 (floor (loop for g below level sum (aref counts g)) 50)))
+      0))
 
 (defun picture-lines (measured rows width height level slanted)
   "The lines of text of the level picture MEASURED, WIDTH by HEIGHT, its ink
@@ -1658,6 +1644,13 @@ marks too faint to be letters, as soon as that many are found."
                                 :ink (reduce #'+ rows)
                                 :tall-bands unread-bands))))))
 
+(declaim (inline blank-row-p))
+(defun blank-row-p (rows y)
+  "True when no ink lies in row Y nor within 3 rows of it, ROWS counting each
+row's pixels of ink."
+  (declare (type (simple-array fixnum (*)) rows) (type fixnum y))
+  (loop for k from (- y 3) to (+ y 3) always (zerop (aref rows k))))
+
 (defun blank-paper-noise (grey width height rows level)
   "How far the blank paper of GREY (WIDTH by HEIGHT) strays from its
 mean, the root of its mean squared difference from it. The paper is that
@@ -1675,7 +1668,7 @@ value grows. Both are NIL when no such row is left."
         (counts (make-array 512 :element-type 'fixnum :initial-element 0)))
     (declare (type fixnum n sum sampled) (type integer squares))
     (loop for y from 3 below (- height 3)
-          do (when (loop for k from (- y 3) to (+ y 3) always (zerop (aref rows k)))
+          do (when (blank-row-p rows y)
                (let ((at (* y width)))
                  (dotimes (x width)
                    (let ((g (aref grey (+ at x))))
@@ -1710,7 +1703,7 @@ they fall alike on the grid, and differ elsewhere as prints do."
         (taken 0))
     (declare (type fixnum taken))
     (loop for y from 3 below (- height 3)
-          when (loop for k from (- y 3) to (+ y 3) always (zerop (aref rows k)))
+          when (blank-row-p rows y)
             do (setf (sbit blank y) 1)
                (incf taken)
                (let ((at (* y width)))

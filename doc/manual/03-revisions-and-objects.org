@@ -40,14 +40,17 @@ file and its size.
 | =Not right=              | What makes no sense in its cross-reference        |
 |                          | section or trailer, a line for each.              |
 | =Pages=                  | The pages this save touched: those that draw      |
-|                          | with an object it adds or changes, and pages it   |
-|                          | adds.                                             |
+|                          | with an object it adds or changes, those whose    |
+|                          | boxes, turn or resources it changes in a node of  |
+|                          | the page tree above them, and pages it adds.      |
 | =Page N, its text:=      | The lines of the page's text that differ from the |
 |                          | save before, =-= for gone and =+= for new, 60 at  |
 |                          | most.                                             |
 | =Page N, what it draws:= | What the page draws now that it did not (=+=) and |
 |                          | what it drew and no longer does (=-=), 40 of each |
 |                          | at most.                                          |
+| =Page N, what is laid    | The annotations added (=+=) and removed (=-=), 40 |
+| over it (annotations):=  | at most.                                          |
 | =Page N of the revision  | A page this save removed.                         |
 | before is gone.=         |                                                   |
 
@@ -189,11 +192,11 @@ entry made it evidence. When you are asked where to save, give the case's own
 work directory, beside the evidence directory and not inside it.
 
 ~C-x k~ closes the report. When its copies were not saved it asks =Delete the
-unsaved revisions?=, what goes with them shown beside it. ~y~ closes the report,
-deletes its directory and closes the revisions and logs opened from it.
-Anything else keeps it. ~q~ in the report leaves its window as it was before and keeps the report,
-which ~C-x b~ goes back to; ~C-c Q~ does the same, and chapter 4 gives it its
-other use.
+unsaved revisions?=, what goes with them shown beside it. ~y~ and ~RET~ close
+the report, delete its directory and close the revisions and logs opened from
+it. Anything else keeps it. ~q~ in the report leaves its window as it was
+before and keeps the report, which ~C-x b~ goes back to; ~C-c Q~ does the same,
+and chapter 4 gives it its other use.
 
 #+begin_try Try it, keeping a revision
 1. Examine a PDF of your own that has more than one revision, with =M-x

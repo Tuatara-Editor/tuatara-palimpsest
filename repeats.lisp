@@ -85,7 +85,7 @@ each place it is drawn."
          (objects (remove-duplicates (mapcar (lambda (e) (mark-object (second e))) group))))
     (format nil "~a (object ~d)~@[, ~a~]~@[, kept as ~a~]: ~{~a~^; ~}"
             (mark-text m) (mark-object m)
-            (let ((dict (mark-actual m)))
+            (let ((dict (mark-dict m)))
               (and (pdf-dictionary-p dict) (integerp (pdf-get dict "/Width")) (integerp (pdf-get dict "/Height"))
                    (format nil "~d by ~d pixels" (pdf-get dict "/Width") (pdf-get dict "/Height"))))
             (and (rest objects) (format nil "~d objects, ~{~d~^, ~}" (length objects) objects))
@@ -112,9 +112,9 @@ of REVISION of PDF are each drawn in more than one place."
            :page (1+ (page-index (first (first (first groups)))))
            :tally (list (length groups) "picture")
            :objects objects
-           :details (append (loop for g in groups repeat *repeated-pictures-listed* collect (picture-group-words g))
-                            (and (> (length groups) *repeated-pictures-listed*)
-                                 (list (format nil "and ~:d more" (- (length groups) *repeated-pictures-listed*)))))
+           :details (capped-lines (loop for g in groups repeat *repeated-pictures-listed*
+                                        collect (picture-group-words g))
+                                  *repeated-pictures-listed* (length groups))
            :evidence (pictures-evidence pdf revision (subseq objects 0 (min 6 (length objects))))
            :method :picture-pasted)))
 
@@ -152,7 +152,8 @@ pairs past it are counted as not tried.")
   "The most marks of about its size each mark is set beside by its coarse
 parts (ALIKE-MARKS); a page of many marks of one size (a logo on each of
 hundreds of pages) would make that search grow as the square of their
-number. The rest are counted as not tried.")
+number. The rest later in reading order that may be named beside it are
+counted as not tried, without being laid over it.")
 
 (defun mark-likeness (a b &key (step 1) (dx 0) (dy 0) (reach 3))
   "How alike the ink of marks A and B is laid over each other, darker than the
@@ -296,17 +297,28 @@ marks are kept by the size of their box, and each is set beside the first
            (in-order (a b) (if (<= (gethash a index) (gethash b index)) (values a b) (values b a))))
       (loop for m in marks for k from 0
             do (setf (gethash m index) k) (push m (gethash (size-key m 0 0) by-size)))
+      ;; each size's marks the last read first, so that those later than a mark are counted by halving
+      (maphash (lambda (key bucket) (setf (gethash key by-size) (coerce bucket 'simple-vector))) by-size)
       (dolist (a marks)
         (job-check-stop)
-        (let ((seen 0) (near '()))
+        (let ((seen 0) (near '()) (at (gethash a index)))
           (loop for dx from -1 to 1
                 do (loop for dy from -1 to 1
-                         do (dolist (b (gethash (size-key a dx dy) by-size))
-                              (when (and (not (eq a b)) (funcall apart a b))
-                                (cond ((< seen *mark-candidates-most*)
-                                       (incf seen)
-                                       (when (mark-near-p a b) (push (cons (coarse-distance a b) b) near)))
-                                      ((> (gethash b index) (gethash a index)) (incf left)))))))
+                         do (let ((bucket (gethash (size-key a dx dy) by-size #())))
+                              (loop for p from 0 below (length bucket)
+                                    for b = (svref bucket p)
+                                    do (cond ((>= seen *mark-candidates-most*)
+                                              ;; the rest of the bucket later than A, a prefix found by halving,
+                                              ;; counted where the two may be named, not laid over each other
+                                              (incf left (loop for q from p
+                                                                 below (bisect (middle p (length bucket))
+                                                                         (> (gethash (svref bucket middle) index) at))
+                                                               count (funcall apart a (svref bucket q))))
+                                              (return))
+                                             ((and (not (eq a b)) (funcall apart a b))
+                                              (incf seen)
+                                              (when (mark-near-p a b)
+                                                (push (cons (coarse-distance a b) b) near))))))))
           (setf near (sort near #'< :key #'car))
           (loop for (nil . b) in near repeat *mark-tries-each*
                 for key = (let ((i (gethash a index)) (j (gethash b index))) (cons (min i j) (max i j)))
@@ -601,7 +613,7 @@ those let go when their pixels pass ROOM. Its workings are let go after."
                                          (shorten-string (princ-to-string condition) 200 :one-line t)))))))
 
 (defun files-compared (files)
-  "FILES, COMPARED-FILEs, set beside one another, as three values: the
+  "FILES, COMPARED-FILEs, set beside one another, as five values: the
 pictures in more than one of them, each a list of (FILE WORDS) for each file
 that holds it; the pairs of marks of two files the same (ALIKE-MARKS); how
 many pairs were left untried; the pairs of marks of two files alike at
@@ -620,17 +632,6 @@ marks and pairs that search left untried."
                                 collect (reverse held))
                         #'> :key #'length)
                   pairs left turned untried))))))
-
-(defun compared-files (paths)
-  "The PDFs at PATHS read in this process and set beside one another, as six
-values: the COMPARED-FILEs, then what FILES-COMPARED gives."
-  (let ((files '()) (room *compared-marks-pixels-most*))
-    (dolist (path paths)
-      (let ((file (compared-file path room)))
-        (decf room (loop for m in (compared-file-marks file) sum (length (ink-mark-pixels m))))
-        (push file files)))
-    (setf files (nreverse files))
-    (multiple-value-call #'values files (files-compared files))))
 
 (defun mark-data (mark &optional sheet)
   "MARK, an INK-MARK of a file read for setting beside others, as data, its

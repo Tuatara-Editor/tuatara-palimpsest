@@ -194,16 +194,14 @@ font's widths, where the rest of their line is placed by them
 ;;; One font name, two sets of widths
 
 (defun font-glyph-widths (font)
-  "A table of the characters FONT draws to their widths, in thousandths of
-the size, by its ToUnicode map or its encoding; characters of no width, or
-one code given two widths, left out. NIL for a Type 3 font, whose widths are
-its own drawing's."
+  "A table of the characters FONT draws to their widths, in thousandths of the
+size, by its ToUnicode map or its encoding; characters of no width, or one
+character given two widths by different codes, left out. NIL for a Type 3 font,
+whose widths are its own drawing's."
   (unless (equal (font-subtype font) "Type3")
     (let ((table (make-hash-table :test 'equal)) (twice (make-hash-table :test 'equal)))
       (loop for code being the hash-keys of (font-widths font) using (hash-value width)
-            for text = (or (and (font-unicode font) (gethash code (font-unicode font)))
-                           (and (font-table font) (< code 256) (let ((c (aref (font-table font) code)))
-                                                                 (and c (string c)))))
+            for text = (font-code-text font code)
             when (and text (plusp (length text)) (plusp width) (not (gethash text twice)))
               do (let ((before (gethash text table)))
                    (if (and before (/= before width))
@@ -254,27 +252,62 @@ tag, else the object number of its font file, else NIL for a font not
 embedded."
   (or (font-subset font) (and (font-file font) (second (font-file font)))))
 
+(defparameter *same-name-uses-most* 50
+  "The most kinds of use of fonts of one name set beside one another, each
+pair of them (SAME-NAME-UNLIKE-WIDTHS): uses of one embedding with the same
+widths, written in one save, are one kind; a document merged from many
+holds many uses of each of a few kinds, and one of thousands of kinds is
+made so.")
+
+(defun use-kinds (pdf revision uses)
+  "The first of each kind among USES, fonts' uses as FONT-USES gives them in
+REVISION of PDF, in order, those of fonts not embedded left out: uses of one
+embedding (FONT-EMBEDDING) with the same widths (FONT-GLYPH-WIDTHS), written
+in one save, are of one kind, and setting more than one of them beside
+another tells nothing more."
+  (let ((seen (make-hash-table :test 'equal)) (out '()))
+    (dolist (use uses (nreverse out))
+      (let* ((font (first use))
+             (widths (let ((table (font-glyph-widths font)))
+                       (and table (sort (loop for k being the hash-keys of table using (hash-value w)
+                                              collect (cons k w))
+                                        #'string< :key #'car))))
+             (written (and (second use) (written-in pdf revision (second use))))
+             (key (list (font-embedding font) (and written (revision-index written)) widths)))
+        (unless (or (not (font-embedded font)) (null (font-embedding font)) (gethash key seen))
+          (setf (gethash key seen) t)
+          (push use out))))))
+
 (defun same-name-unlike-widths (pdf revision)
-  "The fonts of one name in REVISION of PDF, each embedded, from two
-embeddings (FONT-EMBEDDING), whose widths for the same characters differ: a
-list of (BASE USE-A USE-B SHARED UNLIKE), USE-A and USE-B as FONT-USES gives
-them, SHARED and UNLIKE as WIDTHS-UNLIKE, the two written in different
-saves of the file. Left alone: one embedding written with two encodings
-(small capitals, old-style figures), which draws other glyphs for the same
-characters; two embeddings written in one save, as a program splits a font
-or keeps its alternates (tabular and proportional figures), or joins two
-documents; differences in figures alone, which are such alternates; and
-differences in fewer than two characters."
+  "The fonts of one name in REVISION of PDF, each embedded, from two embeddings
+\(FONT-EMBEDDING), whose widths for the same characters differ: a list of (BASE
+USE-A USE-B SHARED UNLIKE), USE-A and USE-B as FONT-USES gives them, SHARED and
+UNLIKE as WIDTHS-UNLIKE, the two written in different saves of the file. Left
+alone: one embedding written with two encodings (small capitals, old-style
+figures), which draws other glyphs for the same characters; two embeddings
+written in one save, as a program splits a font or keeps its alternates (tabular
+and proportional figures), or joins two documents; differences in figures alone,
+which are such alternates; and differences in fewer than two characters. Uses
+of one embedding with the same widths, written in one save, are set beside the
+others once, by the first of them; of more than *SAME-NAME-USES-MOST* such kinds
+of one name the first are set beside one another, and the PDF says so."
   (let ((by-name (make-hash-table :test 'equal)) (out '()))
     (dolist (use (font-uses pdf revision))
       (when (plusp (length (font-base (first use))))
         (push use (gethash (font-base (first use)) by-name))))
     (loop for base in (sort (loop for k being the hash-keys of by-name collect k) #'string<)
-          for uses = (reverse (gethash base by-name))
+          for kinds = (use-kinds pdf revision (reverse (gethash base by-name)))
+          for uses = (if (> (length kinds) *same-name-uses-most*)
+                         (progn (note pdf "It holds ~:d kinds of use of fonts named ~a: the first ~d were set beside ~
+                                           one another (*same-name-uses-most*)"
+                                      (length kinds) base *same-name-uses-most*)
+                                (subseq kinds 0 *same-name-uses-most*))
+                         kinds)
           when (cdr uses)
             do (let ((tables (mapcar (lambda (u) (font-glyph-widths (first u))) uses)))
                  (loop for (a . more) on uses for ta in tables for k from 1
-                       do (loop for b in more for tb in (nthcdr k tables)
+                       do (job-check-stop)
+                          (loop for b in more for tb in (nthcdr k tables)
                                 do (when (and ta tb (font-embedded (first a)) (font-embedded (first b))
                                               (font-embedding (first a)) (font-embedding (first b))
                                               (not (equal (font-embedding (first a)) (font-embedding (first b)))))
@@ -529,7 +562,7 @@ set cells too."
                                         (settings-alike-p :size (mark-size (fifth (second o))) (fifth o))
                                         (not (styled-apart-p (third o) (fourth o)))))
                                  odd)))
-    (loop for cells in (list passing (set-difference odd passing :test #'eq))
+    (loop for cells in (list passing (remove-if (lambda (cell) (member cell passing :test #'eq)) odd))
           for pass in '(t nil)
           when cells
             do (page-found check :look

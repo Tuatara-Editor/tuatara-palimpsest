@@ -113,7 +113,8 @@ baseline, from a tenth to six tenths of the run's height above it, where
 the letters of a line all have ink, in the character's own frame however
 the text is turned. Points across it, no further apart than a row
 \(*COVERAGE-ROW*), are each tested, *CHARACTER-MOST-STEPS* each way at
-most."
+most. A character of no width (a combining accent) is tested at its stop,
+and one whose stops run backwards from its end to its start."
   (let* ((frame (mark-frame run)) (stops (mark-stops run))
          (s0 (float (aref stops (* 2 k)) 1d0)) (s1 (float (aref stops (1+ (* 2 k))) 1d0))
          (from (+ s0 (* 0.2d0 (- s1 s0)))) (to (+ s0 (* 0.8d0 (- s1 s0))))
@@ -124,14 +125,13 @@ most."
     (declare (type (simple-array double-float (6)) frame)
              (type double-float s0 s1 from to)
              (type fixnum across-steps up-steps))
-    (and (> s1 s0)
-         (loop for i fixnum from 0 to across-steps
-               always (loop for j fixnum from 0 to up-steps
-                            always (multiple-value-bind (x y)
-                                       (frame-point frame
-                                                    (+ from (/ (* (- to from) i) across-steps))
-                                                    (+ 0.1d0 (/ (* 0.5d0 j) up-steps)))
-                                     (covered-point-p coverages x y)))))))
+    (loop for i fixnum from 0 to across-steps
+          always (loop for j fixnum from 0 to up-steps
+                       always (multiple-value-bind (x y)
+                                  (frame-point frame
+                                               (+ from (/ (* (- to from) i) across-steps))
+                                               (+ 0.1d0 (/ (* 0.5d0 j) up-steps)))
+                                (covered-point-p coverages x y))))))
 
 (defun hidden-characters (run coverages)
   "Which characters of RUN, a run of text, COVERAGES hide together
@@ -339,7 +339,21 @@ it, but dark and drawn among the text, not light under all of it.")
   (let ((counts (make-hash-table :test 'equal)))
     (dolist (run runs counts) (incf (gethash (mark-text run) counts 0)))))
 
-(defun background-run-p (run runs angle size &optional (counts (text-counts runs)))
+(defun run-orders (runs counts)
+  "Where in the drawing (MARK-ORDER) the first of RUNS, a page's text runs,
+is drawn, the first not light (LIGHT-P), and the first written fewer than
+three times (COUNTS, as TEXT-COUNTS gives them), as a list of three, each
+NIL for none: worked out once for the page, so that each run is set against
+them, not against every run."
+  (let ((first nil) (dark nil) (unrepeated nil))
+    (dolist (m runs (list first dark unrepeated))
+      (let ((order (mark-order m)))
+        (when (or (null first) (< order first)) (setf first order))
+        (when (and (not (light-p (mark-colour m))) (or (null dark) (< order dark))) (setf dark order))
+        (when (and (< (gethash (mark-text m) counts 0) 3) (or (null unrepeated) (< order unrepeated)))
+          (setf unrepeated order))))))
+
+(defun background-run-p (run runs angle size &optional (counts (text-counts runs)) (orders (run-orders runs counts)))
   "How RUN, a run of text among RUNS (a page's), is a watermark or background
 word, or NIL when it is none. It is :LIGHT when it is light (LIGHT-P), drawn
 before every text of the page that is not light, so under all of it, and one
@@ -348,18 +362,18 @@ of these holds. It is turned from the page's text (ANGLE, PAGE-TEXT-USUAL) by
 usual SIZE or more. It is written on the page three times or more (COUNTS,
 TEXT-COUNTS of RUNS). It is :TURNED when, of any colour, it is drawn before
 every other text of the page and turned by *BACKGROUND-TURN* degrees or more.
-The second value is how far it is turned, in degrees."
+ORDERS, the RUN-ORDERS of RUNS. The second value is how far it is turned, in
+degrees."
   (let ((turn (and angle (mark-frame run) (turn-between (run-angle run) angle))))
     (values (and (mark-frame run)
                  (cond ((and (light-p (mark-colour run))
-                             (every (lambda (m) (or (light-p (mark-colour m)) (> (mark-order m) (mark-order run))))
-                                    runs)
+                             (let ((dark (second orders))) (or (null dark) (> dark (mark-order run))))
                              (or (and turn (>= turn *background-turn*))
                                  (and size (plusp size) (>= (mark-size run) (* *background-size* size)))
                                  (>= (gethash (mark-text run) counts 0) 3)))
                         :light)
                        ((and turn (>= turn *background-turn*)
-                             (every (lambda (m) (or (eq m run) (> (mark-order m) (mark-order run)))) runs))
+                             (let ((first (first orders))) (or (null first) (>= first (mark-order run)))))
                         :turned)))
             turn)))
 
@@ -373,19 +387,26 @@ thin line, 0.4 TeX points (0.398 points), or more.")
 opaque, dark enough to see against white (a lightness of 80 or less,
 LIGHTNESS), at least *OUTLINE-LEAST-WIDTH* points wide, and with half its
 corners or more within what it is clipped to. A blend mode other than
-Normal leaves the shape no outline (MARK-OUTLINE) at all."
+Normal leaves the shape no outline (MARK-OUTLINE) at all. The spans of each
+clip are worked out once for each height corners share."
   (let ((stroke (mark-stroke shape)))
     (and stroke (>= (mark-stroke-alpha shape) 0.9) (<= (lightness stroke) 80)
          (mark-stroke-width shape) (>= (mark-stroke-width shape) *outline-least-width*)
-         (let ((inside 0) (all 0))
+         (let ((inside 0) (all 0)
+               (spans (mapcar (lambda (clip) (cons clip (make-hash-table))) (mark-clips shape))))
            (dolist (sub (rest (mark-outline shape)))
              (loop for k from 0 below (length sub) by 2
                    do (let ((x (aref sub k)) (y (aref sub (1+ k))))
                         (incf all)
-                        (when (every (lambda (clip)
-                                       (loop for (a b) on (outline-spans clip y) by #'cddr
-                                             thereis (<= (- a 0.5) x (+ b 0.5))))
-                                     (mark-clips shape))
+                        (when (every (lambda (clip-spans)
+                                       (destructuring-bind (clip . kept) clip-spans
+                                         (multiple-value-bind (at-y there) (gethash y kept)
+                                           (loop for (a b) on (if there
+                                                                  at-y
+                                                                  (setf (gethash y kept) (outline-spans clip y)))
+                                                 by #'cddr
+                                                 thereis (<= (- a 0.5) x (+ b 0.5))))))
+                                     spans)
                           (incf inside)))))
            (and (plusp all) (>= (* 2 inside) all))))))
 
@@ -481,18 +502,19 @@ hides is a line to write on (RULE-RUN-P), with a hint beside it at most
          (every (lambda (run) (or (rule-run-p run) (hint-run-p run value))) runs)
          (tight-round-p shape value :across nil))))
 
-(defun map-label-p (run shape marks runs &optional (counts (text-counts runs)))
+(defun map-label-p (run shape marks runs &optional (counts (text-counts runs)) (orders (run-orders runs counts)))
   "True when the filled SHAPE over RUN is a label laid on a map. It is a pill
 tight round its own text (TIGHT-ROUND-P), which follows it straight away
 and shows (OWN-TEXT-SHOWS-P). It lies over RUN set at the same angle as a
 street's name, written on the page three times or more, with every text
 drawn before it written three times or more too. These are names laid down
 first, under the labels, not a line of the document's body. MARKS and RUNS
-are the page's, in the order drawn, and COUNTS the TEXT-COUNTS of RUNS."
+are the page's, in the order drawn, COUNTS the TEXT-COUNTS of RUNS and ORDERS
+their RUN-ORDERS."
   (let ((label (text-after shape marks)))
     (flet ((repeated-p (m) (>= (gethash (mark-text m) counts 0) 3)))
       (and label (mark-frame label) (mark-frame run)
            (own-text-shows-p label shape run) (tight-round-p shape label)
            (< (turn-between (run-angle label) (run-angle run)) *background-turn*)
            (repeated-p run)
-           (every (lambda (m) (or (>= (mark-order m) (mark-order run)) (repeated-p m))) runs)))))
+           (let ((unrepeated (third orders))) (or (null unrepeated) (>= unrepeated (mark-order run))))))))
