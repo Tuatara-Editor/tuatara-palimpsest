@@ -878,9 +878,8 @@ picture file, the page that stands for it with the signs found on it drawn
 in, else the latest, to a PDF of its own, asked where: its objects drawn,
 or with SHAPES its pages of shapes; for a picture file, the page that stands
 for it with the signs found on it drawn, offered as NAME-drawing.pdf. Offered
-in the directory last saved to, else in the home directory; never beside the
-PDF or picture examined nor in the package's own directory, nothing written
-over."
+in the directory last saved to, else in the home directory; never in an
+evidence directory nor in the package's own directory, nothing written over."
   (let* ((report (current-buffer))
          (analysis (buffer-local report 'analysis)))
     (cond
@@ -928,7 +927,7 @@ selected throughout."
 \(\\<palimpsest-mode>\\[palimpsest-draw-objects]) to a PDF of its own, to keep
 or show to others: of the revision whose part of the report point is in, else
 the latest. Asked where, offered in the directory last saved to, else in the
-home directory; never beside the PDF examined nor in the package's own
+home directory; never in an evidence directory nor in the package's own
 directory, nothing written over. The copy is drawn afresh, the PDF examined
 never changed. For a picture file, the page that stands for it with the signs
 found on it framed, offered as NAME-drawing.pdf."

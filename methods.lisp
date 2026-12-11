@@ -101,6 +101,9 @@
                             "the page shows one amount, and copying, searching and reading programs get another."))
     (:signature-bypassed 3 "Changes made past a signature"
      "Changes saved after a signature, outside what it covers, or objects hidden in what it covers and used later.")
+    (:signed-octets-changed 3 "Octets changed under a signature"
+     #.(concatenate 'string "Octets a signature covers that no longer sum to the digest it signed, or a range made "
+                            "over another layout: edited in place after signing, or the file written again."))
     (:characters-composed-resaved 4 "Characters composed, then the scan saved again"
      #.(concatenate 'string "Copies within the scan that are no longer alike pixel for pixel: saved again as a JPEG, "
                             "which blurs the traces of the cutting.")))

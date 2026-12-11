@@ -143,7 +143,7 @@ When a report is made, each revision is written out as =revision-N.pdf=: the
 file's octets from its start to the end of that revision's =%%EOF= line, the
 document as it stood after that save. The log goes beside it. They go to a
 directory of the report's own, under =palimpsest/= in Tuatara's cache directory,
-with the files read only. Nothing is written beside the PDF examined.
+with the files read only. The PDF examined is never changed.
 
 That directory belongs to the report. Closing the report deletes it with what is
 in it, and one left behind when Tuatara ended without closing the report is
@@ -160,10 +160,9 @@ line =Saved to=, and closing the report no longer asks.
 
 Saving is refused for:
 
-- the directory of the PDF examined, even reached through a link: nothing is
-  written beside the evidence;
-- a directory within it, there already or to be made, since making one would
-  change the evidence's directory;
+- a directory set as evidence (=*evidence-directories*=), or one within it,
+  even reached through a link: nothing is written there. Beside the PDF
+  examined, in an ordinary directory, the work may be saved;
 - palimpsest's own directory in the cache, which is cleared;
 - a directory where any of the names is there already. Nothing is written over,
   nothing is copied, and the message says which are there.

@@ -3550,3 +3550,39 @@ clipped to its box as every reader clips it, so the text is named as never
 seen; the same file's strong finding is unchanged. A chatbot's phrase found
 inside a longer one is no longer quoted twice, which changes the words of 16
 findings and their number not at all.
+
+** A signature's digest (2026-12-08)
+
+Each signature's signed octets are summed again and compared with the digest
+it signed. Measured on a new signed set: twelve program-made PDFs, each signed
+in a later save by openssl with an invented key, in twelve honest ways
+(approval by SHA-256, SHA-1, SHA-384, CAdES, an EC key, no signed attributes,
+adbe.pkcs7.sha1; then an annotation; certification then a form filled or an
+annotation; signed twice; a document time stamp), the same over uncompressed
+streams, and a note added by mutool in a later save: 228 honest files. Forged
+from them: a shown character or a letter of /Producer changed in place, the
+length kept, and the file written again whole by qpdf, qpdf's QDF form,
+pikepdf and mutool clean, with and without a shown string changed: 274 files.
+pdfsig agrees with every digest met and not met.
+
+| Set                     | Before                | After                   |
+|-------------------------+-----------------------+-------------------------|
+| Signed honest (228)     | 60 files STRONG       | the same, line for line |
+| Signed forged (274)     | 111 files STRONG      | 255 files STRONG        |
+| Honest files (1,445)    | 0 STRONG, 1,253 LOOK  | the same, line for line |
+| Honest re-saves (651)   | 1 STRONG, 851 LOOK    | the same, line for line |
+| Reviewer's honest (54)  | 0 STRONG, 10 LOOK     | the same, line for line |
+| Reviewer's forged (139) | 33 files STRONG (48)  | 86 files STRONG (116)   |
+| The other sets          | as before             | the same, line for line |
+
+The other sets are the forgeries, hand, samples, two-ink, structure and
+reviewer's twice sets and blind set 3.
+Every forged file summed by SHA-256 is strong now, in place or written again;
+the 19 summed by SHA-1 are not, as SHA-1 is not summed yet. The digests of the
+honest files are met (216), or not checked: 36 by SHA-1, 12 by SHA-384, 12
+without signed attributes. The forms of the IRS and USCIS among the honest
+files are signed by SHA-1, and are not checked. The 60 honest files strong
+before and after are of two causes the digest does not touch: a widget of a
+form filled after a certification of /P 2 is taken for an annotation, and
+mutool, adding a note, writes the page again with its /MediaBox rounded, which
+is taken for a change of what the page shows.

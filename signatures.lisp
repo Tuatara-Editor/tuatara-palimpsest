@@ -5,52 +5,6 @@
 
 ;;; Signatures
 
-(defun signer-name (octets)
-  "Who signed, as a signature's PKCS#7 data OCTETS (SignedData) says, read
-as data: the common name (CN) of the subject of the certificate its first
-signer names, by issuer and serial number or by its key's identifier, or
-the whole subject when it gives no CN (DER-NAME-PARTS); NIL when no
-certificate it holds is the signer's."
-  (multiple-value-bind (tag from to) (der-item octets 0 (length octets))
-    (when (eql tag #x30)
-      (destructuring-bind (&optional type content &rest more) (der-items octets from to)
-        (declare (ignore type more))
-        (when (eql (first content) #xA0)
-          (multiple-value-bind (tag from to) (der-item octets (second content) (third content))
-            (when (eql tag #x30)
-              (let* ((items (der-items octets from to))
-                     (certificates (find #xA0 items :key #'first))
-                     (signers (car (last items)))
-                     (signer (and (eql (first signers) #x31)
-                                  (first (der-items octets (second signers) (third signers)))))
-                     (id (and (eql (first signer) #x30) (second (der-items octets (second signer) (third signer))))))
-                (flet ((same-p (a b)
-                         (and a b (= (- (third a) (second a)) (- (third b) (second b)))
-                              (not (mismatch octets octets :start1 (second a) :end1 (third a)
-                                                           :start2 (second b) :end2 (third b))))))
-                  (when (and certificates id)
-                    (loop with at = (second certificates) and end = (third certificates)
-                          while (< at end)
-                          do (multiple-value-bind (tag cfrom cto next) (der-item octets at end)
-                               (declare (ignore cfrom cto))
-                               (unless tag (return nil))
-                               (multiple-value-bind (serial issuer subject) (certificate-fields octets at next)
-                                 (when (and subject
-                                            (case (first id)
-                                              ;; issuer and serial number
-                                              (#x30 (destructuring-bind (&optional name number &rest more)
-                                                        (der-items octets (second id) (third id))
-                                                      (declare (ignore more))
-                                                      (and (same-p name issuer) (same-p number serial))))
-                                              ;; the key's identifier, written in the certificate's extensions
-                                              (#x80 (and (< (second id) (third id))
-                                                         (search octets octets :start1 (second id) :end1 (third id)
-                                                                               :start2 (third subject) :end2 next)))))
-                                   (return (let ((parts (der-name-parts octets (second subject) (third subject))))
-                                             (or (cdr (assoc "CN" parts :test #'string=))
-                                                 (der-name octets (second subject) (third subject)))))))
-                               (setf at next)))))))))))))
-
 (defun signatures (pdf revision)
   "The signatures REVISION holds, each (NUMBER DICT FIELD-NAME): every
 dictionary with a /ByteRange among its objects."
@@ -80,20 +34,144 @@ revision."
              (remove nil (list (pdf-ref-p (pdf-get (revision-trailer revision) "/Info"))
                                (pdf-ref-p (pdf-get root "/Metadata")))))))))
 
+(defparameter *page-boxes* '("/MediaBox" "/CropBox" "/BleedBox" "/TrimBox" "/ArtBox")
+  "The keys of a page's boxes, the rectangles that bound what it shows.")
+
+(defparameter *box-tolerance* 1/100
+  "How far, in points, a number of a page's boxes (*PAGE-BOXES*) may move in
+a later save and the page still count as unchanged: a hundredth of a point,
+under a sixth of a pixel at 1,200 dots an inch, so that no change a reader
+could see fits under it. A program that writes the page again with its
+numbers rounded to single precision, as MuPDF writes 595.303937007874 as
+595.30398, stays well within it.")
+
+(defun pdf-values-alike-p (a b &optional (tolerance 0))
+  "True when A and B, values as read, are the same: dictionaries with the
+same keys in any order and alike values, arrays item by item, numbers no
+further apart than TOLERANCE, anything else EQUAL. Takes time in
+proportion to the values."
+  (cond ((and (numberp a) (numberp b)) (<= (abs (- a b)) tolerance))
+        ((and (pdf-dictionary-p a) (pdf-dictionary-p b)) (dictionaries-alike-p a b '() tolerance))
+        ((and (consp a) (consp b) (not (pdf-ref-p a)) (not (pdf-ref-p b)))
+         (and (= (length a) (length b)) (every (lambda (x y) (pdf-values-alike-p x y tolerance)) a b)))
+        (t (equal a b))))
+
+(defun dictionaries-alike-p (old new ignored &optional (tolerance 0))
+  "True when OLD and NEW, dictionaries, hold the same keys, in any order,
+with alike values (PDF-VALUES-ALIKE-P, numbers within TOLERANCE), leaving
+out the keys IGNORED: a program writing a dictionary again may order its
+keys anew. A page's boxes (*PAGE-BOXES*) are alike within *BOX-TOLERANCE*."
+  (flet ((kept (d) (remove-if (lambda (p) (member (car p) ignored :test #'string=)) d)))
+    (let ((a (kept old)) (b (kept new)))
+      (and (= (length a) (length b))
+           (every (lambda (pair)
+                    (let ((other (assoc (car pair) b :test #'string=)))
+                      (and other
+                           (pdf-values-alike-p (cdr pair) (cdr other)
+                                               (if (member (car pair) *page-boxes* :test #'string=)
+                                                   (max tolerance *box-tolerance*)
+                                                   tolerance)))))
+                  a)))))
+
+(defparameter *filled-field-keys* '("/V" "/AP" "/AS" "/MK")
+  "The keys of a form field that filling it in, or signing it, changes: its
+value, its appearance, its appearance state and the look of its widget.")
+
+(defun annotation-drawn-numbers (pdf revision)
+  "The numbers of the objects the annotations on REVISION's pages draw with,
+form fields' widgets left out: what their appearances (/AP) lead to, as a
+hash table. A note's appearance written again shows otherwise though no
+page draws with it. Kept for the revision."
+  (kept-for-pdf (pdf :annotation-drawn revision)
+    (let ((seen (make-hash-table)))
+      (dolist (page (pages-of pdf revision) seen)
+        (dolist (annotation (page-annots page))
+          (let ((dict (deref pdf revision annotation)))
+            (when (and (pdf-dictionary-p dict) (pdf-get dict "/AP") (not (name-p (pdf-get dict "/Subtype") "/Widget")))
+              (reachable pdf revision :from (list (pdf-get dict "/AP")) :skip '("/Parent" "/P") :seen seen))))))))
+
+(defparameter *first-appearance-keys* '("/AP" "/M" "/NM" "/F" "/Border")
+  "The keys of a note a reader may add or change when it writes the note's
+first appearance on saving: the appearance, the date it was changed, its
+name, its flags and its border.")
+
+(defun icon-rect-p (old new)
+  "True when NEW, a /Text note's /Rect, is the icon box MuPDF writes for OLD,
+its /Rect before, when it draws the note's icon: a square at OLD's top left
+corner, as wide as OLD's smaller side but no less than 10 and no more than
+20 points (pdf_write_icon_appearance, MuPDF 1.28), give or take
+*BOX-TOLERANCE*."
+  (let ((old (pdf-array-items old)) (new (pdf-array-items new)))
+    (when (and (= (length old) 4) (= (length new) 4) (every #'realp old) (every #'realp new))
+      (destructuring-bind (x0 y0 x1 y1) old
+        (let* ((side (max 10 (min 20 (abs (- y1 y0)) (abs (- x1 x0)))))
+               (left (min x0 x1)) (top (max y0 y1)))
+          (every (lambda (a b) (<= (abs (- a b)) *box-tolerance*))
+                 new (list left (- top side) (+ left side) top)))))))
+
+(defun hidden-flags-p (flags)
+  "True when FLAGS, an annotation's /F as read, its reference followed, hides
+it: its hidden bit (2) or its no-view bit (32) set. A real with no fraction
+is read as its integer, as readers do (2.0 hides)."
+  ;; other reals hide nothing here; a negative is read as two's complement, as a reader taking /F as a 32-bit
+  ;; integer does, so -2 has the hidden bit set
+  (let ((flags (if (and (realp flags) (not (integerp flags)) (= flags (round flags))) (round flags) flags)))
+    (and (integerp flags) (logtest flags 34))))
+
+(defun first-appearance-numbers (pdf before after)
+  "The notes on AFTER's pages that AFTER, a later save of PDF, gives an
+appearance (/AP) where BEFORE, the save before it, had them with none and
+otherwise as they are but for *FIRST-APPEARANCE-KEYS*, and a /Text note's
+/Rect made its icon box (ICON-RECT-P), as a reader writes one on saving,
+never a note hidden in BEFORE (HIDDEN-FLAGS-P) and shown in AFTER; and
+the objects it added that those appearances draw with. A hash table from
+each number to that of its note. Kept for the save."
+  (kept-for-pdf (pdf :first-appearance after)
+    (let ((found (make-hash-table)))
+      (dolist (page (pages-of pdf after) found)
+        (dolist (annotation (page-annots page))
+          (let* ((note (pdf-ref-p annotation))
+                 (new (deref pdf after annotation))
+                 (old (and note (deref pdf before annotation))))
+            (when (and note (pdf-dictionary-p old) (pdf-dictionary-p new)
+                       (null (pdf-get old "/AP")) (pdf-get new "/AP")
+                       (not (name-p (pdf-get new "/Subtype") "/Widget"))
+                       (dictionaries-alike-p old new (cons "/Rect" *first-appearance-keys*))
+                       ;; a note hidden when certified and shown now is a change to what the page shows
+                       (not (and (hidden-flags-p (dref pdf before old "/F"))
+                                 (not (hidden-flags-p (dref pdf after new "/F")))))
+                       (or (pdf-values-alike-p (pdf-get old "/Rect") (pdf-get new "/Rect") *box-tolerance*)
+                           (and (name-p (pdf-get new "/Subtype") "/Text")
+                                (icon-rect-p (pdf-get old "/Rect") (pdf-get new "/Rect")))))
+              (setf (gethash note found) note)
+              (maphash (lambda (n value)
+                         (declare (ignore value))
+                         (unless (revision-object pdf before n) (setf (gethash n found) note)))
+                       (reachable pdf after :from (list (pdf-get new "/AP")) :skip '("/Parent" "/P"))))))))))
+
 (defun change-kind (pdf before after number)
   "What a change to the object NUMBER from BEFORE to AFTER is: :annotation,
-:form, :signature, :time-stamp (a document time stamp), :security (the
-signatures' validation data, the catalogue's /DSS and what it leads to),
-:metadata (the document information or the XMP metadata), :unseen (drawn by
-no page: an appearance's font or picture, say), or :content (anything a page
-draws with, a page, the page tree or the catalogue changed otherwise, which
-changes what the document shows or does)."
+:form (a form field, its widget merged with it too, filled: only its value
+and appearance changed, *FILLED-FIELD-KEYS*), :signature (a signature, or a
+signature field added), :time-stamp (a document time stamp, or the field
+added for one), :security (the signatures' validation data, the catalogue's
+/DSS and what it leads to), :metadata (the document information or the XMP
+metadata), :first-appearance (a note given an appearance it had none of, and
+what that draws with, FIRST-APPEARANCE-NUMBERS), :unseen (drawn by no page
+and no annotation: a field's appearance, its font or picture, say), or
+:content (anything a page draws with, a page, the page tree or the catalogue
+changed otherwise, which changes what the document shows or does). What an
+annotation's appearance draws with is an annotation. A field added
+otherwise, or changed in more than its value and appearance (moved, say), is
+an annotation. A page or the catalogue written again with its keys in
+another order, or a page's boxes rounded within *BOX-TOLERANCE*, is not
+changed by that."
   (let* ((new (deref pdf after (list :ref number 0))) (old (deref pdf before (list :ref number 0)))
          (subtype (pdf-get new "/Subtype"))
          (type (if (eql number (pdf-ref-p (pdf-get (revision-trailer after) "/Root")))
                    "/Catalog"
                    (pdf-get new "/Type"))))
-    (flet ((without (dict keys) (remove-if (lambda (p) (member (car p) keys :test #'string=)) dict)))
+    (flet ((alike (ignored) (dictionaries-alike-p old new ignored)))
       (multiple-value-bind (drawn security metadata) (save-reach pdf after)
         (cond ((name-p type "/DocTimeStamp") :time-stamp)
               ((or (name-p type "/Sig") (pdf-get new "/ByteRange")) :signature)
@@ -104,21 +182,27 @@ changes what the document shows or does)."
                    (pdf-get new "/CRLs")
                    (and (gethash number security) (not (gethash number drawn))))
                :security)
-              ((or (name-p type "/Annot") (and (stringp subtype) (pdf-get new "/Rect") (not (pdf-get new "/FT"))))
+              ((gethash number (first-appearance-numbers pdf before after)) :first-appearance)
+              ((and (or (name-p type "/Annot") (and (stringp subtype) (pdf-get new "/Rect")))
+                    (not (pdf-get new "/FT")))
                :annotation)
-              ((or (pdf-get new "/FT") (pdf-get new "/Fields") (and (pdf-get new "/T") (pdf-get new "/Kids"))) :form)
-              ((and (pdf-dictionary-p old) (pdf-dictionary-p new) (name-p type "/Page")
-                    (equal (without old '("/Annots")) (without new '("/Annots"))))
+              ((pdf-get new "/FT")
+               (let ((stamp (and (name-p (pdf-get (deref pdf after (pdf-get new "/V")) "/Type") "/DocTimeStamp")
+                                 (unseen-widget-p pdf after new)))
+                     (signature (name-p (pdf-get new "/FT") "/Sig")))
+                 (cond ((not (pdf-dictionary-p old)) (cond (stamp :time-stamp) (signature :signature) (t :annotation)))
+                       ((alike *filled-field-keys*) (if stamp :time-stamp :form))
+                       (t :annotation))))
+              ((or (pdf-get new "/Fields") (and (pdf-get new "/T") (pdf-get new "/Kids"))) :form)
+              ((and (pdf-dictionary-p old) (pdf-dictionary-p new) (name-p type "/Page") (alike '("/Annots")))
                :annotation)
               ((and (pdf-dictionary-p old) (pdf-dictionary-p new) (name-p type "/Catalog")
-                    (equal (without old '("/AcroForm" "/DSS" "/Extensions" "/Perms" "/Metadata"))
-                           (without new '("/AcroForm" "/DSS" "/Extensions" "/Perms" "/Metadata"))))
-               (cond ((equal (without old '("/DSS" "/Extensions")) (without new '("/DSS" "/Extensions"))) :security)
-                     ((equal (without old '("/DSS" "/Extensions" "/Metadata"))
-                             (without new '("/DSS" "/Extensions" "/Metadata")))
-                      :metadata)
+                    (alike '("/AcroForm" "/DSS" "/Extensions" "/Perms" "/Metadata")))
+               (cond ((alike '("/DSS" "/Extensions")) :security)
+                     ((alike '("/DSS" "/Extensions" "/Metadata")) :metadata)
                      (t :form)))
               ((or (gethash number drawn) (name-p type "/Catalog") (name-p type "/Pages")) :content)
+              ((gethash number (annotation-drawn-numbers pdf after)) :annotation)
               ((member number metadata) :metadata)
               ((let ((roles (roles-of pdf after))) (search "annotation" (or (gethash number roles) ""))) :annotation)
               (t :unseen))))))
@@ -131,6 +215,71 @@ the save."
     (let ((before (aref (pdf-revisions pdf) (1- (revision-index revision)))))
       (loop for n in (append (revision-changed revision) (revision-added revision))
             collect (cons n (change-kind pdf before revision n))))))
+
+(defun unseen-widget-p (pdf revision widget)
+  "True when WIDGET, a field's widget dictionary as REVISION has it, shows
+nothing: its /Rect of no area, or its flags (/F) hiding it, and no
+appearance that draws, none or a normal appearance stream of white space
+alone, as a document time stamp's field is written."
+  (let* ((rect (pdf-array-items (dref pdf revision widget "/Rect")))
+         (flags (dref pdf revision widget "/F"))
+         (appearance (dref pdf revision widget "/AP"))
+         (normal (and appearance (pdf-ref-p (pdf-get appearance "/N")))))
+    (and (or (and (integerp flags) (logtest flags 2))
+             (null rect)
+             (and (= (length rect) 4) (every #'realp rect)
+                  (or (= (first rect) (third rect)) (= (second rect) (fourth rect)))))
+         (or (null appearance)
+             (let* ((object (and normal (revision-object pdf revision normal)))
+                    (data (and object (stream-prefix pdf object 4097))))
+               (and data (< (length data) 4097) (every #'pdf-white-p data)))))))
+
+(defun added-only-p (old new allowed)
+  "True when the array NEW holds every item of the array OLD, and nothing
+more but references to the objects numbered in ALLOWED."
+  (let ((old (pdf-array-items old)) (new (pdf-array-items new)))
+    (and (every (lambda (item) (member item new :test #'equal)) old)
+         (every (lambda (item) (or (member item old :test #'equal) (member (pdf-ref-p item) allowed))) new))))
+
+(defun time-stamp-carriers (pdf revision kinds)
+  "KINDS, what each object REVISION of PDF changes is (SAVE-CHANGE-KINDS),
+with the changes that only carry a document time stamp's field it adds
+counted as :time-stamp: the catalogue changed in no more than its
+validation data, extensions and form, the form changed in no more than its
+signature flags and fields, the fields only added to by the stamp's; and a
+page changed in no more than its annotations, the stamp's widget added to
+them and nothing else. KINDS as they are when REVISION adds no time stamp."
+  (if (not (find :time-stamp kinds :key #'cdr))
+      kinds
+      (let* ((before (aref (pdf-revisions pdf) (1- (revision-index revision))))
+             (root (pdf-ref-p (pdf-get (revision-trailer revision) "/Root")))
+             (stamps (loop for (n . kind) in kinds
+                           when (and (eq kind :time-stamp) (pdf-get (deref pdf revision (list :ref n 0)) "/FT"))
+                             collect n)))
+        (labels ((form-p (old new)
+                   ;; a form dictionary, written in the catalogue or as an object of its own
+                   (and (pdf-dictionary-p old) (pdf-dictionary-p new)
+                        (dictionaries-alike-p old new '("/Fields" "/SigFlags"))
+                        (added-only-p (dref pdf before old "/Fields") (dref pdf revision new "/Fields") stamps)))
+                 (carrier-p (n)
+                   (let ((old (deref pdf before (list :ref n 0))) (new (deref pdf revision (list :ref n 0))))
+                     (and (pdf-dictionary-p old) (pdf-dictionary-p new)
+                          (cond ((eql n root)
+                                 (and (dictionaries-alike-p old new '("/AcroForm" "/DSS" "/Extensions"))
+                                      (let ((old-form (pdf-get old "/AcroForm")) (new-form (pdf-get new "/AcroForm")))
+                                        (if (and (pdf-ref-p old-form) (equal old-form new-form))
+                                            t
+                                            (form-p (deref pdf before old-form) (deref pdf revision new-form))))))
+                                ((pdf-get new "/Fields") (form-p old new))
+                                ((name-p (pdf-get new "/Type") "/Page")
+                                 (and (dictionaries-alike-p old new '("/Annots"))
+                                      (added-only-p (dref pdf before old "/Annots") (dref pdf revision new "/Annots")
+                                                    stamps))))))))
+          (mapcar (lambda (change)
+                    (if (and (member (cdr change) '(:form :annotation)) (carrier-p (car change)))
+                        (cons (car change) :time-stamp)
+                        change))
+                  kinds)))))
 
 (defun string-octets-as-read (text)
   "The octets of TEXT, a PDF string read as one octet a character, a character for each octet."
@@ -157,17 +306,22 @@ covers a save of its own, which was not taken apart."
     (some (lambda (e) (ends-save-p octets (car e) (cdr e) end)) (getf (pdf-cache pdf) :folded-ends))))
 
 (defun signed-gap-p (octets range base)
-  "True when RANGE, a signature's /ByteRange of four numbers counted from
-BASE in OCTETS, begins at BASE and leaves out only a <...> string, its own
-/Contents."
+  "How RANGE, a signature's /ByteRange of four numbers counted from BASE in
+OCTETS, leaves out its own /Contents, when it begins at BASE and leaves out
+one <...> string and nothing more: :BRACKETS when it leaves out the string
+with its brackets, :DIGITS when it leaves out only what lies between them,
+as some signing programs do. NIL when it leaves out anything else. Takes
+time in proportion to the gap."
   (destructuring-bind (from gap after length) range
     (declare (ignore length))
-    (and (zerop from)
-         (<= 0 gap)
-         (< gap after)
-         (< (+ base after) (length octets))
-         (= (aref octets (+ base gap)) 60)
-         (= (aref octets (+ base after -1)) 62))))
+    (let ((start (+ base gap)) (end (+ base after)) (n (length octets)))
+      (when (and (zerop from) (<= 0 gap) (< gap after) (< end n))
+        (cond ((and (= (aref octets start) 60) (= (aref octets (1- end)) 62)
+                    (not (position 62 octets :start start :end (1- end))))
+               :brackets)
+              ((and (plusp start) (= (aref octets (1- start)) 60) (= (aref octets end) 62)
+                    (not (position 62 octets :start start :end end)))
+               :digits))))))
 
 (defun signed-base (pdf range)
   "Where the offsets of RANGE, a signature's /ByteRange of four integers,
@@ -192,6 +346,352 @@ it is usage rights is not one."
     (and (null field) (pdf-dictionary-p perms)
          (or (eql (pdf-ref-p (pdf-get perms "/UR3")) number) (eql (pdf-ref-p (pdf-get perms "/UR")) number)))))
 
+(defun signed-octets (octets range base)
+  "The octets RANGE, a signature's /ByteRange of four integers counted from
+BASE, covers in OCTETS, its two parts joined into a new vector; NIL when
+they do not all lie within OCTETS. The copy takes memory and time in
+proportion to the octets covered, nearly the whole file: Tuatara's API sums
+one run of octets only (OCTETS-SHA256, OCTETS-MD5), so the two parts are
+joined to be summed as one."
+  (destructuring-bind (from size at more) range
+    (let ((first (+ base from)) (second (+ base at)) (n (length octets)))
+      (when (and (<= 0 first) (<= 0 size) (<= (+ first size) n) (<= 0 second) (<= 0 more) (<= (+ second more) n))
+        (let ((joined (make-array (+ size more) :element-type '(unsigned-byte 8))))
+          (replace joined octets :start2 first :end2 (+ first size))
+          (replace joined octets :start1 size :start2 second :end2 (+ second more))
+          joined)))))
+
+(defparameter *line-end-points-most* 10000
+  "The most places, objects and cross-reference sections, LINE-ENDS-CHANGED
+sets against where the file says they are.")
+
+(defun line-ends-changed (pdf &optional more)
+  "How the line ends of PDF were changed after it was written, told by its
+objects and cross-reference sections lying off from where its sections and
+startxrefs say: :LF-TO-CRLF when each lies later, a carriage return put
+before each bare line feed (sed 's/$/\\r/', unix2dos), so that the octets
+between two places hold at least as many carriage return and line feed
+pairs as the amount grows by, and bare line feeds are few; :CRLF-TO-LF when
+each lies earlier, the carriage return of each pair taken out (tr -d '\\r',
+dos2unix), so that they hold at least as many bare line feeds, and pairs are
+few. A place an octet off is a careless writer's, no change; the counts
+allow an octet more for white space read so. The amount must grow through
+the file, or else the cross-reference entries' own line ends show the
+change (ENTRY-LINE-ENDS-CHANGED) and MORE, places each (WHERE . NAMED), the
+end of a signature's save and where its /ByteRange ends, agree. A second
+value true when an amount grew where too few line feeds lie for it: octets
+put in or cut, never line ends. A third value, the way, when places lie off
+by an amount the line feeds allow but nothing more shows line ends changed:
+they may have been, or octets put in or cut there. Reads the file once, up
+to its last place, and at most *LINE-END-POINTS-MOST* places."
+  (let* ((octets (pdf-octets pdf))
+         (points (let ((found '()) (count 0))
+                   ;; where a place really begins: a section or object read from white space before it begins
+                   ;; after that white space, which line ends changed before it lengthen or shorten
+                   (flet ((begins (at) (or (position-if-not #'pdf-white-p octets :start (min (max at 0)
+                                                                                               (length octets)))
+                                           at)))
+                     (loop for r across (pdf-revisions pdf)
+                           do (when (and (integerp (revision-startxref r)) (integerp (revision-xref-at r)))
+                                (push (cons (begins (revision-xref-at r)) (revision-startxref r)) found))
+                              (maphash (lambda (n entry)
+                                         (when (and (eq (entry-kind entry) :used) (< count *line-end-points-most*))
+                                           (let ((object (revision-object pdf r n)))
+                                             (when (and object (not (pdf-indirect-get object :packed-in)))
+                                               (incf count)
+                                               (push (cons (begins (pdf-indirect-get object :at)) (entry-place entry))
+                                                     found)))))
+                                       (revision-entries r))))
+                   (sort (remove-duplicates found :test #'equal) #'< :key #'car)))
+         (from 0) (bare 0) (pairs 0) (bare-since 0) (pairs-since 0) (before 0) (low nil) (high 0) (way nil))
+    (labels ((count-to (at)
+               (let ((end (min (max at 0) (length octets))))
+                 (loop for i from (min from end) below end
+                       when (= (aref octets i) 10)
+                         do (if (and (plusp i) (= (aref octets (1- i)) 13))
+                                (progn (incf pairs) (incf pairs-since))
+                                (progn (incf bare) (incf bare-since))))
+                 (setf from (max from end))))
+             (judge (at named)
+               ;; the way of the change at this place, or :no; :bound when the amount grew past the line feeds
+               (let* ((delta (- at named)) (amount (abs delta)))
+                 (cond ((<= amount 1) way)
+                       ((and (plusp delta) (<= delta (+ pairs 2)) (<= (* 10 bare) pairs))
+                        (if (<= (- amount before) (1+ pairs-since)) :lf-to-crlf :bound))
+                       ((and (minusp delta) (<= amount (+ bare 2)) (<= (* 10 pairs) bare))
+                        (if (<= (- amount before) (1+ bare-since)) :crlf-to-lf :bound))
+                       (t :no)))))
+      (loop for (at . named) in points
+            do (count-to at)
+               (let* ((amount (abs (- at named))) (this (judge at named)))
+                 (cond ((eq this :bound) (return-from line-ends-changed (values nil t)))
+                       ((<= amount 1))
+                       ;; one way throughout, and the amount never going back but for the two octets of a line
+                       ;; end read as an object's white space
+                       ((and (member this '(:lf-to-crlf :crlf-to-lf)) (member way (list nil this))
+                             (<= (- high 2) amount))
+                        (setf way this high (max high amount) low (min (or low amount) amount)))
+                       (t (return-from line-ends-changed nil)))
+                 ;; the line feeds between this place and the next bound how far the amount may grow
+                 (setf before amount bare-since 0 pairs-since 0)))
+      (cond ((null way) nil)
+            ((or (>= (- high low) 2)
+                 (and (eql (entry-line-ends-changed pdf) way)
+                      (every (lambda (place)
+                               (count-to (car place))
+                               (let ((this (judge (car place) (cdr place))))
+                                 (setf before (abs (- (car place) (cdr place))) bare-since 0 pairs-since 0)
+                                 (or (eql this way) (<= (abs (- (car place) (cdr place))) 1))))
+                             (sort (copy-list more) #'< :key #'car))))
+             way)
+            ;; places off by an amount the line feeds allow, but nothing more to show line ends changed
+            (t (values nil nil way))))))
+
+(defun entry-line-ends-changed (pdf)
+  "How the line ends of PDF's cross-reference tables were changed after they
+were written, told by the length of their entries, which the standard fixes
+at 20 octets with a two-octet line end, up to its line feed: :CRLF-TO-LF
+when some table's entries are all 19 octets, a carriage return taken out,
+and none 21; :LF-TO-CRLF when some table's are all 21, one put in, and none
+19. A table of 20 octets an entry may stand beside either, as its line ends
+were already of the kind made. NIL otherwise. The second value is where the entries of
+that length begin, each an octet lost or gained. Reads at most
+*LINE-END-POINTS-MOST* entries."
+  (let ((octets (pdf-octets pdf)) (tables '()) (starts '()) (count 0))
+    (flet ((entry-at-p (at)
+             (and (<= (+ at 18) (length octets))
+                  (loop for i from at below (+ at 10) always (digit-p (aref octets i)))
+                  (= (aref octets (+ at 10)) 32)
+                  (loop for i from (+ at 11) below (+ at 16) always (digit-p (aref octets i)))
+                  (= (aref octets (+ at 16)) 32)
+                  (member (aref octets (+ at 17)) '(102 110)))))
+      (loop for r across (pdf-revisions pdf)
+            for at = (revision-xref-at r)
+            when (and (eq (revision-xref-kind r) :table) (integerp at) (< -1 at (length octets)))
+              do (let ((entry (loop for i from at below (min (length octets) (+ at 64))
+                                    thereis (and (entry-at-p i) i)))
+                       (lengths '()))
+                   ;; each entry's length to the end of its line feed; the next entry may follow a subsection's
+                   ;; first number and count
+                   (loop while (and entry (< count *line-end-points-most*))
+                         do (let ((feed (position 10 octets :start (+ entry 18)
+                                                            :end (min (length octets) (+ entry 21)))))
+                              (unless feed (return))
+                              (incf count)
+                              (push (- (1+ feed) entry) lengths)
+                              (push (cons entry (- (1+ feed) entry)) starts)
+                              (setf entry (loop for i from (1+ feed) below (min (length octets) (+ feed 32))
+                                                thereis (and (entry-at-p i) i)))))
+                   (when lengths (push (remove-duplicates lengths) tables)))))
+    (flet ((some-table (n) (find (list n) tables :test #'equal))
+           (any (n) (some (lambda (table) (member n table)) tables)))
+      (flet ((answer (way n) (values way (loop for (at . length) in starts when (= length n) collect at))))
+        (cond ((and (some-table 19) (not (any 21))) (answer :crlf-to-lf 19))
+              ((and (some-table 21) (not (any 19))) (answer :lf-to-crlf 21)))))))
+
+(defun signature-moved-p (pdf revision number range base)
+  "True when the signature in object NUMBER was moved whole since its
+/ByteRange RANGE, counted from BASE, was made, as a program writing the file
+again moves it: the object kept in an object stream; or its /Contents string,
+as the cross-reference of REVISION places it, as long as the gap the range
+leaves out (or two octets longer, for a gap of only its digits) and lying
+elsewhere. A forger editing the range in place changes the gap's length or
+leaves the string where it was. A range that begins elsewhere than 0, or
+whose gap is out of order, was not made by a signing program and is never
+taken as moved."
+  (destructuring-bind (from gap after length) range
+    (declare (ignore length))
+    (let ((object (and (zerop from) (<= 0 gap) (< gap after) (revision-object pdf revision number))))
+      (and object
+           (or (pdf-indirect-get object :packed-in)
+               (multiple-value-bind (octets at value-end stream)
+                   (dictionary-entry-place pdf revision number "/Contents")
+                 (let* ((value (and octets (null stream) (position 60 octets :start (+ at 9) :end value-end)))
+                        (longer (and value (- (- value-end value) (- after gap)))))
+                   (and (member longer '(0 2))
+                        (/= (- (+ base gap) value) (/ longer 2))))))))))
+
+(defun xref-entries-exact-p (pdf revision)
+  "True when every object REVISION's cross-reference lists in use, outside
+object streams, lies at the very offset it gives, as a program writing the
+whole file sets them; octets put in or cut by hand leave the entries after
+them off. Looks at most at *LINE-END-POINTS-MOST* entries."
+  (let ((count 0))
+    (maphash (lambda (n entry)
+               (when (and (eq (entry-kind entry) :used) (< count *line-end-points-most*))
+                 (incf count)
+                 (let ((object (revision-object pdf revision n)))
+                   (unless (and object
+                                (or (pdf-indirect-get object :packed-in)
+                                    (eql (pdf-indirect-get object :at) (entry-place entry))))
+                     (return-from xref-entries-exact-p nil)))))
+             (revision-entries revision))
+    t))
+
+(defun rewrite-signs (pdf number range base stands written)
+  "The signs in PDF that a program wrote the whole file again after the
+signature in object NUMBER, whose /ByteRange RANGE counts from BASE, was
+made, each in words, as two values. First those that show it: a
+linearisation dictionary, which a program writes when it writes the file
+anew for the web; a comment between its objects naming a program that
+writes PDFs anew, MuPDF's header or qpdf's QDF form among them
+\(FILE-COMMENTS); the line ends changed (LINE-ENDS-CHANGED); the signature
+dictionary no longer where its range leaves out (SIGNATURE-MOVED-P), while
+the save it was signed in no longer stands as a save of its own (STANDS
+NIL) and every entry of the cross-reference of WRITTEN, the save that holds
+the signature, lies on its object (XREF-ENTRIES-EXACT-P), as a whole writer
+leaves a file, whatever saves were added after it. Then
+those that only name a program: a producer that writes PDFs anew
+\(PROGRAM-NAMES), which may have made the file before it was signed. Takes
+time in proportion to the file."
+  (flet ((rewriters (texts)
+           (remove-if-not (lambda (tool) (or (fifth tool) (search "QDF" (second tool))))
+                          (tools-in (format nil "~{~a~^ ~}" texts) :libraries t))))
+    (values
+     (append (and (linearisation pdf)
+                  (list "it is linearised (prepared for the web), which a program does by writing the file anew"))
+             (loop for tool in (rewriters (mapcar #'third (file-comments pdf)))
+                   collect (format nil "a comment between its objects names ~a, ~a" (second tool) (fourth tool)))
+             (multiple-value-bind (way bound maybe)
+                 (line-ends-changed pdf (and written (list (cons (revision-end written)
+                                                                 (+ base (third range) (fourth range))))))
+               (declare (ignore bound))
+               (case way
+                 (:lf-to-crlf (list (concatenate 'string "every startxref lies short of its cross-reference section "
+                                                 "by line feeds before it, as when a carriage return is put before "
+                                                 "each")))
+                 (:crlf-to-lf (list (concatenate 'string "every startxref lies past its cross-reference section by "
+                                                 "line feeds before it, as when the carriage return before each is "
+                                                 "taken out")))
+                 (t (and maybe
+                         (list (concatenate 'string "its objects lie off from where its cross-reference says by no "
+                                            "more than the line feeds before them allow: line ends may have "
+                                            "changed after it was signed, or octets were put in or cut"))))))
+             (and (not stands)
+                  (signature-moved-p pdf (last-revision pdf) number range base)
+                  written
+                  (xref-entries-exact-p pdf written)
+                  (list (format nil "the signature dictionary, object ~d, no longer lies where its range leaves ~
+                                     out" number))))
+     (loop for tool in (rewriters (loop for (place nil text) in (program-names pdf)
+                                        when (search "Producer" place) collect text))
+           collect (format nil "its producer names ~a, ~a" (second tool) (fourth tool))))))
+
+(defun rewritten-words (misfit signs)
+  "Two sentences: that a signature's /ByteRange does not fit the file as a
+change in place would leave it, MISFIT saying how; and that a program wrote
+the file again whole after it was signed, SIGNS the signs of that, each in
+words (REWRITE-SIGNS)."
+  (format nil "Its /ByteRange does not fit this file as a change in place would leave it: ~a. The file was ~
+               written again whole after it was signed, which moves every octet: ~{~a~^; ~}."
+          misfit signs))
+
+(defparameter *rewritten-rule*
+  #.(concatenate 'string "A signature signs a digest of the octets its /ByteRange covers. Changed in place, those "
+                 "octets keep their places, the range still fits the file, and they no longer sum to it; a program "
+                 "that writes the file again whole moves every octet, and the range then fits nothing. Only the "
+                 "first is a change made under the signature.")
+  "The rule a finding of a signed file written again whole gives.")
+
+(defun digest-finding (number revision signed contents subfilter range rights evidence steps
+                       &key misfit rewritten signs)
+  "The finding, of the save numbered REVISION from 0, of whether SIGNED, the
+octets the signature in object NUMBER covers by its /ByteRange RANGE
+\(SIGNED-OCTETS), sum to the digest it signed, which CONTENTS, the octets of
+its /Contents, and SUBFILTER, its /SubFilter, give (SIGNED-DIGEST), as two
+values: the finding and :MET, :NOT-MET or NIL when it cannot be told.
+Strong when they do not sum to it: the octets were changed under the
+signature, its range fitting the file as a change in place leaves it, or
+not, MISFIT then saying how. Worth a look instead when REWRITTEN, the file
+showing it was written again whole, which SIGNS, the signs of it in words
+\(REWRITE-SIGNS), names. For the record when they do, and
+when it cannot be told: no digest can be read, or it is of an algorithm
+palimpsest cannot sum. RIGHTS true for the usage rights signature the
+catalogue names (PERMITTED-RIGHTS-P), whose digest not met is for the
+record too, as usage rights vouch for nothing shown. EVIDENCE and STEPS are
+the signature's own. Summing takes time in proportion to the octets."
+  (multiple-value-bind (digest algorithm how)
+      (if contents (signed-digest contents subfilter) (values nil "it has no /Contents string"))
+    (let ((name (if (consp algorithm) (second algorithm) algorithm))
+          (rule (concatenate 'string "A signature signs a digest of the octets its /ByteRange covers: the octets "
+                                     "summed again give that digest, unless they were changed after signing."))
+          (steps (append steps
+                         (list (format nil "Join the octets from ~a for ~a and from ~a for ~a, and sum them by the ~
+                                            algorithm the signature names." (first range) (second range)
+                                            (third range) (fourth range))
+                               (format nil "Read the CMS SignedData in /Contents (DER) and compare the sum with ~
+                                            ~:[the digest it signs~;~:*~a~]." how)))))
+      (cond ((null digest)
+             (found :record (format nil "Whether the octets the signature in object ~d covers are those it signed ~
+                                         is not checked: ~a." number algorithm)
+                    :rule rule :revision revision :objects (list number) :evidence evidence :steps steps))
+            ((not (and (consp algorithm) (third algorithm)))
+             (found :record (format nil "The signature in object ~d signs a digest by ~a, which palimpsest does not ~
+                                         sum: whether the octets it covers are those it signed is not checked."
+                                    number name)
+                    :rule rule :revision revision :objects (list number) :evidence evidence :steps steps))
+            ((/= (length digest) (fourth algorithm))
+             (found :record (format nil "Whether the octets the signature in object ~d covers are those it signed ~
+                                         is not checked: the digest it holds is ~:d octets, and ~a gives ~d."
+                                    number (length digest) name (fourth algorithm))
+                    :rule rule :revision revision :objects (list number) :evidence evidence :steps steps))
+            (t
+             (let* ((sum (ecase (third algorithm) (:sha256 (octets-sha256 signed)) (:md5 (octets-md5 signed))))
+                    (held (octets-hex digest))
+                    (lines (append evidence (list (format nil "The octets covered, summed by ~a: ~a" name sum)
+                                                  (format nil "The digest signed, ~a: ~a" how held))))
+                    (sums (format nil "they sum by ~a to ~a, and the digest it signed is ~a"
+                                  name (subseq sum 0 16) (subseq held 0 (min 16 (length held))))))
+               (cond ((string-equal sum held)
+                      (values (found :record (format nil "The octets the signature in object ~d covers sum by ~a to ~
+                                                          the digest it signed: they are the octets signed. Its ~
+                                                          certificate, chain and trust are not judged here."
+                                                     number name)
+                                     :rule rule :revision revision :objects (list number) :evidence lines
+                                     :steps steps)
+                              :met))
+                     (rights
+                      (values (found :record (format nil "The octets the usage rights signature in object ~d covers ~
+                                                          do not sum by ~a to the digest its publisher signed: a ~
+                                                          program wrote the file again after it was signed, as one ~
+                                                          that saves a filled form does; usage rights vouch for ~
+                                                          nothing shown." number name)
+                                     :rule rule :revision revision :objects (list number) :evidence lines
+                                     :steps steps)
+                              :not-met))
+                     (rewritten
+                      (values (found :look (format nil "The octets the signature in object ~d covers are not those ~
+                                                        it signed: ~a. ~a What was signed cannot be compared here; ~
+                                                        ask for the file as it was signed."
+                                                   number sums (rewritten-words misfit signs))
+                                     :rule *rewritten-rule* :revision revision :objects (list number)
+                                     :evidence lines :steps steps)
+                              :not-met))
+                     (t
+                      (values (found :strong (format nil "The octets the signature in object ~d covers are not ~
+                                                          those it signed: ~a. ~:[Its /ByteRange fits this file as ~
+                                                          it did when it was signed, so they~;~:*Nothing shows the ~
+                                                          file was written again, though its /ByteRange does not ~
+                                                          fit it (~a): they~] were changed in place after signing."
+                                                     number sums misfit)
+                                     :rule rule :revision revision :objects (list number) :evidence lines
+                                     :steps steps :method :signed-octets-changed)
+                              :not-met)))))))))
+
+(defun contents-moved-p (pdf revision number range base)
+  "True when RANGE, the /ByteRange of the signature in object NUMBER counted
+from BASE, leaves out other octets than those its /Contents string fills in
+the file as REVISION has it, with its brackets or without them: the range
+was worked out over another layout of the file. NIL when that cannot be
+told, the dictionary kept in an object stream or its /Contents not found."
+  (multiple-value-bind (octets at value-end stream) (dictionary-entry-place pdf revision number "/Contents")
+    (when (and octets (null stream))
+      (let ((value (position-if-not #'pdf-white-p octets :start (+ at 9) :end value-end)))
+        ;; the string with its brackets, or what lies between them (SIGNED-GAP-P)
+        (and value
+             (let ((inside (- (+ base (second range)) value)))
+               (not (and (member inside '(0 1)) (= (- value-end (+ base (third range))) inside)))))))))
+
 (defun check-signatures (pdf)
   "Each signature: what it claims, whether its bytes cover its whole save,
 what later saves change, and objects hidden in the signed part brought into
@@ -206,6 +706,21 @@ use later."
                  (base (and read-end (signed-base pdf range)))
                  (signed-end (and read-end (+ read-end base)))
                  (covered (and signed-end (signed-revision pdf signed-end)))
+                 (gap-ok (and signed-end (signed-gap-p octets range base)))
+                 ;; how the range does not fit the file as it would after a change in place, NIL when it does
+                 (misfit (and signed-end
+                              (cond ((not gap-ok) "the octets it leaves out are not its own /Contents here")
+                                    ((not (or covered (folded-save-end-p pdf signed-end)))
+                                     "it ends where no save of the file ends"))))
+                 ;; written again whole: the range does not fit, and the file shows a program wrote it anew
+                 ;; the save it was signed in still a save of its own: written in a later save, or one ending
+                 ;; where its range ends
+                 (stands (or covered (and signed-end (folded-save-end-p pdf signed-end))
+                             (and written (plusp (revision-index written)))))
+                 (signs (and misfit (multiple-value-call #'cons (rewrite-signs pdf number range base stands written))))
+                 (rewritten (and (car signs) t))
+                 (sign-words (append (car signs) (cdr signs)))
+                 (status nil)
                  (contents (dref pdf last dict "/Contents"))
                  (raw (and (stringp contents) (string-octets-as-read contents)))
                  (reference (find-if (lambda (r) (name-p (pdf-get (deref pdf last r) "/TransformMethod") "/DocMDP"))
@@ -215,6 +730,7 @@ use later."
                                                      (or (name-p method "/UR3") (name-p method "/UR"))))
                                        (pdf-array-items (dref pdf last dict "/Reference")))
                               t))
+                 (permitted (and rights (permitted-rights-p pdf last number field)))
                  (permission (or (let ((p (pdf-get (dref pdf last (deref pdf last reference) "/TransformParams") "/P")))
                                    (and (integerp p) p))
                                  (and reference 2)))
@@ -224,7 +740,7 @@ use later."
                                            from ~a for ~a, are what was signed."
                                       range number (first range) (second range) (third range) (fourth range)))))
             (push (found :record (format nil "~a signature~@[ in field ~s~] (object ~d)~@[ by ~a~]~@[, dated ~a~]~
-                                              ~@[, for ~s~]~@[, ~a~]; it is not checked here, only what it covers."
+                                              ~@[, for ~s~]~@[, ~a~]; its certificate is not judged here."
                                          (cond (reference "A certification") (rights "A usage rights")
                                                (t "An approval"))
                                          field number (and raw (signer-name raw))
@@ -237,6 +753,15 @@ use later."
                          :revision (if written (revision-index written) (revision-index last)) :objects (list number)
                          :evidence evidence :steps steps)
                   out)
+            (guarding-item (out "the digest of the signature in object ~d" number)
+              (let ((signed (and signed-end (notevery #'zerop range) (signed-octets octets range base))))
+                (when signed
+                  (multiple-value-bind (finding met)
+                      (digest-finding number (revision-index last) signed raw (dref pdf last dict "/SubFilter")
+                                      range permitted evidence steps :misfit misfit :rewritten rewritten
+                                      :signs sign-words)
+                    (setf status met)
+                    (push finding out)))))
             (cond ((not signed-end)
                    (push (found :strong (format nil "The signature in object ~d has a /ByteRange that cannot be read: ~
                                                      it vouches for nothing that can be told." number)
@@ -257,8 +782,7 @@ use later."
                                 :evidence evidence
                                 :steps steps)
                          out))
-                  ((and rights (permitted-rights-p pdf last number field)
-                        (not (signed-gap-p octets range base)) (null covered))
+                  ((and permitted (not (signed-gap-p octets range base)) (null covered))
                    (push (found :record (format nil "The usage rights signature in object ~d was made over another ~
                                                      layout of the file: its /ByteRange leaves out no /Contents here ~
                                                      and ends where no save ends. A program wrote the file again ~
@@ -276,6 +800,47 @@ use later."
                                 :evidence evidence
                                 :steps steps)
                          out))
+                  ((and (> signed-end (length octets)) (contents-moved-p pdf last number range base) rewritten)
+                   (push (found :look (format nil "The signature in object ~d was made over another layout of the ~
+                                                   file. ~a The octets signed are not these, and what was signed ~
+                                                   cannot be compared here; ask for the file as it was signed."
+                                              number
+                                              (rewritten-words (format nil "it covers ~:d octets, the file has ~:d, ~
+                                                                            and it leaves out octets ~a to ~a, where ~
+                                                                            this file has other octets than its ~
+                                                                            /Contents"
+                                                                       signed-end (length octets)
+                                                                       (+ base (second range)) (+ base (third range)))
+                                                               sign-words))
+                                :rule *rewritten-rule*
+                                :revision (revision-index last)
+                                :objects (list number)
+                                :evidence evidence
+                                :steps steps)
+                         out))
+                  ((and (> signed-end (length octets)) (contents-moved-p pdf last number range base))
+                   ;; strong only with a second measure: an amount grown where too few line feeds lie for it, never
+                   ;; where cross-reference entries show line ends changed
+                   (let ((strong (and written
+                                      (not (entry-line-ends-changed pdf))
+                                      (nth-value 1 (line-ends-changed
+                                                    pdf (list (cons (revision-end written) signed-end)))))))
+                     (push (found (if strong :strong :look)
+                                  (format nil "The signature in object ~d was made over another layout of the ~
+                                               file: its /ByteRange leaves out octets ~a to ~a and covers ~:d, ~
+                                               where this file has ~:d octets and other octets in that gap, and ~
+                                               nothing shows the file was written again: the octets signed are ~
+                                               not these.~:[ What else changed cannot be told here.~;~]"
+                                          number (+ base (second range)) (+ base (third range)) signed-end
+                                          (length octets) strong)
+                                  :rule (concatenate 'string "A signature's /ByteRange leaves out its own /Contents "
+                                                             "in the file it was made over.")
+                                  :revision (revision-index last)
+                                  :objects (list number)
+                                  :evidence evidence
+                                  :steps steps
+                                  :method (and strong :signed-octets-changed))
+                           out)))
                   ((> signed-end (length octets))
                    (push (found :look (format nil "The signature in object ~d covers ~:d octets, and the file has ~
                                                    ~:d: the file was cut short after it was signed."
@@ -287,22 +852,32 @@ use later."
                                 :steps steps)
                          out))
                   (t
-                   (let ((gap-ok (signed-gap-p octets range base)))
-                     (unless gap-ok
-                       (push (found :strong (format nil "The signature in object ~d leaves out more than its own ~
-                                                         value: its /ByteRange does not begin at 0 or its gap is not ~
-                                                         just /Contents." number)
-                                    :rule (concatenate 'string "A signature's /ByteRange covers the file from octet 0, "
-                                                               "leaving out only the <...> of its own /Contents.")
-                                    :revision (revision-index last) :objects (list number)
-                                    :evidence (append evidence (and (< -1 (+ base (second range)) (length octets))
-                                                                    (octets-evidence "Where the gap begins"
-                                                                                     octets
-                                                                                     (+ base (second range))
-                                                                                     (min (length octets)
-                                                                                          (+ base (second range) 16)))))
-                                    :method :signature-bypassed)
-                             out)))
+                   ;; written again whole and the digest not told: said once, in place of the range's findings
+                   (when (and rewritten (null status))
+                     (push (found :look (format nil "The signature in object ~d does not vouch for this file as it ~
+                                                     lies. ~a Whether its octets are those it signed is not ~
+                                                     checked." number (rewritten-words misfit sign-words))
+                                  :rule *rewritten-rule*
+                                  :revision (revision-index last)
+                                  :objects (list number)
+                                  :evidence evidence
+                                  :steps steps)
+                           out))
+                   (unless (or gap-ok rewritten)
+                     (push (found :strong (format nil "The signature in object ~d leaves out more than its own ~
+                                                       value: its /ByteRange does not begin at 0 or its gap is not ~
+                                                       just /Contents." number)
+                                  :rule (concatenate 'string "A signature's /ByteRange covers the file from octet 0, "
+                                                             "leaving out only the <...> of its own /Contents.")
+                                  :revision (revision-index last) :objects (list number)
+                                  :evidence (append evidence (and (< -1 (+ base (second range)) (length octets))
+                                                                  (octets-evidence "Where the gap begins"
+                                                                                   octets
+                                                                                   (+ base (second range))
+                                                                                   (min (length octets)
+                                                                                        (+ base (second range) 16)))))
+                                  :method :signature-bypassed)
+                           out))
                    (cond ((and (null covered) (folded-save-end-p pdf signed-end))
                           (push (found :record (format nil "The signature in object ~d covers a save among those ~
                                                             read as one (*palimpsest-most-revisions*): what the ~
@@ -316,22 +891,23 @@ use later."
                                        :steps steps)
                                 out))
                          ((null covered)
-                          (push (found :strong (if (revision-of-offset pdf signed-end)
-                                                   (format nil "The signature in object ~d stops short: its bytes end ~
-                                                                at ~a, before the save they fall in ends."
-                                                           number (offset-words signed-end))
-                                                   (format nil "The signature in object ~d runs past the end of its ~
-                                                                save: its bytes end at ~a, over data after the last ~
-                                                                save." number (offset-words signed-end)))
-                                       :rule (concatenate 'string "A signature covers the whole of the save it was "
-                                                                  "made in, to the end of its %%EOF line.")
-                                       :revision (revision-index last)
-                                       :objects (list number)
-                                       :evidence evidence
-                                       :steps steps
-                                       :method :signature-bypassed)
-                                out))
-                         ((and written (/= (revision-index covered) (revision-index written)))
+                          (unless rewritten
+                            (push (found :strong (if (revision-of-offset pdf signed-end)
+                                                     (format nil "The signature in object ~d stops short: its bytes ~
+                                                                  end at ~a, before the save they fall in ends."
+                                                             number (offset-words signed-end))
+                                                     (format nil "The signature in object ~d runs past the end of its ~
+                                                                  save: its bytes end at ~a, over data after the last ~
+                                                                  save." number (offset-words signed-end)))
+                                         :rule (concatenate 'string "A signature covers the whole of the save it was "
+                                                                    "made in, to the end of its %%EOF line.")
+                                         :revision (revision-index last)
+                                         :objects (list number)
+                                         :evidence evidence
+                                         :steps steps
+                                         :method :signature-bypassed)
+                                  out)))
+                         ((and written (not rewritten) (/= (revision-index covered) (revision-index written)))
                           (push (found :strong (format nil "The signature in object ~d, written in ~a, covers only up ~
                                                             to the end of ~a."
                                                        number (revision-name written) (revision-name covered))
@@ -346,7 +922,7 @@ use later."
                    (when covered
                      (loop for k from (1+ (revision-index covered)) below (length (pdf-revisions pdf))
                            do (let* ((r (aref (pdf-revisions pdf) k))
-                                     (kinds (save-change-kinds pdf r))
+                                     (kinds (time-stamp-carriers pdf r (save-change-kinds pdf r)))
                                      (content (remove :content kinds :key #'cdr :test-not #'eq))
                                      (annotations (remove :annotation kinds :key #'cdr :test-not #'eq))
                                      (forms (remove-if-not (lambda (kind) (member kind '(:form :signature)))
@@ -384,18 +960,25 @@ use later."
                                              out))
                                       ((or (and annotations (not allowed-annotations))
                                            (and forms (not allowed-forms)))
-                                       (push (found :strong (format nil "~@(~a~), after the signature in object ~d, ~
-                                                                         makes changes its permissions (/P ~a) do not ~
-                                                                         allow." (revision-name r) number permission)
-                                                    :rule (concatenate 'string "A certification signature's /P allows "
-                                                                               "no changes but validation data and "
-                                                                               "document time stamps (1), those, form "
-                                                                               "filling and signing (2), or those and "
-                                                                               "annotations (3).")
-                                                    :revision k
-                                                    :objects (mapcar #'car (append annotations forms))
-                                                    :method :signature-bypassed)
-                                             out))
+                                       ;; annotations alone, which a viewer adds honestly, are worth a look but
+                                       ;; where the certification allows no changes at all (/P 1)
+                                       (let ((strong (or (and forms (not allowed-forms))
+                                                         (and annotations (eql permission 1)))))
+                                         (push (found (if strong :strong :look)
+                                                      (format nil "~@(~a~), after the signature in object ~d, makes ~
+                                                                   changes its permissions (/P ~a) do not allow~
+                                                                   ~:[: it adds or changes annotations, as a viewer ~
+                                                                   does when someone adds a note~;~]."
+                                                              (revision-name r) number permission strong)
+                                                      :rule (concatenate 'string "A certification signature's /P "
+                                                                                 "allows no changes but validation "
+                                                                                 "data and document time stamps (1), "
+                                                                                 "those, form filling and signing "
+                                                                                 "(2), or those and annotations (3).")
+                                                      :revision k
+                                                      :objects (mapcar #'car (append annotations forms))
+                                                      :method (and strong :signature-bypassed))
+                                               out)))
                                       (kinds
                                        ;; after usage rights, which vouch for nothing shown, for the record
                                        (push (found (if rights :record :look)
@@ -410,6 +993,17 @@ use later."
                                                                           (:time-stamp "document time stamps")
                                                                           (:security "validation data")
                                                                           (:metadata "metadata")
+                                                                          (:first-appearance
+                                                                           (format nil "an appearance written for the ~
+                                                                                        note in object ~d, which had ~
+                                                                                        none"
+                                                                                   (gethash (car k)
+                                                                                            (first-appearance-numbers
+                                                                                             pdf
+                                                                                             (aref (pdf-revisions pdf)
+                                                                                                   (1- (revision-index
+                                                                                                        r)))
+                                                                                             r))))
                                                                           (:unseen
                                                                            "objects no page draws")))
                                                                       kinds)

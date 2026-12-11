@@ -858,7 +858,7 @@ stays selected throughout."
 \(\\<palimpsest-mode>\\[palimpsest-show-shapes]) to a PDF of its own, to keep or
 show to others: of the revision whose part of the report point is in, else the
 latest. Asked where, offered in the directory last saved to, else in the home
-directory; never beside the PDF examined nor in the package's own directory,
+directory; never in an evidence directory nor in the package's own directory,
 nothing written over. The shapes are set side by side afresh, the PDF examined
 never changed."
   (write-copy t))

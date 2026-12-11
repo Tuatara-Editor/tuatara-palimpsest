@@ -212,7 +212,7 @@ save holds no such signature."
              (at (and object (not (pdf-indirect-get object :packed-in)) (pdf-indirect-get object :at)))
              (key (and at (octets-search (load-time-value (string-octets "/ByteRange")) octets
                                          :start at :end (min end (pdf-indirect-get object :end))))))
-        (when (and key (= (length range) 4) (every #'integerp range) (signed-gap-p octets range 0)
+        (when (and key (= (length range) 4) (every #'integerp range) (eq (signed-gap-p octets range 0) :brackets)
                    (< (third range) end))
           (let* ((open (position 91 octets :start key :end end))
                  (close (and open (position 93 octets :start open :end end)))

@@ -319,15 +319,22 @@ found within *DER-DEPTH-MOST* levels."
                     (t nil))
             (and length (<= (+ from length) end) (values tag from (+ from length) (+ from length))))))))
 
+(defparameter *der-items-most* 64
+  "The most items of one DER list DER-ITEMS reads.")
+
 (defun der-items (octets start end)
-  "The DER items of OCTETS from START below END, each (TAG FROM TO), at most 64."
-  (loop with at = start
-        repeat 64
-        while (< at end)
-        for (tag from to next) = (multiple-value-list (der-item octets at end))
-        while tag
-        collect (list tag from to)
-        do (setf at next)))
+  "The DER items of OCTETS from START below END, each (TAG FROM TO), at most
+*DER-ITEMS-MOST*; as a second value, true when more follow that were not
+read."
+  (let ((items '()) (at start) (count 0))
+    (loop while (< at end)
+          do (multiple-value-bind (tag from to next) (der-item octets at end)
+               (unless tag (return))
+               (when (= count *der-items-most*) (return-from der-items (values (nreverse items) t)))
+               (push (list tag from to) items)
+               (incf count)
+               (setf at next)))
+    (values (nreverse items) nil)))
 
 (defparameter *der-name-parts*
   '(((#x55 #x04 #x03) . "CN") ((#x55 #x04 #x0A) . "O") ((#x55 #x04 #x0B) . "OU") ((#x55 #x04 #x06) . "C")
@@ -406,6 +413,212 @@ in words (DER-NAME), as two values; NIL when it is not one."
     (when serial
       (values (der-name octets (second subject) (third subject))
               (der-name octets (second issuer) (third issuer))))))
+
+;;; A PDF's signatures, as written (CMS SignedData)
+
+(defparameter *cms-signed-data* '(#x2A #x86 #x48 #x86 #xF7 #x0D #x01 #x07 #x02)
+  "The octets of the object identifier of CMS SignedData (RFC 5652), 1.2.840.113549.1.7.2.")
+
+(defparameter *cms-message-digest* '(#x2A #x86 #x48 #x86 #xF7 #x0D #x01 #x09 #x04)
+  "The octets of the object identifier of the signed attribute messageDigest, 1.2.840.113549.1.9.4.")
+
+(defparameter *cms-time-stamp-info* '(#x2A #x86 #x48 #x86 #xF7 #x0D #x01 #x09 #x10 #x01 #x04)
+  "The octets of the object identifier of a time stamp's TSTInfo (RFC 3161), 1.2.840.113549.1.9.16.1.4.")
+
+(defparameter *signature-digests*
+  '(((#x60 #x86 #x48 #x01 #x65 #x03 #x04 #x02 #x01) "SHA-256" :sha256 32)
+    ((#x2A #x86 #x48 #x86 #xF7 #x0D #x02 #x05) "MD5" :md5 16)
+    ((#x2B #x0E #x03 #x02 #x1A) "SHA-1" nil 20)
+    ((#x60 #x86 #x48 #x01 #x65 #x03 #x04 #x02 #x04) "SHA-224" nil 28)
+    ((#x60 #x86 #x48 #x01 #x65 #x03 #x04 #x02 #x02) "SHA-384" nil 48)
+    ((#x60 #x86 #x48 #x01 #x65 #x03 #x04 #x02 #x03) "SHA-512" nil 64))
+  "The digest algorithms a signature may name, each (OID NAME DIGEST LENGTH):
+the octets of its object identifier, its name, how palimpsest sums by it
+\(:SHA256 or :MD5, as OCTETS-SHA256 and OCTETS-MD5 do) or NIL when it cannot,
+and how many octets its digest is.")
+
+(defun der-oid-p (octets item oid)
+  "True when ITEM, (TAG FROM TO) of OCTETS as DER-ITEMS gives it, is the
+object identifier whose octets are OID, a list."
+  (and item (eql (first item) 6) (= (- (third item) (second item)) (length oid))
+       (loop for o in oid for i from (second item) always (= o (aref octets i)))))
+
+(defun der-octet-string (octets item)
+  "The octets ITEM of OCTETS, (TAG FROM TO), holds as a DER octet string, a
+new vector; or, for an octet string written in pieces as BER allows, the
+pieces joined, when they are octet strings that fill it. NIL for any other
+item, and NIL with a second value true for one in more pieces than
+DER-ITEMS reads."
+  (case (first item)
+    (#x04 (subseq octets (second item) (third item)))
+    (#x24 (multiple-value-bind (pieces more) (der-items octets (second item) (third item))
+            (when more (return-from der-octet-string (values nil t)))
+            (when (and pieces (every (lambda (p) (eql (first p) 4)) pieces)
+                       (= (third (car (last pieces))) (third item)))
+              (let ((joined (make-array (loop for p in pieces sum (- (third p) (second p)))
+                                        :element-type '(unsigned-byte 8)))
+                    (at 0))
+                (dolist (p pieces joined)
+                  (replace joined octets :start1 at :start2 (second p) :end2 (third p))
+                  (incf at (- (third p) (second p))))))))))
+
+(defun signed-data (octets)
+  "The parts of the CMS SignedData (RFC 5652) a signature's /Contents OCTETS
+hold, read as data, each (TAG FROM TO) of OCTETS as DER-ITEMS gives it, as
+a property list: :CONTENT-TYPE, the object identifier of what it signs;
+:CONTENT, the octet string of it when it holds what it signs (a time
+stamp's TSTInfo, say) and NIL when it is detached; :CERTIFICATES, the
+certificates it carries; and of its first signer :SIGNER-ID, by issuer and
+serial number or by the key's identifier, :DIGEST, the object identifier
+of the digest algorithm, and :ATTRIBUTES, the signed attributes or NIL.
+NIL when OCTETS hold no SignedData."
+  (multiple-value-bind (tag from to) (der-item octets 0 (length octets))
+    (when (eql tag #x30)
+      (destructuring-bind (&optional type content &rest more) (der-items octets from to)
+        (declare (ignore more))
+        (when (and (der-oid-p octets type *cms-signed-data*) (eql (first content) #xA0))
+          (multiple-value-bind (tag from to) (der-item octets (second content) (third content))
+            (when (eql tag #x30)
+              (let* ((items (der-items octets from to))
+                     (encapsulated (third items))
+                     (signers (car (last items)))
+                     (signer (and (eql (first signers) #x31)
+                                  (first (der-items octets (second signers) (third signers)))))
+                     (parts (and (eql (first signer) #x30) (der-items octets (second signer) (third signer))))
+                     (algorithm (third parts)))
+                (destructuring-bind (&optional content-type box &rest more)
+                    (and (eql (first encapsulated) #x30)
+                         (der-items octets (second encapsulated) (third encapsulated)))
+                  (declare (ignore more))
+                  (list :content-type content-type
+                        :content (and (eql (first box) #xA0) (first (der-items octets (second box) (third box))))
+                        :certificates (find #xA0 (cdddr items) :key #'first)
+                        :signer-id (second parts)
+                        :digest (and (eql (first algorithm) #x30)
+                                     (first (der-items octets (second algorithm) (third algorithm))))
+                        :attributes (find #xA0 (cdddr parts) :key #'first)))))))))))
+
+(defun signer-name (octets)
+  "Who signed, as a signature's PKCS#7 data OCTETS (SignedData) says, read
+as data: the common name (CN) of the subject of the certificate its first
+signer names, by issuer and serial number or by its key's identifier, or
+the whole subject when it gives no CN (DER-NAME-PARTS); NIL when no
+certificate it holds is the signer's."
+  (let* ((parts (signed-data octets)) (certificates (getf parts :certificates)) (id (getf parts :signer-id)))
+    (flet ((same-p (a b)
+             (and a b (= (- (third a) (second a)) (- (third b) (second b)))
+                  (not (mismatch octets octets :start1 (second a) :end1 (third a)
+                                               :start2 (second b) :end2 (third b))))))
+      (when (and certificates id)
+        (loop with at = (second certificates) and end = (third certificates)
+              while (< at end)
+              do (multiple-value-bind (tag cfrom cto next) (der-item octets at end)
+                   (declare (ignore cfrom cto))
+                   (unless tag (return nil))
+                   (multiple-value-bind (serial issuer subject) (certificate-fields octets at next)
+                     (when (and subject
+                                (case (first id)
+                                  ;; issuer and serial number
+                                  (#x30 (destructuring-bind (&optional name number &rest more)
+                                            (der-items octets (second id) (third id))
+                                          (declare (ignore more))
+                                          (and (same-p name issuer) (same-p number serial))))
+                                  ;; the key's identifier, written in the certificate's extensions
+                                  (#x80 (and (< (second id) (third id))
+                                             (search octets octets :start1 (second id) :end1 (third id)
+                                                                   :start2 (third subject) :end2 next)))))
+                       (return (let ((parts (der-name-parts octets (second subject) (third subject))))
+                                 (or (cdr (assoc "CN" parts :test #'string=))
+                                     (der-name octets (second subject) (third subject)))))))
+                   (setf at next)))))))
+
+(defun signed-attribute (octets attributes oid)
+  "The first value of the signed attribute OID, a list of the octets of its
+object identifier, among ATTRIBUTES, a signer's signed attributes in
+OCTETS, as (TAG FROM TO); NIL when it is not there, with a second value
+true when more attributes follow than DER-ITEMS reads."
+  (multiple-value-bind (items more) (der-items octets (second attributes) (third attributes))
+    (loop for (nil from to) in items
+          for (type values) = (der-items octets from to)
+          when (der-oid-p octets type oid)
+            return (and (eql (first values) #x31) (first (der-items octets (second values) (third values))))
+          finally (return (values nil more)))))
+
+(defparameter *pdf-string-read-most* 65536
+  "The most octets of a PDF string Tuatara's reader keeps (a hex string's,
+as PDF-OBJECT-AT reads it): a signature's /Contents that long may have been
+cut short.")
+
+(defun time-stamp-imprint (content)
+  "The message imprint of CONTENT, the octets of a time stamp's TSTInfo (RFC
+3161), as two values, each (TAG FROM TO) of CONTENT: the object identifier
+of its hash algorithm and the octet string of the hashed message; NIL when
+CONTENT is no TSTInfo."
+  (multiple-value-bind (tag from to) (der-item content 0 (length content))
+    (when (eql tag #x30)
+      (destructuring-bind (&optional version policy imprint &rest more) (der-items content from to)
+        (declare (ignore more))
+        (when (and (eql (first version) 2) (eql (first policy) 6) (eql (first imprint) #x30))
+          (destructuring-bind (&optional algorithm hashed &rest more)
+              (der-items content (second imprint) (third imprint))
+            (declare (ignore more))
+            (when (and (eql (first algorithm) #x30) (eql (first hashed) 4))
+              (values (first (der-items content (second algorithm) (third algorithm))) hashed))))))))
+
+(defun digest-algorithm (octets item)
+  "The digest algorithm whose object identifier is ITEM of OCTETS, (TAG FROM
+TO): its entry of *SIGNATURE-DIGESTS*, else its object identifier in dots."
+  (if (eql (first item) 6)
+      (let ((oid (coerce (subseq octets (second item) (min (third item) (+ (second item) *oid-octets-most* 1))) 'list)))
+        (or (assoc oid *signature-digests* :test #'equal) (oid-words oid)))
+      "an algorithm not named"))
+
+(defun signed-digest (octets subfilter)
+  "What the signature whose /Contents hold OCTETS, and whose /SubFilter is
+SUBFILTER (a name, or NIL), says the octets its /ByteRange covers sum to,
+read as data, as three values: the digest's octets; its algorithm
+\(DIGEST-ALGORITHM); and where it was read, in words: the signed attribute
+messageDigest of a detached signature, the message imprint of a time stamp,
+or the content of adbe.pkcs7.sha1. NIL and why, in words, when it holds no
+digest that can be read, as a signature of no signed attributes does,
+whose digest lies only within the signature value; the words say when it
+is not read because it is large: /Contents as long as the reader keeps
+\(*PDF-STRING-READ-MOST*), or more items than DER-ITEMS reads."
+  (if (name-p subfilter "/adbe.x509.rsa_sha1")
+      (values nil "it is a bare RSA signature value (adbe.x509.rsa_sha1), whose digest lies only within the value")
+      (let* ((parts (signed-data octets)) (box (getf parts :content)))
+        (cond ((and (null parts) (>= (length octets) *pdf-string-read-most*))
+               (values nil (format nil "its /Contents are not read because they are large: palimpsest reads ~:d ~
+                                        octets of a string, and these fill them" *pdf-string-read-most*)))
+              ((null parts) (values nil "its /Contents hold no CMS SignedData that can be read"))
+              (box
+               (multiple-value-bind (content more) (der-octet-string octets box)
+                 (cond (more (values nil (format nil "the content it signs is not read because it is large: it is ~
+                                                      written in more than ~d pieces" *der-items-most*)))
+                       ((null content) (values nil "the content it signs cannot be read"))
+                       ((der-oid-p octets (getf parts :content-type) *cms-time-stamp-info*)
+                        (multiple-value-bind (algorithm hashed) (time-stamp-imprint content)
+                          (if hashed
+                              (values (subseq content (second hashed) (third hashed))
+                                      (digest-algorithm content algorithm)
+                                      "the message imprint of its time stamp")
+                              (values nil "its time stamp's message imprint cannot be read"))))
+                       ((name-p subfilter "/adbe.pkcs7.sha1")
+                        (values content (find "SHA-1" *signature-digests* :key #'second :test #'string=)
+                                "the content it signs (adbe.pkcs7.sha1)"))
+                       (t (values nil "it signs content of its own, not a digest of the octets it covers")))))
+              ((null (getf parts :attributes))
+               (values nil "it has no signed attributes, and its digest lies only within the signature value"))
+              (t (multiple-value-bind (digest more) (signed-attribute octets (getf parts :attributes)
+                                                                      *cms-message-digest*)
+                   (cond ((eql (first digest) 4)
+                          (values (subseq octets (second digest) (third digest))
+                                  (digest-algorithm octets (getf parts :digest))
+                                  "its signed attribute messageDigest"))
+                         (more (values nil (format nil "its signed attributes are not read because they are large: ~
+                                                        palimpsest reads ~d of them, and no messageDigest is among ~
+                                                        those" *der-items-most*)))
+                         (t (values nil "its signed attributes hold no messageDigest")))))))))
 
 (defun signature-certificate (signature budget)
   "The signer's certificate of SIGNATURE, a COSE_Sign1 as CBOR-READ gives it,

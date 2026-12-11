@@ -172,10 +172,15 @@ are why contracts ask for them.
 A contract signed through a signing service or a bank's identity service carries
 a cryptographic signature: a =/Sig= field whose octets cover the file as it was
 signed. palimpsest reads what each signature claims, whether it covers its whole
-save, and what any later save changed (chapter 7). Signing twice, or a service
-adding its audit trail, adds later saves honestly. A change to the pages after
-the last signature does not. palimpsest does not verify the certificate. Acrobat
-or the service's own check does.
+save, whether its octets still sum to the digest it signed, and what any later
+save changed (chapter 7). Signing twice, or a service adding its audit trail,
+adds later saves honestly. A change to the pages after the last signature does
+not, and neither does a figure changed in place under a signature: its octets
+no longer meet the digest. A signed file that a program wrote again whole, qpdf,
+pdftk or mutool, no longer meets it either, but that is worth a look and not
+strong: the finding names the program, and the file as it was signed is the one
+to ask for. palimpsest does not verify the certificate. Acrobat or the service's
+own check does.
 
 ** A checklist
 

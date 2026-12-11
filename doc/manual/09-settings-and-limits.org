@@ -103,9 +103,13 @@ Past a bound the report says so, under =Not read=.
 - *Encrypted files* are not decrypted, so their pages' content, fonts and
   pictures are not read. How the file is put together, its saves and its
   cross-reference sections are.
-- *Signatures are not verified.* No certificate or digest is checked. The report
-  gives what a signature claims and which octets it covers. The signer's name is
-  read from the signature's own data, as data.
+- *Signatures are not verified.* No certificate, chain or trust is judged, and
+  the signature value is not checked against the signer's key. The report gives
+  what a signature claims, which octets it covers, and whether they sum to the
+  digest it signed, by SHA-256 or MD5; a digest by SHA-1, SHA-224, SHA-384 or
+  SHA-512 is not checked yet, nor are signature data longer than 64 KB or with
+  more than 64 signed attributes, said to be not read because they are large.
+  The signer's name is read from the signature's own data, as data.
 - *Pictures are decoded for the scanned pages alone*: a picture covering a third
   of a page or more. A JPEG or a JPEG 2000 is turned into pixels in the sandbox.
   A picture kept as fax or JBIG2 is drawn by poppler's =pdftoppm= in the

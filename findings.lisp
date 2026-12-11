@@ -295,11 +295,13 @@ and the steps to find it, as two values."
                                  (and written (1+ (revision-index written)))))
                    (stream-steps pdf object)))))))
 
-(defun key-evidence (pdf revision number key)
-  "Lines of evidence for the entry KEY of the object NUMBER's dictionary, as
-REVISION has it, the dictionary's own entry: where the key and its value
-are, in hex and as text; and the steps to find them, as two values. NIL when
-it has no such entry."
+(defun dictionary-entry-place (pdf revision number key)
+  "Where the entry KEY of the object NUMBER's dictionary, as REVISION has it,
+lies: the dictionary's own entry, the first of its key, not a spelling of it
+inside a value. Four values: the octets it is in (the file's, or those of
+the decoded object stream that keeps the object), where its key begins,
+where its value ends, and the object stream in words, or NIL for the file.
+NIL when it has no such entry."
   (let ((object (revision-object pdf revision number)))
     (when object
       (multiple-value-bind (octets start end label)
@@ -314,7 +316,6 @@ it has no such entry."
                       (or (pdf-indirect-get object :stream-start) (pdf-indirect-get object :end))
                       nil))
         (when octets
-          ;; the entry of the dictionary itself, the first of its key, not a spelling of it inside a value
           (multiple-value-bind (at value-end)
               (let ((open (octets-search (load-time-value (string-octets "<<")) octets :start start :end end)))
                 (when open
@@ -325,20 +326,23 @@ it has no such entry."
                                             (return-from entry (values (- after (length name)) next))))
                                         octets open)
                     nil)))
-            (when at
-              (multiple-value-bind (place steps) (object-evidence pdf revision number)
-                (values (append place
-                                (octets-evidence (format nil "~a of object ~d" key number)
-                                                 octets
-                                                 at
-                                                 value-end
-                                                 :decoded label))
-                        (append steps (list (format nil "~:[In the file~;~:*In ~a~], at offset ~a, read ~a and its ~
-                                                         value: ~a."
-                                                    label
-                                                    (offset-words at)
-                                                    key
-                                                    (text-words octets at value-end)))))))))))))
+            (and at (values octets at value-end label))))))))
+
+(defun key-evidence (pdf revision number key)
+  "Lines of evidence for the entry KEY of the object NUMBER's dictionary, as
+REVISION has it, the dictionary's own entry (DICTIONARY-ENTRY-PLACE): where
+the key and its value are, in hex and as text; and the steps to find them,
+as two values. NIL when it has no such entry."
+  (multiple-value-bind (octets at value-end label) (dictionary-entry-place pdf revision number key)
+    (when octets
+      (multiple-value-bind (place steps) (object-evidence pdf revision number)
+        (values (append place
+                        (octets-evidence (format nil "~a of object ~d" key number) octets at value-end :decoded label))
+                (append steps (list (format nil "~:[In the file~;~:*In ~a~], at offset ~a, read ~a and its value: ~a."
+                                            label
+                                            (offset-words at)
+                                            key
+                                            (text-words octets at value-end)))))))))
 
 (defun mark-evidence (pdf revision mark &optional (label "it"))
   "Lines of evidence for MARK, a thing a page draws: the operators that draw

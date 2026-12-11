@@ -1546,48 +1546,116 @@ the signed part and brought into use later. Signing more than once, or filling
 in a form after signing, adds later saves honestly.
 
 A signature is reported as who it names, when, why and how (=/SubFilter=),
-approval or certification. It is not checked cryptographically: what is reported
-is what it claims and what octets it covers. A =/ByteRange= that stops short,
-leaves out more than its value, or covers another save than its own means the
-signature does not vouch for its whole revision. A save after a signature that
-changes what a page draws, a page, the page tree (a node is known by the pages
-under it, written with =/Type= or not) or the catalogue (the trailer's =/Root=)
-is strong: the signature does not vouch for what is shown. What a later save
-changes is judged by what uses it: annotations, form values, signatures,
-document time stamps, validation data (what the catalogue's =/DSS= leads to),
-the document information and XMP metadata, and objects no page draws (a second
+approval or certification. Its certificate, chain and trust are not judged. The
+octets its =/ByteRange= covers are summed again by the digest algorithm its CMS
+data names, and the sum is compared with the digest it signed: the signed
+attribute messageDigest, or for a document time stamp its message imprint. Met,
+they are the octets signed. Not met while the =/ByteRange= still fits the file,
+leaving out its own =/Contents= and ending where a save ends, they were changed
+in place after signing. Not met while the range does not fit, they are worth a
+look only when the file shows it was written again whole after it was signed,
+which moves every octet, as qpdf (linearised or not), pdftk, mutool clean or a
+repair, or a program changing the line ends does. The file shows it by a
+linearisation dictionary, a comment such as MuPDF's or qpdf's QDF form, its
+objects and sections lying off from where it says by an amount that grows with
+the line ends before them, never by more than the line feeds between two places
+allow, or the signature's =/Contents=, as long as the gap its range leaves out,
+lying elsewhere than that gap while the save it was signed in no longer stands
+as a save of its own and every entry of the cross-reference of the save that
+holds the signature lies on its object, as a program writing the whole file
+leaves it, whatever saves were added after. Octets put in or cut by hand leave
+the signed save standing, or the entries after them off, and stay strong. The
+finding names these, and a producer that writes PDFs anew too, though a producer
+alone shows nothing: it may have made the file before it was signed. What was
+signed cannot be compared then; ask for the file as it was signed. Where its
+objects lie off by one amount the line feeds before them allow, and nothing more
+shows it, line ends may have changed after signing, or octets were put in or cut
+there: worth a look, saying so. A range that does not fit a file showing none of
+this, its objects where it says or off by more than the line feeds allow, was
+edited in place, and the octets not met, the gap leaving out more than its value
+and the range stopping short are strong, whether the digest can be summed or
+not. A signature with no signed attributes, whose digest lies only within the
+signature value, or one by SHA-1, SHA-224, SHA-384 or SHA-512, which palimpsest
+does not sum yet, is said to be not checked. So is one whose =/Contents= are
+longer than the 64 KB of a string the reader keeps, as long-term validation data
+can be, or which hold more than 64 signed attributes: it is said to be not read
+because it is large. The signature value itself is not verified against the
+signer's key, so a digest written anew into =/Contents= together with the change
+is not caught here. A file signed and then saved again after it keeps its signed
+octets as they were, and they still meet the digest. A =/ByteRange= that stops
+short, leaves out more than its value, or covers another save than its own means
+the signature does not vouch for its whole revision. Some signing programs leave
+out only the hex digits of =/Contents=, not its brackets; that is its value too.
+A save after a signature that changes what a page draws, a page, the page tree
+(a node is known by the pages under it, written with =/Type= or not) or the
+catalogue (the trailer's =/Root=) is strong: the signature does not vouch for
+what is shown. What a later save changes is judged by what uses it: annotations,
+form values (a field's widget merged with it among them, when only its value and
+appearance change), signatures (a signature field added among them), document
+time stamps, validation data (what the catalogue's =/DSS= leads to), the
+document information and XMP metadata, and objects no page draws (a second
 signature's appearance, its font and picture) are reported as allowed or not by
 the certification's =/P=; validation data and document time stamps are allowed
 under every =/P=, and objects no page draws are worth a look under every =/P=,
-as they change nothing signed. A signature whose octets reach past the end of
-the file says the file was cut short after it was signed. A signature may cover
-the white space after its =%%EOF= line, and its offsets may count from the
-=%PDF-= header when octets come before it, as signing programs differ there. A
-=/ByteRange= of only zeros is the value written before signing: the signature
-was never completed. A usage rights signature (=/UR3=), which a form's publisher
-writes so that a reader's program may save the form filled in, vouches for
-nothing the form shows: the publisher's later saves change forms so honestly,
-and changes after it are for the record. A program that writes such a form anew
-(pdftk filling it in, qpdf, a file joined to another) moves every object and
-keeps the =/ByteRange= as it was, so the range fits nothing in the file: it
-leaves out no =/Contents= and ends where no save ends. That is for the record
-too, for the signature the catalogue's =/Perms= names as its usage rights
-(=/UR3= or =/UR=) and no form field holds. A signature that only says of itself
-that it is usage rights is judged as an approval signature here: a forger can
-write that into any signature. A usage rights range that leaves out its own
-=/Contents= and stops short was made over the file as it lies, and stays strong.
-A shadow attack is an object in the signed octets that the signed document does
-not use, brought into use by a later save (hide, replace, hide and replace).
+as they change nothing signed. A field moved or added otherwise is an
+annotation. A document time stamp is allowed under every =/P=, with its field
+when that shows nothing (no area, or hidden, and no appearance that draws), the
+stamp's field added to the form's fields and the page's annotations and nothing
+else changed there. A stamp field that shows is signing. An annotation's
+appearance drawn anew is an annotation changed. Annotations a certification
+allowing form filling (/P 2) does not allow are worth a look, as a viewer adds a
+note so honestly; under one allowing no changes (/P 1) an annotation added,
+taken off or drawn anew is strong, while a note given its first appearance,
+which a reader writes on saving when the note had none, is worth a look and
+named, its name, flags, border or date written with it, or a text note's /Rect
+made the icon box MuPDF draws (a square at its top left corner, its smaller side
+but 10 to 20 points); its /Rect moved otherwise or its text changed is strong,
+and so is a note hidden when certified (its hidden or no-view flag set, given
+directly, by reference, or as a real such as 2.0) that a later save shows, and
+so is form filling or signing a certification does not allow. A page written
+again with its keys in another order, or with its boxes rounded by less than a
+hundredth of a point (MuPDF writes 595.303937007874 as 595.30398), is not
+changed by that: no change a reader could see fits under a hundredth of a point.
+A signature whose octets reach past the end of the file says the file was cut
+short after it was signed, unless the gap its range leaves out is not where its
+=/Contents= lie in this file: then the range was made over another layout, and
+the file was written again, smaller, after it was signed, which is worth a look.
+That alone is one measure: it is strong only when the places lie off by more
+than the line feeds between them allow and no cross-reference entries show line
+ends changed. Octets cut or put in before the signature among line feeds stay
+worth a look, as a change of line ends before the signing save moves it by one
+amount too. A signature may cover the white space after its =%%EOF= line, and
+its offsets may count from the =%PDF-= header when octets come before it, as
+signing programs differ there. A =/ByteRange= of only zeros is the value written
+before signing: the signature was never completed. A usage rights signature
+(=/UR3=), which a form's publisher writes so that a reader's program may save
+the form filled in, vouches for nothing the form shows: the publisher's later
+saves change forms so honestly, and changes after it, its digest not met among
+them, are for the record. A program that writes such a form anew (pdftk filling
+it in, qpdf, a file joined to another) moves every object and keeps the
+=/ByteRange= as it was, so the range fits nothing in the file: it leaves out no
+=/Contents= and ends where no save ends. That is for the record too, for the
+signature the catalogue's =/Perms= names as its usage rights (=/UR3= or =/UR=)
+and no form field holds. A signature that only says of itself that it is usage
+rights is judged as an approval signature here: a forger can write that into any
+signature. A usage rights range that leaves out its own =/Contents= and stops
+short was made over the file as it lies, and stays strong. A shadow attack is an
+object in the signed octets that the signed document does not use, brought into
+use by a later save (hide, replace, hide and replace).
 
-Strength: Strong for a =/ByteRange= that is unreadable, leaves out more than the
-signature's value, stops short or covers another save, for a later save that
-changes what a page draws or makes changes its permissions do not allow, and for
-a shadow attack. Worth a look for changes after a signature that its permissions
-allow, for a signature reaching past the end of a file cut short, and for one
-never completed. For the
-record for the signatures themselves, for changes after a usage rights
-signature, and for a usage rights signature made over another layout of the
-file.
+Strength: Strong for octets changed in place, not meeting the digest their
+signature signed while its =/ByteRange= fits the file; for a =/ByteRange= that
+is unreadable, leaves out more than the signature's value, stops short or covers
+another save, unless the file shows it was written again whole; for a later save
+that changes what a page draws, fills a form its permissions do not allow, or
+changes annotations under /P 1; and for a shadow attack. Worth a look for a
+signed file that shows it was written again whole, its digest not met or its
+range made over another layout, for changes after a signature that its
+permissions allow, for annotations /P 2 does not allow, for a signature reaching
+past the end of a file cut short, and for one never completed. For the record
+for the signatures themselves, for a digest met or not checked, for changes
+after a usage rights signature, and for a usage rights signature made over
+another layout of the file.
 
 Runs on: a PDF.
 

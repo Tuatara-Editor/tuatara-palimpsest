@@ -962,25 +962,21 @@ report and the fingerprint (SOURCE NIL)."
           (list (list nil (report-file-name analysis) nil) (list nil (fingerprint-file-name analysis) nil))))
 
 (defun directory-refusal (analysis directory)
-  "Why nothing of ANALYSIS's may be written in DIRECTORY, in words: it is the
-directory of the PDF examined or a directory within it, or within palimpsest's
-own directory in the cache, either told by where DIRECTORY really leads, through
-links too, or a directory Tuatara writes nothing in, an evidence directory
-\(WRITING-REFUSAL); NIL when it may."
+  "Why nothing of ANALYSIS's may be written in DIRECTORY, in words: it is
+within palimpsest's own directory in the cache, told by where DIRECTORY really
+leads, through links too, or a directory Tuatara writes nothing in, an
+evidence directory, every link followed (WRITING-REFUSAL); NIL when it may.
+Beside the PDF examined it may, unless that is an evidence directory."
+  (declare (ignore analysis))
   (flet ((real (path) (slash-ended (or (real-path-or-parent (string-right-trim "/" path)) path))))
-    (let ((evidence (parent-path (analysis-path analysis)))
-          (cache (private-cache-directory "palimpsest/")))
-      (cond ((or (string= (slash-ended directory) (slash-ended evidence)) (string= (real directory) (real evidence)))
-             "it is the directory of the PDF examined: nothing is written beside the evidence")
-            ((or (path-within-p directory cache) (path-within-p (real directory) (real cache)))
+    (let ((cache (private-cache-directory "palimpsest/")))
+      (cond ((or (path-within-p directory cache) (path-within-p (real directory) (real cache)))
              "it is within palimpsest's own directory in the cache, which is cleared")
-            ((or (path-within-p directory evidence) (path-within-p (real directory) (real evidence)))
-             "it is within the directory of the PDF examined: nothing is written there, nor a directory made")
             ((writing-refusal (string-right-trim "/" directory)))))))
 
 (defun offered-path (analysis name)
   "Where NAME is offered to be written for ANALYSIS: in the directory its work
-was last saved to, else in the home directory, never beside the PDF examined."
+was last saved to, else in the home directory."
   (concatenate 'string
                (if (analysis-saved analysis) (abbreviated-path (slash-ended (analysis-saved analysis))) "~/")
                name))
@@ -1117,8 +1113,8 @@ there yet; returns its SHA-256."
 
 (define-command palimpsest-write-report (:cursors :once)
   "Write the report as text to a file asked for, NAME-revision-report.txt
-offered in the directory last saved to, else in the home directory; never beside
-the PDF examined nor in the package's own directory, nothing written over. It
+offered in the directory last saved to, else in the home directory; never in an
+evidence directory nor in the package's own directory, nothing written over. It
 is written in the background, and its SHA-256 said once it is."
   (let ((analysis (buffer-local (current-buffer) 'analysis)))
     (if (null analysis)
@@ -1195,7 +1191,7 @@ in a revision opened from a report, that report and that revision's number."
 others, its log beside it: the revision whose part of the report point is in, or
 the revision shown, when this is a revision opened from the report; else asked
 for, the one before the latest offered. Asked where, offered in the directory
-last saved to, else in the home directory; never beside the PDF examined nor in
+last saved to, else in the home directory; never in an evidence directory nor in
 the package's own directory, nothing written over; each copy's SHA-256 checked,
 and the PDF opened when it is written. That PDF is the file as it stood after
 that save: \\[palimpsest] on it finds the saves before."

@@ -163,9 +163,9 @@ to REPEATS times 258 octets."
     (true (pal-finding findings :record "/Producer names iLovePDF"))
     (true (pal-finding findings :look "names another program in /Producer"))))
 
-(defun pal-replace (octets old new)
-  "OCTETS with the first OLD (a string) put as NEW, a string of the same length."
-  (let ((at (search (pal-octets old) octets)) (out (copy-seq octets)))
+(defun pal-replace (octets old new &key from-end)
+  "OCTETS with the first OLD (a string), or with FROM-END the last, put as NEW, a string of the same length."
+  (let ((at (search (pal-octets old) octets :from-end from-end)) (out (copy-seq octets)))
     (replace out (pal-octets new) :start1 at)
     out))
 
@@ -807,7 +807,7 @@ CHANGED (PDF dates without D:), TAIL written after its %%EOF."
 
 ;;; Signatures
 
-(defun pal-signed (&key (short 0) fake-linearised rights certify unsigned)
+(defun pal-signed (&key (short 0) fake-linearised rights certify unsigned (room 64))
   "The invoice signed in its first save, its /ByteRange covering it all but SHORT octets less; with
 FAKE-LINEARISED, a linearisation dictionary first whose /H names the unused stream 9 as its hint stream,
 though the file is no file prepared for the web; with RIGHTS, the signature one of usage rights (/UR3),
@@ -815,7 +815,7 @@ as a form's publisher gives a reader's program the right to save it filled in, n
 /Perms (RIGHTS :claimed: the signature says so of itself and /Perms does not name it; :field: a form
 field holds it too); with CERTIFY, a
 certification signature whose /P is CERTIFY; with UNSIGNED, the /ByteRange left as written before
-signing, all zeros."
+signing, all zeros. Its /Contents are ROOM hex zeros, a signature's data filled in later (PAL-SEALED)."
   (let* ((placeholder "0000000000")
          (base (pal-save #()
                          (append (and fake-linearised
@@ -850,10 +850,10 @@ signing, all zeros."
                                                                                /TransformParams /P ~d /V /1.2 >> >>]"
                                                                           certify)))
                                                            placeholder placeholder placeholder
-                                                           (make-string 64 :initial-element #\0)))
+                                                           (make-string room :initial-element #\0)))
                                            (list 9 :stream "" "BT /F1 12 Tf 72 300 Td (Shadow total: 1) Tj ET")))))
          (text (map 'string #'code-char base))
-         (open (position #\< text :start (search "/Contents" text)))
+         (open (position #\< text :start (search "/Contents <" text)))
          (close (1+ (position #\> text :start open)))
          (range (format nil "[0 ~10,'0d ~10,'0d ~10,'0d]" open close (- (length base) close short)))
          (at (search "[0 0000000000" text)))
@@ -1577,15 +1577,7 @@ there. BESIDE, each (NAME . OCTETS), are written beside it and given as its know
           (pal-has (palimpsest::object-text full second-revision 4 :hex t)
                    "In hex: *Palimpsest: invoice.pdf object 4 stream, revision 2*")
           (is equalp (pal-octets "BT /F1") (subseq (palimpsest::object-stream-shown full second-revision 4) 0 6))
-          ;; saved where asked, each copy's sum its original's; never beside the evidence, in the cache, or over a file
-          (pal-has (palimpsest::save-refusal analysis (namestring (merge-pathnames "evidence/" dir)))
-                   "the directory of the PDF examined")
-          ;; nor beside it through a link to its directory
-          (let ((link (namestring (merge-pathnames "evidence-link" dir))))
-            (tuatara.io:make-symbolic-link (string-right-trim "/" (namestring (merge-pathnames "evidence/" dir))) link)
-            (pal-has (palimpsest::save-refusal analysis (concatenate 'string link "/"))
-                     "the directory of the PDF examined")
-            (tuatara.io:remove-file link))
+          ;; saved where asked, each copy's sum its original's; never in the cache or over a file
           (pal-has (palimpsest::save-refusal analysis directory) "within palimpsest's own directory in the cache")
           (let* ((kept (namestring (merge-pathnames "kept/" dir)))
                  (saved (palimpsest::save-copies analysis kept)))
@@ -1749,10 +1741,9 @@ there. BESIDE, each (NAME . OCTETS), are written beside it and given as its know
               (pal-has (uiop:read-file-string (concatenate 'string out "invoice-revision-1.log"))
                        "Palimpsest log of revision 1")
               (pal-has (palimpsest::target-refusal analysis target) "there already")
-              ;; never beside the PDF examined, the PDF itself untouched
-              (pal-has (palimpsest::target-refusal analysis
-                                                   (namestring (merge-pathnames "evidence/invoice-revision-1.pdf" dir)))
-                       "the directory of the PDF examined")
+              ;; beside the PDF examined it may be, the PDF itself untouched
+              (false (palimpsest::target-refusal analysis
+                                                 (namestring (merge-pathnames "evidence/invoice-revision-1.pdf" dir))))
               (is equalp octets (tuatara.io:file-octets path))
               ;; the version written holds one save: nothing before it
               (let ((again (palimpsest::make-palimpsest-job nil target again-directory)))
@@ -2485,43 +2476,54 @@ BT /F1 12 Tf 72 680 Td (Total: 900) Tj ET"))
              (is = 345 (palimpsest::number-at-point buffer))))
       (tuatara.buffer:kill-buffer buffer))))
 
-(define-test (palimpsest palimpsest-nothing-written-beside-the-evidence)
-  ;; saving, writing a revision and writing the report refuse the PDF's directory and palimpsest's own, links followed;
-  ;; each offers a place outside them; the workings let go of once the report is made
+(define-test (palimpsest palimpsest-written-beside-the-pdf-unless-evidence)
+  ;; the report, the revisions and their logs may be written beside the PDF examined, in an ordinary directory; never
+  ;; in one set as evidence, nor through a link leading into one, nor over a file there, nor in palimpsest's own
+  ;; directory; each offers the directory last saved to; the workings let go of once the report is made
   (with-test-directory (dir)
-    (let* ((path (namestring (ensure-directories-exist (merge-pathnames "evidence/invoice.pdf" dir))))
+    (let* ((work (namestring (ensure-directories-exist (merge-pathnames "work/" dir))))
+           (path (concatenate 'string work "invoice.pdf"))
            (directory (tuatara.defaults::new-private-directory
                        (tuatara.defaults::private-cache-directory "palimpsest/")))
            (to-cache (namestring (merge-pathnames "to-cache" dir)))
-           (to-evidence (namestring (merge-pathnames "to-evidence" dir))))
+           (to-work (namestring (merge-pathnames "to-work" dir)))
+           (old tuatara-user:*evidence-directories*))
       (with-open-file (o path :direction :output :element-type '(unsigned-byte 8)) (write-sequence (pal-edited) o))
       (tuatara.io:make-symbolic-link (string-right-trim "/" directory) to-cache)
-      (tuatara.io:make-symbolic-link (string-right-trim "/" (namestring (merge-pathnames "evidence/" dir))) to-evidence)
+      (tuatara.io:make-symbolic-link (string-right-trim "/" work) to-work)
       (unwind-protect
            (let ((job (palimpsest::make-palimpsest-job nil path directory)))
              (palimpsest::examine job)
              (let ((analysis (palimpsest::palimpsest-job-analysis job)))
                ;; the editor's report keeps none of the PDF read
                (false (palimpsest::analysis-pdf analysis))
-               (dolist (place (list (namestring (merge-pathnames "evidence/" dir))
-                                    (concatenate 'string to-evidence "/")))
-                 (pal-has (palimpsest::save-refusal analysis place) "the directory of the PDF examined")
-                 (pal-has (palimpsest::target-refusal analysis (concatenate 'string place "invoice-revision-1.pdf"))
-                          "the directory of the PDF examined")
-                 (pal-has (palimpsest::directory-refusal analysis place) "the directory of the PDF examined"))
-               ;; nor a directory within the evidence's, there or yet to be made
-               (pal-has (palimpsest::save-refusal analysis (format nil "~aevidence/reports/" (namestring dir)))
-                        "within the directory of the PDF examined")
-               (pal-has (palimpsest::save-refusal analysis (concatenate 'string to-evidence "/reports/"))
-                        "within the directory of the PDF examined")
+               ;; beside the PDF, and in a directory within its own
+               (false (palimpsest::directory-refusal analysis work))
+               (false (palimpsest::target-refusal analysis (concatenate 'string work "invoice-revision-report.txt")))
+               (false (palimpsest::save-refusal analysis (concatenate 'string work "reports/")))
+               (let ((saved (palimpsest::save-copies analysis work)))
+                 (true (member "invoice-revision-report.txt" saved :key #'first :test #'string=))
+                 (true (probe-file (concatenate 'string work "invoice-revision-report.txt")))
+                 ;; never over a file: saved there again, refused
+                 (pal-has (palimpsest::save-refusal analysis work) "there already")
+                 (pal-has (palimpsest::target-refusal analysis (concatenate 'string work "invoice-revision-report.txt"))
+                          "there already"))
+               ;; the PDF's directory set as evidence: refused, there, within it, and through a link to it
+               (setf tuatara-user:*evidence-directories* (list work))
+               (dolist (place (list work (concatenate 'string work "reports/") (concatenate 'string to-work "/")))
+                 (pal-has (palimpsest::save-refusal analysis place) "is an evidence directory")
+                 (pal-has (palimpsest::directory-refusal analysis place) "is an evidence directory"))
+               (pal-has (palimpsest::target-refusal analysis (concatenate 'string to-work "/invoice-note.txt"))
+                        "is an evidence directory")
                (pal-has (palimpsest::save-refusal analysis (concatenate 'string to-cache "/"))
                         "within palimpsest's own directory in the cache")
                (pal-has (palimpsest::target-refusal analysis (concatenate 'string to-cache "/invoice-revision-1.pdf"))
                         "within palimpsest's own directory in the cache")
-               (is string= "~/invoice-revision-report.txt"
+               (is string= (concatenate 'string (palimpsest::abbreviated-path work) "invoice-revision-report.txt")
                    (palimpsest::offered-path analysis "invoice-revision-report.txt"))))
+        (setf tuatara-user:*evidence-directories* old)
         (tuatara.io:remove-file to-cache)
-        (tuatara.io:remove-file to-evidence)
+        (tuatara.io:remove-file to-work)
         (tuatara.io:delete-tree directory)))))
 
 (define-test (palimpsest palimpsest-nothing-saved-in-evidence-directories)
@@ -10853,8 +10855,7 @@ process: the file in evidence/ of the test directory DIR, the report's directory
       ;; where they may be written
       (let* ((evidence (namestring (ensure-directories-exist (merge-pathnames "evidence/scan.pdf" dir))))
              (analysis (palimpsest::make-analysis :pdf scan :name "scan.pdf" :path evidence)))
-        (pal-has (palimpsest::target-refusal analysis (namestring (merge-pathnames "evidence/scan-shapes.pdf" dir)))
-                 "the directory of the PDF examined")
+        (false (palimpsest::target-refusal analysis (namestring (merge-pathnames "evidence/scan-shapes.pdf" dir))))
         (pal-has (palimpsest::target-refusal analysis shapes) "there already")
         (false (palimpsest::target-refusal analysis (namestring (merge-pathnames "elsewhere.pdf" dir))))))))
 
@@ -13631,6 +13632,462 @@ INDEFINITE, as BER writes it."
   (is equal "Aroha Ngata" (palimpsest::signer-name (pal-signed-data 7 :indefinite t)))
   ;; a signer naming a serial number no certificate has: no one is named
   (false (palimpsest::signer-name (pal-signed-data 9))))
+
+(defun pal-sealed (octets &key (algorithm :sha256) (attributes t) time-stamp sha1-content wrong)
+  "OCTETS, a file whose last signature has room in its /Contents (PAL-SIGNED), with a CMS SignedData put
+there as a signing program puts one, of a signature value that is no real one: its signed attribute
+messageDigest the SHA-256 of the octets its /ByteRange covers. ALGORITHM :sha1 names SHA-1 instead, its digest
+twenty octets of 7. Without ATTRIBUTES no signed attributes are written. With TIME-STAMP, a time stamp's TSTInfo
+is the content signed, its message imprint the digest. With SHA1-CONTENT, the content signed is twenty octets of 7,
+as adbe.pkcs7.sha1 signs its digest. With WRONG, the digest's first octet is changed."
+  (let* ((text (map 'string #'code-char octets))
+         (at (+ (search "/ByteRange [" text :from-end t) 12))
+         (range (with-input-from-string (s (subseq text at (position #\] text :start at)))
+                  (loop repeat 4 collect (read s))))
+         (open (position #\< text :start (search "/Contents" text :start2 at)))
+         (close (position #\> text :start open))
+         (joined (pal-octets (subseq octets (first range) (+ (first range) (second range)))
+                             (subseq octets (third range) (+ (third range) (fourth range)))))
+         (sum (tuatara:octets-sha256 joined))
+         (digest (if (eq algorithm :sha1)
+                     (make-array 20 :element-type '(unsigned-byte 8) :initial-element 7)
+                     (map '(vector (unsigned-byte 8)) (lambda (k) (parse-integer sum :start k :end (+ k 2) :radix 16))
+                          (loop for k below 64 by 2 collect k))))
+         (oid (if (eq algorithm :sha1) (pal-octets #x2B #x0E 3 2 #x1A) (pal-octets #x60 #x86 #x48 1 #x65 3 4 2 1)))
+         (sha1 (make-array 20 :element-type '(unsigned-byte 8) :initial-element 7)))
+    (when wrong (setf (aref digest 0) (logxor (aref digest 0) 1)))
+    (let* ((content (cond (time-stamp (pal-der #x30 (pal-der 2 1) (pal-der 6 #x2A 3 4)
+                                               (pal-der #x30 (pal-der #x30 (pal-der 6 oid)) (pal-der 4 digest))
+                                               (pal-der 2 9) (pal-der #x18 "20260102100000Z")))
+                          (sha1-content sha1)))
+           (signed-attributes (pal-der #xA0 (pal-der #x30 (pal-der 6 #x2A #x86 #x48 #x86 #xF7 #x0D 1 9 4)
+                                                     (pal-der #x31 (pal-der 4 (if content sha1 digest))))))
+           (signer (pal-der #x30 (pal-der 2 1) (pal-der #x30 (pal-der #x30) (pal-der 2 7))
+                            (pal-der #x30 (pal-der 6 oid))
+                            (if attributes signed-attributes #())
+                            (pal-der #x30 (pal-der 6 #x2A #x86 #x48 #x86 #xF7 #x0D 1 1 1))
+                            (pal-der 4 (make-array 64 :initial-element 1))))
+           (encapsulated (pal-der #x30 (if time-stamp
+                                           (pal-der 6 #x2A #x86 #x48 #x86 #xF7 #x0D 1 9 16 1 4)
+                                           (pal-der 6 #x2A #x86 #x48 #x86 #xF7 #x0D 1 7 1))
+                                  (if content (pal-der #xA0 (pal-der 4 content)) #())))
+           (data (pal-der #x30 (pal-der 6 #x2A #x86 #x48 #x86 #xF7 #x0D 1 7 2)
+                          (pal-der #xA0 (pal-der #x30 (pal-der 2 1) (pal-der #x31 (pal-der #x30 (pal-der 6 oid)))
+                                                 encapsulated (pal-der #x31 signer)))))
+           (hex (tuatara.text:octets-hex data)))
+      (assert (<= (length hex) (- close open 1)))
+      (pal-octets (subseq octets 0 (1+ open)) hex (make-string (- close open 1 (length hex)) :initial-element #\0)
+                  (subseq octets close)))))
+
+(defun pal-line-ends (octets way)
+  "OCTETS with their line ends changed as a text tool changes them: WAY :crlf puts a carriage return before every
+line feed (sed 's/$/\\r/'), :bare-crlf before every line feed not after one already (unix2dos), :lf takes out
+every carriage return (tr -d '\\r'), :pair-lf every one before a line feed (dos2unix)."
+  (coerce (ecase way
+            (:crlf (loop for octet across octets when (= octet 10) collect 13 collect octet))
+            (:bare-crlf (loop for octet across octets for i from 0
+                              when (and (= octet 10) (not (and (plusp i) (= (aref octets (1- i)) 13)))) collect 13
+                              collect octet))
+            (:lf (remove 13 (coerce octets 'list)))
+            (:pair-lf (loop for octet across octets for i from 0
+                            unless (and (= octet 13) (< (1+ i) (length octets)) (= (aref octets (1+ i)) 10))
+                              collect octet)))
+          '(simple-array (unsigned-byte 8) (*))))
+
+(defun pal-range-moved (octets &rest deltas)
+  "OCTETS with the numbers of their last /ByteRange each moved by its one of DELTAS, written in the same room
+\(padded with spaces), as a forger edits the range in place."
+  (let* ((text (map 'string #'code-char octets))
+         (open (+ (search "/ByteRange [" text :from-end t) 11))
+         (close (position #\] text :start open))
+         (room (- (or (position-if-not (lambda (c) (char= c #\Space)) text :start (1+ close)) (length text)) open))
+         (numbers (with-input-from-string (in (subseq text (1+ open) close)) (loop repeat 4 collect (read in))))
+         (new (format nil "[~{~d~^ ~}]" (mapcar #'+ numbers deltas))))
+    (assert (<= (length new) room))
+    (pal-replace octets (subseq text open (+ open room))
+                 (concatenate 'string new (make-string (- room (length new)) :initial-element #\Space)))))
+
+(defun pal-last-table (octets function)
+  "OCTETS with the text of their last cross-reference table, from xref to trailer, put through FUNCTION, a function
+of a string giving a string."
+  (let* ((text (map 'string #'code-char octets))
+         (from (1+ (search (format nil "~%xref") text :from-end t)))
+         (to (search "trailer" text :start2 from)))
+    (pal-octets (subseq octets 0 from) (funcall function (subseq text from to)) (subseq octets to))))
+
+(defun pal-entries-off (octets delta)
+  "OCTETS with every entry in use of their last cross-reference table pointing DELTA octets off, as a careless
+writer leaves them."
+  (pal-last-table octets
+                  (lambda (table)
+                    (let ((out (copy-seq table)))
+                      (loop for at = (search " 00000 n" out) then (search " 00000 n" out :start2 (1+ at))
+                            while at
+                            do (replace out (format nil "~10,'0d"
+                                                    (+ delta (parse-integer out :start (- at 10) :end at)))
+                                        :start1 (- at 10)))
+                      out))))
+
+(defun pal-saved-carelessly (octets objects delta)
+  "OCTETS with OBJECTS saved after them (PAL-SAVE), their root kept, and the new entries DELTA octets off."
+  (let* ((text (map 'string #'code-char octets))
+         (at (+ (search "/Root " text :from-end t) 6))
+         (root (parse-integer text :start at :junk-allowed t)))
+    (pal-entries-off (pal-save octets objects :trailer (format nil "/Root ~d 0 R" root)) delta)))
+
+(define-test (palimpsest palimpsest-signature-digest-checked)
+  ;; the octets a signature covers summed again: the digest it signed met is for the record, not met strong
+  (flet ((findings (octets) (nth-value 2 (pal-read octets)))
+         (signed (&rest keys) (pal-sealed (pal-signed :room 1024) :attributes (getf keys :attributes t)
+                                                                  :algorithm (getf keys :algorithm :sha256)
+                                                                  :time-stamp (getf keys :time-stamp)
+                                                                  :sha1-content (getf keys :sha1-content)
+                                                                  :wrong (getf keys :wrong))))
+    (let ((honest (findings (signed))))
+      (true (pal-finding honest :record "sum by SHA-256 to the digest it signed"))
+      (false (pal-finding honest :strong "")))
+    ;; a figure changed in the signed octets, keeping its length: strong, the octets are not those signed
+    (let* ((changed (findings (pal-replace (signed) "Total: 100" "Total: 900")))
+           (strong (pal-finding changed :strong "are not those it signed")))
+      (true strong)
+      (when strong (is eq :signed-octets-changed (palimpsest::finding-method strong))))
+    (true (pal-finding (findings (signed :wrong t)) :strong "are not those it signed"))
+    ;; a time stamp's message imprint is its digest; adbe.pkcs7.sha1's content is too
+    (true (pal-finding (findings (signed :time-stamp t)) :record "sum by SHA-256 to the digest it signed"))
+    (true (pal-finding (findings (signed :time-stamp t :wrong t)) :strong "are not those it signed"))
+    (let ((sha1 (findings (pal-replace (signed :sha1-content t) "/adbe.pkcs7.detached" "/adbe.pkcs7.sha1    "))))
+      (true (pal-finding sha1 :record "by SHA-1, which palimpsest does not sum"))
+      (false (pal-finding sha1 :strong "")))
+    ;; a digest palimpsest cannot sum, or none to compare: not checked, for the record, never strong
+    (dolist (case (list (signed :algorithm :sha1) (signed :attributes nil) (pal-signed) (signed :sha1-content t)))
+      (let ((found (findings case)))
+        (true (pal-finding found :record "not checked"))
+        (false (pal-finding found :strong "") "~s" (mapcar #'palimpsest::finding-words found))))
+    ;; signed, then saved again after it as a viewer saves an annotation: the signed octets still sum to the digest
+    (let ((later (findings (pal-save (signed) '((7 . "<< /Type /Annot /Subtype /Text /Rect [0 0 10 10] >>"))))))
+      (true (pal-finding later :record "sum by SHA-256 to the digest it signed"))
+      (false (pal-finding later :strong "not those it signed")))
+    ;; a usage rights signature the catalogue names, its octets changed: for the record, as it vouches for nothing
+    ;; shown
+    (let ((rights (findings (pal-replace (pal-sealed (pal-signed :rights t :room 1024)) "Total: 100" "Total: 900"))))
+      (true (pal-finding rights :record "do not sum by SHA-256 to the digest its publisher signed"))
+      (false (pal-finding rights :strong "not those"))))
+  ;; a signature made by LibreOffice on export: met; one octet of its signed text changed, not met
+  (let ((signed (pal-sample "libreoffice-signed-export.pdf")))
+    (true (pal-finding (nth-value 2 (pal-read signed)) :record "sum by SHA-256 to the digest it signed"))
+    (let* ((changed (copy-seq signed)) (at (search (pal-octets "/CreationDate(D:2026") changed)))
+      (setf (aref changed (+ at 19)) (char-code #\7))
+      (true (pal-finding (nth-value 2 (pal-read changed)) :strong "are not those it signed")))
+    ;; the zeros after its data within /Contents are not signed and not read
+    (let* ((changed (copy-seq signed)) (at (search (pal-octets "0000>") changed)))
+      (setf (aref changed at) (char-code #\1))
+      (true (pal-finding (nth-value 2 (pal-read changed)) :record "sum by SHA-256 to the digest it signed")))
+    ;; its second line, a comment, cut out, ten octets before every object: the range runs past the end over a
+    ;; moved /Contents and the line feeds bound holds, one measure, worth a look
+    (let ((found (nth-value 2 (pal-read (pal-octets (subseq signed 0 9) (subseq signed 19))))))
+      (true (pal-finding found :look "made over another layout"))
+      (false (pal-finding found :look "cut short"))
+      (false (pal-finding found :strong "signature in object") "~s" (mapcar #'palimpsest::finding-words found)))
+    ;; the gap the range leaves out widened by an octet at its end, so that the range runs past the end of the file:
+    ;; nothing was moved whole, strong
+    (let* ((findings (nth-value 2 (pal-read (pal-range-moved signed 0 0 1 0))))
+           (strong (pal-finding findings :strong "")))
+      (true strong "~s" (mapcar #'palimpsest::finding-words findings))
+      (false (pal-finding findings :look "written again whole")))))
+
+(define-test (palimpsest palimpsest-signed-file-written-again)
+  ;; a signed invoice (test/pdf/signed-lf.pdf, signed-crlf.pdf: openssl cms with an invented key) written again
+  ;; whole by an honest program: worth a look naming the program, never strong; changed in place, strong.
+  ;; signed-qpdf-linearize.pdf is qpdf --linearize, signed-qpdf.pdf qpdf --object-streams=disable,
+  ;; signed-pikepdf.pdf pikepdf's save, signed-pdftk-cat.pdf pdftk cat, signed-mutool-clean.pdf mutool
+  ;; clean, signed-mutool-repair.pdf mutool clean of signed-lf.pdf with its startxref broken
+  (flet ((findings (octets) (nth-value 2 (pal-read octets))))
+    (dolist (name '("signed-lf.pdf" "signed-crlf.pdf" "signed-binary-stream.pdf" "signed-crlf-base.pdf"
+                    "signed-careless-base.pdf"))
+      (let ((found (findings (pal-sample name))))
+        (true (pal-finding found :record "sum by SHA-256 to the digest it signed") "~a" name)
+        (false (pal-finding found :strong "") "~a ~s" name (mapcar #'palimpsest::finding-words found))))
+    (loop for (octets sign) in (list (list (pal-sample "signed-qpdf-linearize.pdf") "linearised")
+                                     (list (pal-sample "signed-pdftk-cat.pdf") "names iText")
+                                     (list (pal-sample "signed-mutool-clean.pdf") "names MuPDF")
+                                     (list (pal-sample "signed-mutool-repair.pdf") "names MuPDF")
+                                     ;; qpdf without object streams and pikepdf, which name nothing: the signature
+                                     ;; dictionary moved whole
+                                     (list (pal-sample "signed-qpdf.pdf") "no longer lies where")
+                                     (list (pal-sample "signed-pikepdf.pdf") "no longer lies where")
+                                     (list (pal-line-ends (pal-sample "signed-lf.pdf") :crlf)
+                                           "a carriage return is put before each")
+                                     (list (pal-line-ends (pal-sample "signed-crlf.pdf") :lf)
+                                           "the carriage return before each is taken out")
+                                     ;; a file of both line ends, as a signing program's later save leaves it
+                                     (list (pal-line-ends (pal-sample "certified-p2-filled.pdf") :bare-crlf)
+                                           "a carriage return is put before each")
+                                     (list (pal-line-ends (pal-sample "certified-p2-filled.pdf") :pair-lf)
+                                           "the carriage return before each is taken out")
+                                     ;; carriage returns and line feeds in a picture's octets too
+                                     (list (pal-line-ends (pal-sample "signed-binary-stream.pdf") :pair-lf)
+                                           "the carriage return before each is taken out")
+                                     ;; a file of CR LF before signing, its signing save of both
+                                     (list (pal-line-ends (pal-sample "signed-crlf-base.pdf") :pair-lf)
+                                           "the carriage return before each is taken out")
+                                     (list (pal-line-ends (pal-sample "signed-crlf-base.pdf") :lf)
+                                           "the carriage return before each is taken out")
+                                     ;; a careless writer's base, its entries an octet short, then signed
+                                     (list (pal-line-ends (pal-sample "signed-careless-base.pdf") :bare-crlf)
+                                           "a carriage return is put before each"))
+          do (let ((found (findings octets)))
+               (false (pal-finding found :strong "") "~a ~s" sign (mapcar #'palimpsest::finding-words found))
+               (true (find-if (lambda (f) (and (eq (palimpsest::finding-strength f) :look)
+                                               (search "written again whole" (palimpsest::finding-words f))
+                                               (search sign (palimpsest::finding-words f))))
+                              found)
+                     "~a ~s" sign (mapcar #'palimpsest::finding-words found))))
+    ;; the careless base signed, then dos2unix, which changes only the signing save's own entries: its range runs
+    ;; past the end over its /Contents still, cut short, worth a look
+    (let ((found (findings (pal-line-ends (pal-sample "signed-careless-base.pdf") :pair-lf))))
+      (false (pal-finding found :strong "") "~s" (mapcar #'palimpsest::finding-words found))
+      (true (pal-finding found :look "cut short")))
+    ;; a signing save whose entries end in space and line feed, as iText and qpdf write them, over one to three
+    ;; carriage returns and line feeds in a picture's octets, then dos2unix: the save moved by too little to tell,
+    ;; worth a look, never strong
+    (dolist (name '("signed-sp-binary1.pdf" "signed-sp-binary3.pdf" "signed-sp-careless-binary1.pdf"))
+      (let ((found (findings (pal-line-ends (pal-sample name) :pair-lf))))
+        (false (pal-finding found :strong "") "~a ~s" name (mapcar #'palimpsest::finding-words found))
+        (true (pal-finding found :look "made over another layout") "~a" name)))
+    ;; a file of CR LF throughout but for some bare line feeds in a picture's octets, its signer writing CR LF too,
+    ;; then unix2dos, which changes only those: one amount the line feeds allow, line ends may have changed, worth a
+    ;; look, never strong
+    (dolist (name '("signed-crlf-bare2.pdf" "signed-crlf-bare3.pdf" "signed-crlf-bare8.pdf"))
+      (let ((found (findings (pal-line-ends (pal-sample name) :bare-crlf))))
+        (false (pal-finding found :strong "") "~a ~s" name (mapcar #'palimpsest::finding-words found))))
+    (true (pal-finding (findings (pal-line-ends (pal-sample "signed-crlf-bare2.pdf") :bare-crlf))
+                       :look "written again whole"))
+    ;; one figure changed in place, its length kept: strong
+    (let* ((found (findings (pal-replace (pal-sample "signed-lf.pdf") "Total: 100" "Total: 900")))
+           (strong (pal-finding found :strong "are not those it signed")))
+      (true strong)
+      (when strong (is eq :signed-octets-changed (palimpsest::finding-method strong))))
+    ;; changed in place and the /ByteRange edited in place too, the file's structure whole: strong, never taken for
+    ;; a file written again
+    (let ((edited (pal-replace (pal-sample "signed-lf.pdf") "Total: 100" "Total: 900")))
+      (loop for (deltas range) in '(((0 0 0 -4) "stops short") ((0 3 -3 0) "leaves out more than its own value"))
+            do (let ((found (findings (apply #'pal-range-moved edited deltas))))
+                 (true (pal-finding found :strong "are not those it signed") "~a ~s" deltas
+                       (mapcar #'palimpsest::finding-words found))
+                 (true (pal-finding found :strong range) "~a" deltas)
+                 (false (pal-finding found :look "written again whole") "~a" deltas))))
+    ;; changed in place, then the gap moved along by k octets and the last part shortened by as many, so that the
+    ;; gap is as long as /Contents and lies elsewhere; or octets put in or cut before the signature, the range left
+    ;; as it was: the save signed still stands, or the entries after the change are off, strong
+    (dolist (name '("signed-lf.pdf" "certified-p2-filled.pdf"))
+      (let ((edited (pal-replace (pal-sample name) "Total: 100" "Total: 900")))
+        (dolist (k '(1 7 100))
+          (let ((found (findings (pal-range-moved edited 0 k k (- k)))))
+            (true (pal-finding found :strong "") "~a ~d ~s" name k (mapcar #'palimpsest::finding-words found))
+            (false (pal-finding found :look "written again whole") "~a ~d" name k)))
+        (dolist (change '(("Invoice 2026-114" "Invoice 2026-114 ") ("Invoice 2026-114" "Invoice 2026-114     ")
+                          ("Invoice 2026-114" "Invoice 2026-11") ("Invoice 2026-114" "Invoice 2026-1")
+                          ("Invoice 2026-114" "Invoice 202")))
+          (let* ((octets (pal-replace-grown (pal-sample name) (first change) (second change)))
+                 (found (findings octets)))
+            ;; octets put in where there are no carriage returns for line ends to have gained: strong; an octet cut,
+            ;; a careless writer's, strong but in a file signed in its only save, whose range then runs past the end
+            ;; over a moved /Contents, one measure, worth a look; more cut, among as many line feeds, as line ends
+            ;; changed would leave the places: line ends may have changed, worth a look
+            (let ((grown (- (length (second change)) (length (first change)))))
+              (cond ((or (plusp grown) (and (= grown -1) (string= name "certified-p2-filled.pdf")))
+                     (true (pal-finding found :strong "") "~a ~s ~s" name change
+                           (mapcar #'palimpsest::finding-words found))
+                     (false (pal-finding found :look "written again whole") "~a ~s" name change))
+                    ((= grown -1)
+                     (true (pal-finding found :look "made over another layout") "~a ~s ~s" name change
+                           (mapcar #'palimpsest::finding-words found)))
+                    (t
+                     (true (pal-finding found :look "line ends may have changed") "~a ~s ~s" name change
+                           (mapcar #'palimpsest::finding-words found))
+                     (false (pal-finding found :strong "signature in object") "~a ~s" name change))))
+            ;; one amount throughout: no line ends shown
+            (false (palimpsest::line-ends-changed (pal-read octets)) "~a ~s" name change)))))
+    ;; written again whole by qpdf, then a later save by a careless writer whose entries are off: still a whole
+    ;; re-save, as the save holding the signature is judged, worth a look
+    (dolist (delta '(2 -3))
+      (let ((found (findings (pal-saved-carelessly (pal-sample "signed-qpdf.pdf")
+                                                   '((40 . "<< /Type /Annot /Subtype /Text /Rect [0 0 10 10] >>"))
+                                                   delta))))
+        (false (pal-finding found :strong "signature in object") "~d ~s" delta
+               (mapcar #'palimpsest::finding-words found))
+        (true (pal-finding found :look "written again whole") "~d" delta)))
+    ;; signed in the first save, changed in place, two octets put in before the signature, then any save added:
+    ;; the signature's own save has entries off, strong
+    (let* ((edited (pal-replace-grown (pal-replace (pal-sample "signed-lf.pdf") "Total: 100" "Total: 900")
+                                      "Invoice 2026-114" "Invoice 2026-114  "))
+           (found (findings (pal-save edited '((20 . "<< /Kea (later) >>")) :trailer "/Root 1 0 R /Info 8 0 R"))))
+      (true (pal-finding found :strong "") "~s" (mapcar #'palimpsest::finding-words found))
+      (false (pal-finding found :look "written again whole")))
+    ;; two octets cut among line feeds before the signature, and the carriage return taken out of each entry of the
+    ;; last table: as dos2unix leaves a file whose only other carriage returns lay in a stream, worth a look
+    (let ((octets (pal-last-table (pal-replace-grown (pal-sample "certified-p2-filled.pdf") "Invoice 2026-114"
+                                                     "Invoice 2026-1")
+                                  (lambda (table) (remove #\Return table)))))
+      (is eq :crlf-to-lf (palimpsest::line-ends-changed (pal-read octets))))
+    ;; five octets cut from one line, the page's dictionary, and the carriage return taken out of each entry of the
+    ;; last table: fewer line feeds lie there than the amount grows by, no line ends, strong
+    (let* ((octets (pal-last-table (pal-replace-grown (pal-sample "certified-p2-filled.pdf") "595.303937007874"
+                                                      "595.3037874")
+                                   (lambda (table) (remove #\Return table))))
+           (found (findings octets)))
+      (false (palimpsest::line-ends-changed (pal-read octets)))
+      (true (pal-finding found :strong "") "~s" (mapcar #'palimpsest::finding-words found))
+      (false (pal-finding found :look "written again whole")))
+    ;; a digest by SHA-1, which is not summed, and its gap widened past the closing bracket over 20 octets of the
+    ;; file, beside a producer that names iText: the range's own findings stay strong
+    (let ((found (findings (pal-range-moved (pal-sample "signed-sha1-itext.pdf") 0 0 20 -20))))
+      (true (pal-finding found :strong "leaves out more than its own value") "~s"
+            (mapcar #'palimpsest::finding-words found))
+      (false (pal-finding found :look "written again whole"))))
+  ;; line ends told from offsets that grow through the file; ten octets taken out near the start, the same amount
+  ;; throughout, are no line ends
+  (flet ((way (octets) (palimpsest::line-ends-changed (pal-read octets))))
+    (is eq :lf-to-crlf (way (pal-line-ends (pal-sample "certified-p2-filled.pdf") :bare-crlf)))
+    (is eq :crlf-to-lf (way (pal-line-ends (pal-sample "certified-p2-filled.pdf") :pair-lf)))
+    (is eq :lf-to-crlf (way (pal-line-ends (pal-sample "certified-p2-filled.pdf") :crlf)))
+    (is eq :crlf-to-lf (way (pal-line-ends (pal-sample "certified-p2-filled.pdf") :lf)))
+    (is eq :crlf-to-lf (way (pal-line-ends (pal-sample "signed-crlf.pdf") :lf)))
+    (false (way (pal-sample "signed-lf.pdf")))
+    (let ((signed (pal-sample "libreoffice-signed-export.pdf")))
+      (false (way (pal-octets (subseq signed 0 9) (subseq signed 19)))))))
+
+(define-test (palimpsest palimpsest-signed-changes-made-honestly)
+  ;; what honest signers and viewers do after signing, never strong: certified-p2-filled.pdf, a certification
+  ;; allowing form filling (/P 2), then a text field filled whose widget is merged with it; certified-p2-mutool-
+  ;; annot.pdf, a note added by mutool, which writes the page again with its /MediaBox rounded; signed-gap-digits.pdf,
+  ;; a /ByteRange leaving out only the hex digits of /Contents, which pdfsig takes as valid
+  (flet ((findings (name) (nth-value 2 (pal-read (pal-sample name)))))
+    (let ((filled (findings "certified-p2-filled.pdf")))
+      (false (pal-finding filled :strong "") "~s" (mapcar #'palimpsest::finding-words filled))
+      (true (pal-finding filled :look "adds or changes form values")))
+    ;; an annotation /P 2 does not allow: worth a look, as a viewer adds one honestly
+    (let ((noted (findings "certified-p2-mutool-annot.pdf")))
+      (false (pal-finding noted :strong "") "~s" (mapcar #'palimpsest::finding-words noted))
+      (true (pal-finding noted :look "permissions (/P 2) do not allow: it adds or changes annotations")))
+    ;; a document time stamp after a certification allowing no changes (/P 1), which it allows
+    (let ((stamped (findings "certified-p1-time-stamp.pdf")))
+      (false (pal-finding stamped :strong "") "~s" (mapcar #'palimpsest::finding-words stamped))
+      (true (pal-finding stamped :look "document time stamps")))
+    ;; but not what its save does besides: a stamp field that shows, drawing VOID over the page, /NeedAppearances
+    ;; put into the form, or a note taken off the page, strong, as /P 1 allows no annotation changed
+    (dolist (name '("certified-p1-stamp-visible.pdf" "certified-p1-stamp-need-appearances.pdf"
+                    "certified-p1-stamp-note-removed.pdf"))
+      (let ((found (findings name)))
+        (true (pal-finding found :strong "permissions (/P 1) do not allow") "~a ~s" name
+              (mapcar #'palimpsest::finding-words found))))
+    ;; a note from before the certification with no appearance, given its first by a reader on saving (mutool's
+    ;; requestSynthesis): worth a look, naming the note
+    (let ((found (findings "certified-p1-note-synthesised.pdf")))
+      (false (pal-finding found :strong "") "~s" (mapcar #'palimpsest::finding-words found))
+      (true (pal-finding found :look "appearance written for the note in object 9, which had none") "~s"
+            (mapcar #'palimpsest::finding-words found)))
+    ;; a larger note given its first appearance by mutool, which makes its /Rect the 20-point icon box at the old
+    ;; top left; one given its first together with a name and a border: worth a look, naming the note
+    (dolist (name '("certified-p1-large-note-synthesised.pdf" "certified-p1-note-first-ap-nm.pdf"))
+      (let ((found (findings name)))
+        (false (pal-finding found :strong "") "~a ~s" name (mapcar #'palimpsest::finding-words found))
+        (true (pal-finding found :look "appearance written for the note in object 9, which had none") "~a" name)))
+    ;; hidden at certification and still hidden when a reader draws it; or printed now, given its first: worth a look
+    (dolist (name '("certified-p1-hidden-note-synthesised.pdf" "certified-p1-note-printed-first-ap.pdf"))
+      (let ((found (findings name)))
+        (false (pal-finding found :strong "") "~a ~s" name (mapcar #'palimpsest::finding-words found))
+        (true (pal-finding found :look "appearance written for the note in object") "~a" name)))
+    ;; hidden at certification, then shown with a first appearance drawing PAID: strong; its /F a reference to 2,
+    ;; or the real 2.0, hides it too
+    (dolist (name '("certified-p1-hidden-note-shown-paid.pdf" "certified-p1-hidden-ref-shown-paid.pdf"
+                    "certified-p1-hidden-real-shown-paid.pdf"))
+      (let ((found (findings name)))
+        (true (pal-finding found :strong "permissions (/P 1) do not allow") "~a ~s" name
+              (mapcar #'palimpsest::finding-words found))))
+    (true (palimpsest::hidden-flags-p 2.0d0))
+    (false (palimpsest::hidden-flags-p 2.5d0))
+    (false (palimpsest::hidden-flags-p 4))
+    ;; but given its first with its /Rect moved otherwise, or its text changed: strong
+    (dolist (name '("certified-p1-note-first-ap-rect.pdf" "certified-p1-note-first-ap-contents.pdf"))
+      (let ((found (findings name)))
+        (true (pal-finding found :strong "permissions (/P 1) do not allow") "~a ~s" name
+              (mapcar #'palimpsest::finding-words found))))
+    (true (palimpsest::icon-rect-p '(300 700 600 760) '(300 740 320 760)))
+    (true (palimpsest::icon-rect-p '(300 700 310 705) '(300 695 310 705)))
+    (false (palimpsest::icon-rect-p '(300 700 600 760) '(300 735 325 760)))
+    ;; a note from before the certification, its appearance drawn anew to show PAID: an annotation changed, strong
+    ;; under /P 1
+    (let ((found (nth-value 2 (pal-read (pal-save (pal-sample "certified-p1-drawn-note.pdf")
+                                                  (list (list 10 :stream
+                                                              "/Type /XObject /Subtype /Form /BBox [0 0 20 20]"
+                                                              "1 0 0 rg BT /F1 8 Tf 0 6 Td (PAID) Tj ET"))
+                                                  :trailer "/Root 1 0 R /Info 8 0 R")))))
+      (true (pal-finding found :strong "permissions (/P 1) do not allow") "~s"
+            (mapcar #'palimpsest::finding-words found))
+      (false (pal-finding found :look "objects no page draws")))
+    (let ((digits (findings "signed-gap-digits.pdf")))
+      (false (pal-finding digits :strong "") "~s" (mapcar #'palimpsest::finding-words digits))
+      (true (pal-finding digits :record "sum by SHA-256 to the digest it signed"))))
+  ;; the filled field moved after /P 2, more than filling: an annotation it does not allow, worth a look
+  (let* ((octets (pal-sample "certified-p2-filled.pdf"))
+         (text (map 'string #'code-char octets))
+         (at (search "<< /Type /Annot /Subtype /Widget /FT /Tx /T (Note)" text :from-end t))
+         (head (search " 0 obj" text :from-end t :end2 at))
+         (number (parse-integer text :start (1+ (position #\Newline text :end head :from-end t)) :end head))
+         (body (subseq text at (search (format nil "~%endobj") text :start2 at)))
+         (rect (search "[72 40 300 60]" body))
+         (moved (nth-value 2 (pal-read (pal-save octets (list (cons number (concatenate 'string (subseq body 0 rect)
+                                                                                        "[72 400 300 420]"
+                                                                                        (subseq body (+ rect 14)))))
+                                                 :trailer "/Root 1 0 R /Info 8 0 R")))))
+    (false (pal-finding moved :strong "") "~s" (mapcar #'palimpsest::finding-words moved))
+    (true (pal-finding moved :look "it adds or changes annotations") "~s" (mapcar #'palimpsest::finding-words moved)))
+  ;; the box moved by a point in the later save: what the page shows changed, strong
+  (let ((moved (nth-value 2 (pal-read (pal-replace (pal-sample "certified-p2-mutool-annot.pdf") "595.30398" "596.30398"
+                                                   :from-end t)))))
+    (true (pal-finding moved :strong "changes what the document shows") "~s"
+          (mapcar #'palimpsest::finding-words moved)))
+  ;; the boxes rounded within a hundredth of a point are alike, a tenth apart they are not
+  (true (palimpsest::dictionaries-alike-p '(("/MediaBox" 0 0 595.303937007874d0 841.889763779528d0) ("/Rotate" . 0))
+                                          '(("/Rotate" . 0) ("/MediaBox" 0 0 595.30398d0 841.8898d0)) '()))
+  (false (palimpsest::dictionaries-alike-p '(("/MediaBox" 0 0 595.3d0 841.9d0)) '(("/MediaBox" 0 0 595.4d0 841.9d0))
+                                           '()))
+  (false (palimpsest::dictionaries-alike-p '(("/UserUnit" . 1)) '(("/UserUnit" . 1.001d0)) '())))
+
+(define-test (palimpsest palimpsest-large-signature-said)
+  ;; a signature's data longer than the reader keeps of a string, or with more signed attributes than are read: not
+  ;; checked, and said to be not read because it is large
+  (let ((found (nth-value 2 (pal-read (pal-signed :room 140000)))))
+    (true (pal-finding found :record "are not read because they are large") "~s"
+          (mapcar #'palimpsest::finding-words found)))
+  (let* ((attribute (pal-der #x30 (pal-der 6 #x2A 3 4) (pal-der #x31 (pal-der 4 0))))
+         (attributes (apply #'pal-der #xA0 (loop repeat 70 collect attribute))))
+    (multiple-value-bind (value more)
+        (palimpsest::signed-attribute attributes (list #xA0 4 (length attributes)) palimpsest::*cms-message-digest*)
+      (false value)
+      (true more))))
+
+(define-test (palimpsest palimpsest-signed-data-bounded)
+  ;; a signature's data cut at every length, and items nested without end: read as far as they go, never failing
+  (let* ((signed (pal-sample "libreoffice-signed-export.pdf"))
+         (open (+ (search (pal-octets "/Contents <") signed) 11))
+         (close (position (char-code #\>) signed :start open))
+         (data (map '(vector (unsigned-byte 8))
+                    (lambda (k) (parse-integer (map 'string #'code-char signed) :start k :end (+ k 2) :radix 16))
+                    (loop for k from open below close by 2 collect k))))
+    (true (palimpsest::signed-digest data "/adbe.pkcs7.detached"))
+    (loop for n from 0 to (length data) by 7
+          do (palimpsest::signed-digest (subseq data 0 n) "/adbe.pkcs7.detached"))
+    (true t "every cut read")
+    (dolist (deep (list (apply #'pal-octets (loop repeat 5000 collect (pal-octets #x30 #x80)))
+                        (apply #'pal-octets (append (loop repeat 5000 collect (pal-octets #xA0 #x80))
+                                                    (list (make-array 10000 :initial-element 0))))
+                        (reduce (lambda (inner k) (declare (ignore k)) (pal-der #x30 inner))
+                                (loop repeat 200 collect 0) :initial-value (pal-octets 4 0))))
+      (multiple-value-bind (digest why) (palimpsest::signed-digest deep "/adbe.pkcs7.detached")
+        (false digest)
+        (true (stringp why))))))
 
 (defmacro pal-with-functions ((&rest definitions) &body body)
   "Run BODY with each palimpsest function of DEFINITIONS, (NAME FUNCTION), put in place of its own, put back after."
