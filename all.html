@@ -482,7 +482,7 @@ no filter that is the stream's octets in the file.</p>
 file's octets from its start to the end of that revision's <code>%%EOF</code> line, the
 document as it stood after that save. The log goes beside it. They go to a
 directory of the report's own, under <code>palimpsest/</code> in Tuatara's cache directory,
-with the files read only. Nothing is written beside the PDF examined.</p>
+with the files read only. The PDF examined is never changed.</p>
 <p>That directory belongs to the report. Closing the report deletes it with what is
 in it, and one left behind when Tuatara ended without closing the report is
 deleted at the next report after a day. To keep the work, save it.</p>
@@ -501,10 +501,9 @@ line <code>Saved to</code>, and closing the report no longer asks.</p>
 </tbody></table></div>
 <p>Saving is refused for:</p>
 <ul>
-<li>the directory of the PDF examined, even reached through a link: nothing is
-  written beside the evidence;</li>
-<li>a directory within it, there already or to be made, since making one would
-  change the evidence's directory;</li>
+<li>a directory set as evidence (<code>*evidence-directories*</code>), or one within it,
+  even reached through a link: nothing is written there. Beside the PDF
+  examined, in an ordinary directory, the work may be saved;</li>
 <li>palimpsest's own directory in the cache, which is cleared;</li>
 <li>a directory where any of the names is there already. Nothing is written over,
   nothing is copied, and the message says which are there.</li>
@@ -532,7 +531,7 @@ the SHA-256.</p>
 <tr><th>Modal</th><th>Non-modal</th><th>Command</th><th>What it does</th></tr>
 </thead>
 <tbody>
-<tr><td>none</td><td><kbd>C-c R</kbd></td><td><code>palimpsest-write-report</code></td><td>Write the report as text to a file asked for, NAME-revision-report.txt offered in the directory last saved to, else in the home directory; never beside the PDF examined nor in the package's own directory, nothing written over.</td></tr>
+<tr><td>none</td><td><kbd>C-c R</kbd></td><td><code>palimpsest-write-report</code></td><td>Write the report as text to a file asked for, NAME-revision-report.txt offered in the directory last saved to, else in the home directory; never in an evidence directory nor in the package's own directory, nothing written over.</td></tr>
 </tbody></table></div>
 <p>Both refuse the same places as <kbd>C-c s</kbd>: never beside the PDF examined, never
 in the cache directory, nothing written over. A directory named in
@@ -714,11 +713,11 @@ own directory. The PDF itself is never changed. <kbd>C-c t</kbd> again closes th
 <p><kbd>C-c D</kbd> writes the copy with its objects framed to a PDF of its own, of the
 revision the cursor is in, else the latest. It asks where, offering
 <code>NAME-objects-revision-N.pdf</code> (for a picture file <code>NAME-drawing.pdf</code>) in the
-directory last saved to, else your home directory. It
-never writes beside the PDF examined, writes nothing over a file, and makes the
-file read only. The document information of the file says what it is, naming the
-PDF, the revision and that each object it draws is framed, and that palimpsest
-made it.</p>
+directory last saved to, else your home directory. It writes nothing in an
+evidence directory or over a file, and makes the file read only; beside the PDF
+examined it may, unless that is evidence. The document information of the file
+says what it is, naming the PDF, the revision and that each object it draws is
+framed, and that palimpsest made it.</p>
 <div class="tablewrap"><table>
 <thead>
 <tr><th>Modal</th><th>Non-modal</th><th>Command</th><th>What it does</th></tr>
@@ -2388,47 +2387,115 @@ its octets cover its whole save, what later saves change, and objects hidden in
 the signed part and brought into use later. Signing more than once, or filling
 in a form after signing, adds later saves honestly.</p>
 <p>A signature is reported as who it names, when, why and how (<code>/SubFilter</code>),
-approval or certification. It is not checked cryptographically: what is reported
-is what it claims and what octets it covers. A <code>/ByteRange</code> that stops short,
-leaves out more than its value, or covers another save than its own means the
-signature does not vouch for its whole revision. A save after a signature that
-changes what a page draws, a page, the page tree (a node is known by the pages
-under it, written with <code>/Type</code> or not) or the catalogue (the trailer's <code>/Root</code>)
-is strong: the signature does not vouch for what is shown. What a later save
-changes is judged by what uses it: annotations, form values, signatures,
-document time stamps, validation data (what the catalogue's <code>/DSS</code> leads to),
-the document information and XMP metadata, and objects no page draws (a second
+approval or certification. Its certificate, chain and trust are not judged. The
+octets its <code>/ByteRange</code> covers are summed again by the digest algorithm its CMS
+data names, and the sum is compared with the digest it signed: the signed
+attribute messageDigest, or for a document time stamp its message imprint. Met,
+they are the octets signed. Not met while the <code>/ByteRange</code> still fits the file,
+leaving out its own <code>/Contents</code> and ending where a save ends, they were changed
+in place after signing. Not met while the range does not fit, they are worth a
+look only when the file shows it was written again whole after it was signed,
+which moves every octet, as qpdf (linearised or not), pdftk, mutool clean or a
+repair, or a program changing the line ends does. The file shows it by a
+linearisation dictionary, a comment such as MuPDF's or qpdf's QDF form, its
+objects and sections lying off from where it says by an amount that grows with
+the line ends before them, never by more than the line feeds between two places
+allow, or the signature's <code>/Contents</code>, as long as the gap its range leaves out,
+lying elsewhere than that gap while the save it was signed in no longer stands
+as a save of its own and every entry of the cross-reference of the save that
+holds the signature lies on its object, as a program writing the whole file
+leaves it, whatever saves were added after. Octets put in or cut by hand leave
+the signed save standing, or the entries after them off, and stay strong. The
+finding names these, and a producer that writes PDFs anew too, though a producer
+alone shows nothing: it may have made the file before it was signed. What was
+signed cannot be compared then; ask for the file as it was signed. Where its
+objects lie off by one amount the line feeds before them allow, and nothing more
+shows it, line ends may have changed after signing, or octets were put in or cut
+there: worth a look, saying so. A range that does not fit a file showing none of
+this, its objects where it says or off by more than the line feeds allow, was
+edited in place, and the octets not met, the gap leaving out more than its value
+and the range stopping short are strong, whether the digest can be summed or
+not. A signature with no signed attributes, whose digest lies only within the
+signature value, or one by SHA-1, SHA-224, SHA-384 or SHA-512, which palimpsest
+does not sum yet, is said to be not checked. So is one whose <code>/Contents</code> are
+longer than the 64 KB of a string the reader keeps, as long-term validation data
+can be, or which hold more than 64 signed attributes: it is said to be not read
+because it is large. The signature value itself is not verified against the
+signer's key, so a digest written anew into <code>/Contents</code> together with the change
+is not caught here. A file signed and then saved again after it keeps its signed
+octets as they were, and they still meet the digest. A <code>/ByteRange</code> that stops
+short, leaves out more than its value, or covers another save than its own means
+the signature does not vouch for its whole revision. Some signing programs leave
+out only the hex digits of <code>/Contents</code>, not its brackets; that is its value too.
+A save after a signature that changes what a page draws, a page, the page tree
+(a node is known by the pages under it, written with <code>/Type</code> or not) or the
+catalogue (the trailer's <code>/Root</code>) is strong: the signature does not vouch for
+what is shown. What a later save changes is judged by what uses it: annotations,
+form values (a field's widget merged with it among them, when only its value and
+appearance change), signatures (a signature field added among them), document
+time stamps, validation data (what the catalogue's <code>/DSS</code> leads to), the
+document information and XMP metadata, and objects no page draws (a second
 signature's appearance, its font and picture) are reported as allowed or not by
 the certification's <code>/P</code>; validation data and document time stamps are allowed
 under every <code>/P</code>, and objects no page draws are worth a look under every <code>/P</code>,
-as they change nothing signed. A signature whose octets reach past the end of
-the file says the file was cut short after it was signed. A signature may cover
-the white space after its <code>%%EOF</code> line, and its offsets may count from the
-<code>%PDF-</code> header when octets come before it, as signing programs differ there. A
-<code>/ByteRange</code> of only zeros is the value written before signing: the signature
-was never completed. A usage rights signature (<code>/UR3</code>), which a form's publisher
-writes so that a reader's program may save the form filled in, vouches for
-nothing the form shows: the publisher's later saves change forms so honestly,
-and changes after it are for the record. A program that writes such a form anew
-(pdftk filling it in, qpdf, a file joined to another) moves every object and
-keeps the <code>/ByteRange</code> as it was, so the range fits nothing in the file: it
-leaves out no <code>/Contents</code> and ends where no save ends. That is for the record
-too, for the signature the catalogue's <code>/Perms</code> names as its usage rights
-(<code>/UR3</code> or <code>/UR</code>) and no form field holds. A signature that only says of itself
-that it is usage rights is judged as an approval signature here: a forger can
-write that into any signature. A usage rights range that leaves out its own
-<code>/Contents</code> and stops short was made over the file as it lies, and stays strong.
-A shadow attack is an object in the signed octets that the signed document does
-not use, brought into use by a later save (hide, replace, hide and replace).</p>
-<p>Strength: Strong for a <code>/ByteRange</code> that is unreadable, leaves out more than the
-signature's value, stops short or covers another save, for a later save that
-changes what a page draws or makes changes its permissions do not allow, and for
-a shadow attack. Worth a look for changes after a signature that its permissions
-allow, for a signature reaching past the end of a file cut short, and for one
-never completed. For the
-record for the signatures themselves, for changes after a usage rights
-signature, and for a usage rights signature made over another layout of the
-file.</p>
+as they change nothing signed. A field moved or added otherwise is an
+annotation. A document time stamp is allowed under every <code>/P</code>, with its field
+when that shows nothing (no area, or hidden, and no appearance that draws), the
+stamp's field added to the form's fields and the page's annotations and nothing
+else changed there. A stamp field that shows is signing. An annotation's
+appearance drawn anew is an annotation changed. Annotations a certification
+allowing form filling (/P 2) does not allow are worth a look, as a viewer adds a
+note so honestly; under one allowing no changes (/P 1) an annotation added,
+taken off or drawn anew is strong, while a note given its first appearance,
+which a reader writes on saving when the note had none, is worth a look and
+named, its name, flags, border or date written with it, or a text note's /Rect
+made the icon box MuPDF draws (a square at its top left corner, its smaller side
+but 10 to 20 points); its /Rect moved otherwise or its text changed is strong,
+and so is a note hidden when certified (its hidden or no-view flag set, given
+directly, by reference, or as a real such as 2.0) that a later save shows, and
+so is form filling or signing a certification does not allow. A page written
+again with its keys in another order, or with its boxes rounded by less than a
+hundredth of a point (MuPDF writes 595.303937007874 as 595.30398), is not
+changed by that: no change a reader could see fits under a hundredth of a point.
+A signature whose octets reach past the end of the file says the file was cut
+short after it was signed, unless the gap its range leaves out is not where its
+<code>/Contents</code> lie in this file: then the range was made over another layout, and
+the file was written again, smaller, after it was signed, which is worth a look.
+That alone is one measure: it is strong only when the places lie off by more
+than the line feeds between them allow and no cross-reference entries show line
+ends changed. Octets cut or put in before the signature among line feeds stay
+worth a look, as a change of line ends before the signing save moves it by one
+amount too. A signature may cover the white space after its <code>%%EOF</code> line, and
+its offsets may count from the <code>%PDF-</code> header when octets come before it, as
+signing programs differ there. A <code>/ByteRange</code> of only zeros is the value written
+before signing: the signature was never completed. A usage rights signature
+(<code>/UR3</code>), which a form's publisher writes so that a reader's program may save
+the form filled in, vouches for nothing the form shows: the publisher's later
+saves change forms so honestly, and changes after it, its digest not met among
+them, are for the record. A program that writes such a form anew (pdftk filling
+it in, qpdf, a file joined to another) moves every object and keeps the
+<code>/ByteRange</code> as it was, so the range fits nothing in the file: it leaves out no
+<code>/Contents</code> and ends where no save ends. That is for the record too, for the
+signature the catalogue's <code>/Perms</code> names as its usage rights (<code>/UR3</code> or <code>/UR</code>)
+and no form field holds. A signature that only says of itself that it is usage
+rights is judged as an approval signature here: a forger can write that into any
+signature. A usage rights range that leaves out its own <code>/Contents</code> and stops
+short was made over the file as it lies, and stays strong. A shadow attack is an
+object in the signed octets that the signed document does not use, brought into
+use by a later save (hide, replace, hide and replace).</p>
+<p>Strength: Strong for octets changed in place, not meeting the digest their
+signature signed while its <code>/ByteRange</code> fits the file; for a <code>/ByteRange</code> that
+is unreadable, leaves out more than the signature's value, stops short or covers
+another save, unless the file shows it was written again whole; for a later save
+that changes what a page draws, fills a form its permissions do not allow, or
+changes annotations under /P 1; and for a shadow attack. Worth a look for a
+signed file that shows it was written again whole, its digest not met or its
+range made over another layout, for changes after a signature that its
+permissions allow, for annotations /P 2 does not allow, for a signature reaching
+past the end of a file cut short, and for one never completed. For the record
+for the signatures themselves, for a digest met or not checked, for changes
+after a usage rights signature, and for a usage rights signature made over
+another layout of the file.</p>
 <p>Runs on: a PDF.</p>
 <h3 id="07-what-palimpsest-looks-for--pages-added-removed-or-moved"><span class="num">7.6.5</span> Pages added, removed or moved</h3>
 <p>Pages can be put in, taken out or put in another order in a later save, and page
@@ -2678,10 +2745,15 @@ are why contracts ask for them.</p>
 <p>A contract signed through a signing service or a bank's identity service carries
 a cryptographic signature: a <code>/Sig</code> field whose octets cover the file as it was
 signed. palimpsest reads what each signature claims, whether it covers its whole
-save, and what any later save changed (chapter 7). Signing twice, or a service
-adding its audit trail, adds later saves honestly. A change to the pages after
-the last signature does not. palimpsest does not verify the certificate. Acrobat
-or the service's own check does.</p>
+save, whether its octets still sum to the digest it signed, and what any later
+save changed (chapter 7). Signing twice, or a service adding its audit trail,
+adds later saves honestly. A change to the pages after the last signature does
+not, and neither does a figure changed in place under a signature: its octets
+no longer meet the digest. A signed file that a program wrote again whole, qpdf,
+pdftk or mutool, no longer meets it either, but that is worth a look and not
+strong: the finding names the program, and the file as it was signed is the one
+to ask for. palimpsest does not verify the certificate. Acrobat or the service's
+own check does.</p>
 <h2 id="08-signed-contracts--a-checklist"><span class="num">8.5</span> A checklist</h2>
 <ol>
 <li>Before palimpsest, ask how the contract was said to be made and signed, and
@@ -2816,9 +2888,13 @@ large file more room, and close the report and examine the file again.</p>
 <li><strong>Encrypted files</strong> are not decrypted, so their pages' content, fonts and
   pictures are not read. How the file is put together, its saves and its
   cross-reference sections are.</li>
-<li><strong>Signatures are not verified.</strong> No certificate or digest is checked. The report
-  gives what a signature claims and which octets it covers. The signer's name is
-  read from the signature's own data, as data.</li>
+<li><strong>Signatures are not verified.</strong> No certificate, chain or trust is judged, and
+  the signature value is not checked against the signer's key. The report gives
+  what a signature claims, which octets it covers, and whether they sum to the
+  digest it signed, by SHA-256 or MD5; a digest by SHA-1, SHA-224, SHA-384 or
+  SHA-512 is not checked yet, nor are signature data longer than 64 KB or with
+  more than 64 signed attributes, said to be not read because they are large.
+  The signer's name is read from the signature's own data, as data.</li>
 <li><strong>Pictures are decoded for the scanned pages alone</strong>: a picture covering a third
   of a page or more. A JPEG or a JPEG 2000 is turned into pixels in the sandbox.
   A picture kept as fax or JBIG2 is drawn by poppler's <code>pdftoppm</code> in the
@@ -3093,7 +3169,7 @@ settings and commands are in chapters 21 and 22 of its manual.</p>
 <tr><td>none</td><td><kbd>C-c o</kbd></td><td><code>palimpsest-show-object</code></td><td>Show an object of the PDF the report is on, read only: its place in the file, its dictionary as written and its stream decoded (at most <strong>palimpsest-largest-shown</strong>), as text, or in hex in a buffer of its own when it is not text or with C-u.</td></tr>
 <tr><td>none</td><td><kbd>C-c t</kbd></td><td><code>palimpsest-show-shapes</code></td><td>Show beside the report, in a window of its own that q there closes, the shapes of the characters of the PDF's scanned pages.</td></tr>
 <tr><td>none</td><td><kbd>C-c D</kbd></td><td><code>palimpsest-write-drawing</code></td><td>Write the copy with each object its pages draw framed and named (C-c d) to a PDF of its own, to keep or show to others: of the revision whose part of the report point is in, else the latest.</td></tr>
-<tr><td>none</td><td><kbd>C-c R</kbd></td><td><code>palimpsest-write-report</code></td><td>Write the report as text to a file asked for, NAME-revision-report.txt offered in the directory last saved to, else in the home directory; never beside the PDF examined nor in the package's own directory, nothing written over.</td></tr>
+<tr><td>none</td><td><kbd>C-c R</kbd></td><td><code>palimpsest-write-report</code></td><td>Write the report as text to a file asked for, NAME-revision-report.txt offered in the directory last saved to, else in the home directory; never in an evidence directory nor in the package's own directory, nothing written over.</td></tr>
 <tr><td>none</td><td><kbd>C-c w</kbd></td><td><code>palimpsest-write-revision</code></td><td>Write a revision of the PDF the report is on as a PDF of its own, to show to others, its log beside it: the revision whose part of the report point is in, or the revision shown, when this is a revision opened from the report; else asked for, the one before the latest offered.</td></tr>
 <tr><td>none</td><td><kbd>C-c T</kbd></td><td><code>palimpsest-write-shapes</code></td><td>Write the shapes of the characters of the PDF's scanned pages (C-c t) to a PDF of its own, to keep or show to others: of the revision whose part of the report point is in, else the latest.</td></tr>
 </tbody></table></div>

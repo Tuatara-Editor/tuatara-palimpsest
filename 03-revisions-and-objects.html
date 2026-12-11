@@ -157,7 +157,7 @@ no filter that is the stream's octets in the file.</p>
 file's octets from its start to the end of that revision's <code>%%EOF</code> line, the
 document as it stood after that save. The log goes beside it. They go to a
 directory of the report's own, under <code>palimpsest/</code> in Tuatara's cache directory,
-with the files read only. Nothing is written beside the PDF examined.</p>
+with the files read only. The PDF examined is never changed.</p>
 <p>That directory belongs to the report. Closing the report deletes it with what is
 in it, and one left behind when Tuatara ended without closing the report is
 deleted at the next report after a day. To keep the work, save it.</p>
@@ -176,10 +176,9 @@ line <code>Saved to</code>, and closing the report no longer asks.</p>
 </tbody></table></div>
 <p>Saving is refused for:</p>
 <ul>
-<li>the directory of the PDF examined, even reached through a link: nothing is
-  written beside the evidence;</li>
-<li>a directory within it, there already or to be made, since making one would
-  change the evidence's directory;</li>
+<li>a directory set as evidence (<code>*evidence-directories*</code>), or one within it,
+  even reached through a link: nothing is written there. Beside the PDF
+  examined, in an ordinary directory, the work may be saved;</li>
 <li>palimpsest's own directory in the cache, which is cleared;</li>
 <li>a directory where any of the names is there already. Nothing is written over,
   nothing is copied, and the message says which are there.</li>
@@ -207,7 +206,7 @@ the SHA-256.</p>
 <tr><th>Modal</th><th>Non-modal</th><th>Command</th><th>What it does</th></tr>
 </thead>
 <tbody>
-<tr><td>none</td><td><kbd>C-c R</kbd></td><td><code>palimpsest-write-report</code></td><td>Write the report as text to a file asked for, NAME-revision-report.txt offered in the directory last saved to, else in the home directory; never beside the PDF examined nor in the package's own directory, nothing written over.</td></tr>
+<tr><td>none</td><td><kbd>C-c R</kbd></td><td><code>palimpsest-write-report</code></td><td>Write the report as text to a file asked for, NAME-revision-report.txt offered in the directory last saved to, else in the home directory; never in an evidence directory nor in the package's own directory, nothing written over.</td></tr>
 </tbody></table></div>
 <p>Both refuse the same places as <kbd>C-c s</kbd>: never beside the PDF examined, never
 in the cache directory, nothing written over. A directory named in
