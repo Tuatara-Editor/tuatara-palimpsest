@@ -821,7 +821,7 @@ on a file's name opens it; \\[quit-window] leaves."
 PATHS, the PDFs found there (DIRECTORY-PDFS); FOUND, how many files, pictures
 in more than one, pairs of marks the same and pairs alike at another size or
 turn; SHOWN, the list's text, faces and buttons, made
-in the background (PIECES-TEXT); PROGRESS, the share of the files read."
+in the background (SHOWN-TEXT); PROGRESS, the share of the files read."
   directory paths found shown (progress 0))
 
 (setf (documentation 'palimpsest-compare-job-p 'function) "True when OBJECT is a PALIMPSEST-COMPARE-JOB.")
@@ -898,14 +898,13 @@ read in the editor."
                 (setf (palimpsest-compare-job-found job)
                       (if (and (listp found) (= 4 (length found)) (every #'integerp found)) found (list 0 0 0 0))
                       (palimpsest-compare-job-shown job)
-                      (multiple-value-list
-                       (pieces-text (data-pieces (and (listp pieces) pieces) list
-                                                 (lambda (action)
-                                                   (let ((path (and (string= (first action) "visit")
-                                                                    (integerp (second action))
-                                                                    (< -1 (second action) (length paths))
-                                                                    (nth (second action) paths))))
-                                                     (and path (lambda () (visit-path path)))))))))))))))))
+                      (shown-text (data-pieces (and (listp pieces) pieces) list
+                                               (lambda (action)
+                                                 (let ((path (and (string= (first action) "visit")
+                                                                  (integerp (second action))
+                                                                  (< -1 (second action) (length paths))
+                                                                  (nth (second action) paths))))
+                                                   (and path (lambda () (visit-path path))))))))))))))))
 
 (define-command palimpsest-compare-files (:cursors :once)
   "Set beside one another the PDFs of a directory asked for, to find a

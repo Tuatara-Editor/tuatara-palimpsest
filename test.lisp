@@ -146,6 +146,17 @@ to REPEATS times 258 octets."
 
 ;;; Saves, cross-references and objects
 
+(define-test (palimpsest palimpsest-defines-no-core-names)
+  ;; SHA256-HEX-P is Tuatara's (small letters only): the package defines none of its own, and its own check of
+  ;; the sums that come back from the work shut in still takes either case
+  (false (eq (find-package "PALIMPSEST") (symbol-package (find-symbol "SHA256-HEX-P" "PALIMPSEST"))))
+  (let ((lower (make-string 64 :initial-element #\a)) (upper (make-string 64 :initial-element #\A)))
+    (true (palimpsest::hex-sum-p lower))
+    (true (palimpsest::hex-sum-p upper))
+    (false (palimpsest::hex-sum-p (subseq lower 1)))
+    (false (palimpsest::hex-sum-p (make-string 64 :initial-element #\g)))
+    (false (palimpsest::hex-sum-p nil))))
+
 (define-test (palimpsest palimpsest-saves-found)
   (multiple-value-bind (pdf accounts findings) (pal-read (pal-edited))
     (let ((revisions (palimpsest::pdf-revisions pdf)))
@@ -1325,6 +1336,39 @@ FONTS beside it (each a base font name)."
 
 ;;; Each file read shut in
 
+(defun pal-shown-text (shown)
+  "The text of SHOWN, a report or list made to be shown (SHOWN-TEXT), as a string."
+  (tuatara:octets-string (first shown)))
+
+(define-test (palimpsest palimpsest-report-made-as-octets)
+  ;; the report's text is made as octets where the file is examined, so that the editor shows it without encoding it
+  (let* ((shown (palimpsest::analysis-shown (pal-reported (pal-edited) "invoice.pdf")))
+         (buffer (tuatara.buffer:make-buffer "*Palimpsest: made as octets*")))
+    (true (typep (first shown) '(vector (unsigned-byte 8))) "~s" (type-of (first shown)))
+    (pal-has (pal-shown-text shown) "invoice.pdf")
+    (unwind-protect
+         (destructuring-bind (text spans buttons) shown
+           (tuatara:set-made-text buffer text :spans spans :buttons buttons)
+           (is string= (pal-shown-text shown) (tuatara.buffer:buffer-string buffer)))
+      (tuatara.buffer:kill-buffer buffer))))
+
+(define-test (palimpsest palimpsest-kind-told-from-one-head)
+  ;; whether a file is examined is told from its first octets read once, not once for a PDF and again for a picture
+  (with-test-directory (dir)
+    (flet ((file (name octets)
+             (let ((path (namestring (merge-pathnames name dir))))
+               (with-open-file (out path :direction :output :element-type '(unsigned-byte 8))
+                 (write-sequence octets out))
+               path)))
+      (loop for (name octets examined) in (list (list "photo.jpg" (pal-sample "thumbnail-honest.jpg") t)
+                                                (list "invoice.pdf" (pal-edited) t)
+                                                (list "notes.txt" (pal-octets "Kea Builders, notes") nil))
+            do (let ((path (file name octets)))
+                 (multiple-value-bind (kind reads) (counting-calls (tuatara.io:file-head)
+                                                     (palimpsest::examinable-p path))
+                   (is eq examined kind "~a" name)
+                   (is = 1 reads "~a read ~d times" name reads)))))))
+
 (defun pal-reported (octets name &key shut-in (then #'identity) beside)
   "OCTETS written as NAME in a directory of the test's own and examined as M-x palimpsest examines it, shut in
 with SHUT-IN, else in the tests' process: what THEN gives of the editor's ANALYSIS, called while the file is
@@ -1366,11 +1410,12 @@ there. BESIDE, each (NAME . OCTETS), are written beside it and given as its know
         ;; but the line naming where the file is: each was in a test directory of its own, so the faces after it
         ;; are counted from its end
         (flet ((placeless (analysis)
-                 (cl-ppcre:regex-replace "  File +[^\n]*" (first (palimpsest::analysis-shown analysis)) ""))
+                 (cl-ppcre:regex-replace "  File +[^\n]*" (pal-shown-text (palimpsest::analysis-shown analysis)) ""))
                (faces (analysis)
-                 (destructuring-bind (text spans &rest more) (palimpsest::analysis-shown analysis)
+                 (destructuring-bind (octets spans &rest more) (palimpsest::analysis-shown analysis)
                    (declare (ignore more))
-                   (let ((end (nth-value 1 (cl-ppcre:scan "  File +[^\n]*" text))))
+                   (let* ((text (tuatara:octets-string octets))
+                          (end (nth-value 1 (cl-ppcre:scan "  File +[^\n]*" text))))
                      (loop for (from to face) in spans
                            collect (if (and end (>= from end)) (list :after (- from end) (- to end) face)
                                        (list from to face)))))))
@@ -1383,7 +1428,7 @@ there. BESIDE, each (NAME . OCTETS), are written beside it and given as its know
         (is = (length (third (palimpsest::analysis-shown here))) (length (third (palimpsest::analysis-shown shut)))
             "~a" name))))
   ;; the scanned page was turned into pixels where it was read: its grain was measured, not passed over
-  (let ((text (first (palimpsest::analysis-shown (pal-reported (pal-jpeg-page) "scan.pdf" :shut-in t)))))
+  (let ((text (pal-shown-text (palimpsest::analysis-shown (pal-reported (pal-jpeg-page) "scan.pdf" :shut-in t)))))
     (false (search "could not be turned into pixels" text) "~a" text)))
 
 (define-test (palimpsest palimpsest-shut-in-decoder-failing)
@@ -1400,7 +1445,7 @@ there. BESIDE, each (NAME . OCTETS), are written beside it and given as its know
                                                                   "/Height 240 /ColorSpace /DeviceGray "
                                                                   "/BitsPerComponent 8 /Filter /DCTDecode")
                                            broken))))
-         (text (first (palimpsest::analysis-shown (pal-reported octets "broken.pdf" :shut-in t)))))
+         (text (pal-shown-text (palimpsest::analysis-shown (pal-reported octets "broken.pdf" :shut-in t)))))
     (pal-has text "The scanned picture on page 1 was not read (")
     (pal-has text "no copies, grain, words unlike the rest or JPEG blocks were looked for there"))
   ;; a decoder that runs out of time is said the same way, its words given
@@ -1409,7 +1454,7 @@ there. BESIDE, each (NAME . OCTETS), are written beside it and given as its know
                         (declare (ignore function arguments))
                         (values nil (list (list ", the decoder was stopped after 10 seconds")))))
   (unwind-protect
-       (let ((text (first (palimpsest::analysis-shown (pal-reported (pal-jpeg-page) "scan.pdf")))))
+       (let ((text (pal-shown-text (palimpsest::analysis-shown (pal-reported (pal-jpeg-page) "scan.pdf")))))
          (pal-has text "was not read (the decoder was stopped after 10 seconds)"))
     (sb-int:unencapsulate 'tuatara:decode-picture 'out-of-time)))
 
@@ -1427,7 +1472,7 @@ there. BESIDE, each (NAME . OCTETS), are written beside it and given as its know
                                                               (expt 2 30)))
     (unwind-protect
          (let* ((analysis (pal-reported octets "bomb.pdf" :shut-in t))
-                (text (first (palimpsest::analysis-shown analysis))))
+                (text (pal-shown-text (palimpsest::analysis-shown analysis))))
            (pal-has (palimpsest::analysis-stopped analysis)
                 "The check of bomb.pdf stopped: it needed more than 1,024 MB of memory")
            (pal-has text "Stopped")
@@ -2624,7 +2669,7 @@ BT /F1 12 Tf 72 680 Td (Total: 900) Tj ET"))
       (let ((job (palimpsest::make-palimpsest-job nil path directory)))
         (palimpsest::examine job)
         (let* ((analysis (palimpsest::examine-file path (namestring dir)))
-               (report (first (palimpsest::analysis-shown (palimpsest::palimpsest-job-analysis job))))
+               (report (pal-shown-text (palimpsest::analysis-shown (palimpsest::palimpsest-job-analysis job))))
                (problem (find-if (lambda (f) (search "startxref" (palimpsest::finding-words f)))
                                  (palimpsest::analysis-findings analysis))))
           (pal-has report "Trailer     /Root object 1")
@@ -5494,7 +5539,7 @@ on a scanned page. PAGE."
     (destructuring-bind (text log)
         (pal-reported (pal-scanned-pages (list first second)) "pages.pdf"
                       :then (lambda (analysis)
-                              (list (first (palimpsest::analysis-shown analysis))
+                              (list (pal-shown-text (palimpsest::analysis-shown analysis))
                                     (uiop:read-file-string (second (first (palimpsest::analysis-files analysis)))))))
       (pal-has text "2 characters of the scanned pages are copies of one another")
       (pal-has text "), pages 1-2")
@@ -13323,7 +13368,7 @@ points. An object named again draws the picture it was given first."
                          (palimpsest::*palimpsest-shut-in* shut-in))
                      (palimpsest::compare-work job (namestring dir))
                      (list (palimpsest::palimpsest-compare-job-found job)
-                           (first (palimpsest::palimpsest-compare-job-shown job))
+                           (pal-shown-text (palimpsest::palimpsest-compare-job-shown job))
                            (length (third (palimpsest::palimpsest-compare-job-shown job)))))))
             (let ((shut (listed t)))
               (is equal '(5 1 1 0) (first shut))
@@ -14458,7 +14503,7 @@ the comment under its first line the octets COMMENT."
           (shut (pal-reported questioned "questioned.pdf" :beside beside :shut-in t)))
       (false (palimpsest::analysis-stopped shut) "~a" (palimpsest::analysis-stopped shut))
       (dolist (analysis (list here shut))
-        (let ((text (first (palimpsest::analysis-shown analysis))))
+        (let ((text (pal-shown-text (palimpsest::analysis-shown analysis))))
           (pal-has text "Set beside")
           (pal-has text "b.pdf")
           (pal-has text "names the same producer and creator as 2 of the known-genuine files"))))))

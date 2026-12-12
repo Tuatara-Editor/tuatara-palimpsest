@@ -126,6 +126,15 @@ deleted with all in it after, however BODY ends."
 
 ;;; Pieces of a list sent back as data
 
+(defun shown-text (pieces)
+  "PIECES, as COLLECTING-PIECES makes them, made into what SET-MADE-TEXT
+shows, as a list: the text as UTF-8 octets, the parts of it in a face and its
+buttons (PIECES-TEXT). Made on the thread that calls it, a job's, so that the
+editor shows it without encoding it again; and held in a quarter of the
+memory its characters would take. O(size of the text)."
+  (multiple-value-bind (text spans buttons) (pieces-text pieces)
+    (list (string-octets text) spans buttons)))
+
 (defparameter *piece-faces* '(:link :heading :list-label :list-dim :list-note :warning :strong :diff.plus :diff.minus)
   "The faces the pieces of a report or a list made from a file are shown in;
 a face named by work on a file that is not one of them is let go.")

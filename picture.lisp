@@ -86,16 +86,15 @@ last strips; else its own."
 
 ;;; Reading the picture
 
+(defun head-kind (octets)
+  "The keyword OCTETS-KIND tells of a file whose octets begin as OCTETS, told
+by their first +BINARY-SAMPLE+ at most, copied only when there are more."
+  (nth-value 1 (octets-kind (if (> (length octets) +binary-sample+) (subseq octets 0 +binary-sample+) octets))))
+
 (defun octets-picture-kind (octets)
   "The kind of picture file OCTETS begin as, a key of *PICTURE-KINDS*, or NIL
 for any other file."
-  (car (assoc (nth-value 1 (octets-kind (subseq octets 0 (min (length octets) +binary-sample+)))) *picture-kinds*)))
-
-(defun picture-kind-of (path)
-  "The kind of picture file at PATH, a key of *PICTURE-KINDS*, told by its
-first octets whatever its name; NIL for any other file."
-  (let ((head (file-head path)))
-    (and head (octets-picture-kind head))))
+  (car (assoc (head-kind octets) *picture-kinds*)))
 
 (defun read-picture-file (octets kind)
   "The picture file of KIND whose contents are OCTETS, read as a

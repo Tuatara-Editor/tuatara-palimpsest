@@ -61,9 +61,9 @@ its own copies of the revisions, asking first when they were not saved."
 its structure (PDF). ACCOUNTS, each revision compared with the one before.
 FINDINGS. DIRECTORY, where its revisions were written. FILES, each revision's
 \(PDF-PATH LOG-PATH SHA-256), or (NIL NIL WHY) when not written. SHOWN, the
-report's text, faces and buttons (as PIECES-TEXT gives them), made in the
-background. SAVED, the directory its revisions, logs and report were saved to,
-or NIL while they are not. FINGERPRINT, its fingerprint once worked out
+report's text, faces and buttons (SHOWN-TEXT), made in the background. SAVED,
+the directory its revisions, logs and report were saved to, or NIL while they
+are not. FINGERPRINT, its fingerprint once worked out
 \(ANALYSIS-TRAITS). JOB, the last job started on its PDF (START-ANALYSIS-JOB).
 PICTURE, for a picture file examined as one scanned page, its PICTURE-FILE,
 its pixels let go once examined; its PDF is then the page that stands for
@@ -156,11 +156,12 @@ shut in (EXAMINE-SHUT-IN), and the report made from what that sent back
                                                              (palimpsest-job-progress job)
                                                              (max 0 (min 1 (second value))))))))
       (check-stopped (condition) (setf (analysis-stopped analysis) (check-stopped-words condition))))
-    (setf (analysis-shown analysis) (multiple-value-list (pieces-text (shown-pieces analysis)))
+    (setf (analysis-shown analysis) (shown-text (shown-pieces analysis))
           (palimpsest-job-analysis job) analysis)))
 
-(defun sha256-hex-p (value)
-  "True when VALUE is a SHA-256 sum written in hex: a string of 64 hex digits."
+(defun hex-sum-p (value)
+  "True when VALUE is a SHA-256 sum written in hex, in either case: a string of 64 hex digits. Sums that
+come back from the work shut in are checked by this, not by Tuatara's SHA-256-HEX-P, which takes small letters only."
   (and (stringp value) (= 64 (length value)) (every (lambda (c) (digit-char-p c 16)) value)))
 
 (defun examine-file (path directory &key place references)
@@ -244,7 +245,7 @@ directory."
       (declare (ignore more))
       (let ((directory (analysis-directory analysis)))
         (setf (analysis-size analysis) (and (integerp size) (<= 0 size) size)
-              (analysis-sha256 analysis) (and (sha256-hex-p sum) sum)
+              (analysis-sha256 analysis) (and (hex-sum-p sum) sum)
               (analysis-picture analysis) (and (stringp kind)
                                                (car (find kind *picture-kinds*
                                                           :key (lambda (entry) (symbol-name (car entry)))
@@ -259,7 +260,7 @@ directory."
                               (declare (ignore more))
                               (let ((file (path-join directory (format nil "revision-~d.pdf" k)))
                                     (log (path-join directory (format nil "revision-~d.log" k))))
-                                (if (and (sha256-hex-p sum)
+                                (if (and (hex-sum-p sum)
                                          (eq :regular (path-kind file :follow nil))
                                          (eq :regular (path-kind log :follow nil)))
                                     (list file log sum)
@@ -414,7 +415,7 @@ escape), so that what a file holds cannot act on a terminal it is read in."
 
 (defun report-text (analysis)
   "The report on ANALYSIS as text to keep (KEPT-TEXT)."
-  (kept-text (first (analysis-shown analysis))))
+  (kept-text (octets-string (first (analysis-shown analysis)))))
 
 (defun revision-log (analysis revision sum)
   "The log of REVISION of ANALYSIS's PDF, its own file's SHA-256 being SUM:
@@ -898,8 +899,7 @@ left to the editor (SHOWN-PIECES)."
 (defun report-render (buffer analysis)
   "Show ANALYSIS in BUFFER, its report: its text and buttons, point at its start."
   (setf (buffer-local buffer 'analysis) analysis)
-  (destructuring-bind (text spans buttons) (or (analysis-shown analysis)
-                                               (multiple-value-list (pieces-text (shown-pieces analysis))))
+  (destructuring-bind (text spans buttons) (or (analysis-shown analysis) (shown-text (shown-pieces analysis)))
     (set-made-text buffer text :spans spans :buttons buttons)
     (setf (buffer-point buffer) 0)))
 
@@ -1101,8 +1101,7 @@ Copied in the background."
                                         (setf (palimpsest-write-job-result job)
                                               (save-copies analysis directory :cancel (job-cancel job)))
                                         ;; the report again, naming where: made here, not where the editor waits
-                                        (setf (analysis-shown analysis)
-                                              (multiple-value-list (pieces-text (shown-pieces analysis)))))
+                                        (setf (analysis-shown analysis) (shown-text (shown-pieces analysis))))
                                       "tuatara palimpsest saving"))))))))
 
 (defun write-report (analysis target)
@@ -1492,8 +1491,9 @@ never by what the PDF says, which the report quotes."
 (defun examinable-p (path)
   "True when the file at PATH, a native name, is one palimpsest examines: a
 PDF, or a PNG, JPEG or TIFF picture (*PICTURE-KINDS*), told by its first
-octets whatever its name."
-  (or (pdf-file-p path) (picture-kind-of path)))
+octets whatever its name, read once (FILE-HEAD)."
+  (let* ((head (file-head path)) (kind (and head (head-kind head))))
+    (or (eq kind :pdf) (and (assoc kind *picture-kinds*) t))))
 
 (define-command palimpsest (:cursors :once)
   "Examine a PDF, or a picture (PNG, JPEG or TIFF), for signs of editing, from
@@ -1509,16 +1509,14 @@ Nothing in the file is run and the file is never changed; each revision of a PDF
 is written, with a log of how to find its signs by hand, to a directory for you
 alone."
   (let* ((shown (and (not (prefix-argument)) (shown-file (current-buffer))))
-         (path (if
-                 (and shown (examinable-p (native (expand-path shown))))
-                 shown
-                 (read-file-path "PDF or picture to examine: " :note nil))))
+         (shown-examinable (and shown (examinable-p (native (expand-path shown)))))
+         (path (if shown-examinable shown (read-file-path "PDF or picture to examine: " :note nil))))
     (when path
       (let ((native (native (expand-path path))))
         (cond
           ((not (eq :regular (ignore-errors (path-kind native))))
            (message "~a is not a file" (abbreviated-path native)))
-          ((not (examinable-p native))
+          ((not (or shown-examinable (examinable-p native)))
            (message "~a is neither a PDF nor a PNG, JPEG or TIFF picture, by its first octets"
                     (abbreviated-path native)))
           (t (show-buffer (palimpsest-buffer native))))))))

@@ -451,7 +451,7 @@ many held more traits than were read, are said."
                                  (:copier nil))
   "Setting beside one another the fingerprints under DIRECTORY, for BUFFER, a
 job; GROUPS, what was found (GROUP-FINGERPRINTS); SHOWN, the list's text, faces
-and buttons, made in the background (PIECES-TEXT)."
+and buttons, made in the background (SHOWN-TEXT)."
   directory groups shown)
 
 (setf (documentation 'palimpsest-cases-job-p 'function) "True when OBJECT is a PALIMPSEST-CASES-JOB.")
@@ -464,7 +464,7 @@ and buttons, made in the background (PIECES-TEXT)."
 
 (defun show-made-list (name mode shown)
   "Show the list SHOWN, its text, faces and buttons made in the background
-\(PIECES-TEXT), in the buffer NAME in MODE, from its top."
+\(SHOWN-TEXT), in the buffer NAME in MODE, from its top."
   (let ((buffer (buffer-in-mode name mode)))
     (destructuring-bind (text spans buttons) shown
       (set-made-text buffer text :spans spans :buttons buttons))
@@ -504,7 +504,7 @@ the groups made."
     (let ((groups (and prints (group-fingerprints prints))))
       (setf (palimpsest-cases-job-groups job) groups
             (palimpsest-cases-job-shown job)
-            (and groups (multiple-value-list (pieces-text (cases-pieces directory groups left cut))))))))
+            (and groups (shown-text (cases-pieces directory groups left cut)))))))
 
 (define-command palimpsest-group-cases (:cursors :once)
   "Group the PDFs examined so far as cases. The fingerprints palimpsest saved
