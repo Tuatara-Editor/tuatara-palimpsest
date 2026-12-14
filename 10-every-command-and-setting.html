@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>palimpsest Manual</strong>
-<small>for Tuatara 0.90.52 and later</small>
+<small>for Tuatara 0.90.65 and later</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -61,13 +61,13 @@ settings and commands are in chapters 21 and 22 of its manual.</p>
 <tr><th>Setting</th><th>Default</th><th>Values</th><th>What it changes</th></tr>
 </thead>
 <tbody>
-<tr><td><code>*palimpsest-largest-file*</code></td><td><code>536870912</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most octets a PDF may have to be examined.</td></tr>
-<tr><td><code>*palimpsest-largest-shown*</code></td><td><code>1048576</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most octets of an object's stream shown by C-c o.</td></tr>
-<tr><td><code>*palimpsest-largest-stream*</code></td><td><code>67108864</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most octets one stream of a PDF may decode to, and a page's content streams together.</td></tr>
-<tr><td><code>*palimpsest-largest-written*</code></td><td><code>2147483648</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most octets the revisions of one PDF, each written out as a PDF of its own, may take together.</td></tr>
+<tr><td><code>*palimpsest-largest-file*</code></td><td><code>536870912</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most octets a PDF may have to be examined.</td></tr>
+<tr><td><code>*palimpsest-largest-shown*</code></td><td><code>1048576</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most octets of an object's stream shown by C-c o.</td></tr>
+<tr><td><code>*palimpsest-largest-stream*</code></td><td><code>67108864</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most octets one stream of a PDF may decode to, and a page's content streams together.</td></tr>
+<tr><td><code>*palimpsest-largest-written*</code></td><td><code>2147483648</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most octets the revisions of one PDF, each written out as a PDF of its own, may take together.</td></tr>
 <tr><td><code>*palimpsest-look-colour*</code></td><td><code>&quot;#1a4ce6&quot;</code></td><td>text, or a keyword, or a whole number from 0 to 255</td><td>The colour a sign worth a look is framed in on a drawn scanned picture.</td></tr>
 <tr><td><code>*palimpsest-look-line*</code></td><td><code>:dashed</code></td><td>:whole, :dashed, :dotted</td><td>How the frame of a sign worth a look is drawn on a drawn scanned picture.</td></tr>
-<tr><td><code>*palimpsest-most-decoded*</code></td><td><code>8589934592</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most octets of streams decoded and of page content read while one PDF is examined, all together.</td></tr>
+<tr><td><code>*palimpsest-most-decoded*</code></td><td><code>8589934592</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most octets of streams decoded and of page content read while one PDF is examined, all together.</td></tr>
 <tr><td><code>*palimpsest-most-objects*</code></td><td><code>1000000</code></td><td>a whole number, 1 or more</td><td>The most objects of a PDF read, and the most entries one cross-reference section may list.</td></tr>
 <tr><td><code>*palimpsest-most-revisions*</code></td><td><code>500</code></td><td>a whole number, 1 or more</td><td>The most saves (revisions) of a PDF taken apart.</td></tr>
 <tr><td><code>*palimpsest-not-judged-colour*</code></td><td><code>&quot;#007326&quot;</code></td><td>text, or a keyword, or a whole number from 0 to 255</td><td>The colour a character not judged is framed in on a drawn scanned picture.</td></tr>

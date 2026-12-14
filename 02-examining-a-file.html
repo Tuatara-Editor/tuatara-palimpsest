@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>palimpsest Manual</strong>
-<small>for Tuatara 0.90.52 and later</small>
+<small>for Tuatara 0.90.65 and later</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -35,6 +35,11 @@ octets say it is a PDF or a PNG, JPEG or TIFF picture: a page view, a visited
 file, the file on a line of rimu or of the directory editor. A picture is
 examined as one scanned page. When the buffer is not one of those, or always
 with <kbd>C-u</kbd>, it asks <code>PDF or picture to examine:</code>.</p>
+<p>A file on another machine, <code>/ssh:HOST:/path</code> on a line of rimu or typed as the
+answer, need not be visited first. It is read into a copy here, for you alone,
+in the background, as visiting it would read it, and the copy is examined. A
+copy kept from an earlier read is used again while the file there is unchanged,
+and never for evidence. The report names the file there.</p>
 <p>It refuses what is no file, and a file that is neither a PDF nor one of those
 pictures (a PDF begins with <code>%PDF-</code>).</p>
 <p>The work runs in the background, as a job, and the editor never waits. The

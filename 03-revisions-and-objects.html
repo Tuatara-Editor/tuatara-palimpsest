@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>palimpsest Manual</strong>
-<small>for Tuatara 0.90.52 and later</small>
+<small>for Tuatara 0.90.65 and later</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -208,8 +208,8 @@ the SHA-256.</p>
 <tbody>
 <tr><td>none</td><td><kbd>C-c R</kbd></td><td><code>palimpsest-write-report</code></td><td>Write the report as text to a file asked for, NAME-revision-report.txt offered in the directory last saved to, else in the home directory; never in an evidence directory nor in the package's own directory, nothing written over.</td></tr>
 </tbody></table></div>
-<p>Both refuse the same places as <kbd>C-c s</kbd>: never beside the PDF examined, never
-in the cache directory, nothing written over. A directory named in
+<p>Both refuse the same places as <kbd>C-c s</kbd>: the package's own directory in the
+cache, and a name already taken, nothing written over. A directory named in
 <code>*evidence-directories*</code> is refused as well, saying which directory and which
 entry made it evidence. When you are asked where to save, give the case's own
 work directory, beside the evidence directory and not inside it.</p>

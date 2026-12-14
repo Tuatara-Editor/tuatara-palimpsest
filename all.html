@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>palimpsest Manual</strong>
-<small>for Tuatara 0.90.52 and later</small>
+<small>for Tuatara 0.90.65 and later</small>
 <p class="tools"><a href="index.html">By chapter</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -22,7 +22,7 @@
 <main>
 <article>
 <h1>palimpsest Manual</h1>
-<p class="lead">for Tuatara 0.90.52 and later, every chapter on one page</p>
+<p class="lead">for Tuatara 0.90.65 and later, every chapter on one page</p>
 <p>This manual is written with modal editing on, first and foremost. Where a command also has a key that works with modal editing off, it is given as well, as the non-modal key.</p>
 <section class="chapter" id="01-what-palimpsest-is">
 <h1 id="01-what-palimpsest-is--what-palimpsest-is">What palimpsest is</h1>
@@ -138,6 +138,11 @@ octets say it is a PDF or a PNG, JPEG or TIFF picture: a page view, a visited
 file, the file on a line of rimu or of the directory editor. A picture is
 examined as one scanned page. When the buffer is not one of those, or always
 with <kbd>C-u</kbd>, it asks <code>PDF or picture to examine:</code>.</p>
+<p>A file on another machine, <code>/ssh:HOST:/path</code> on a line of rimu or typed as the
+answer, need not be visited first. It is read into a copy here, for you alone,
+in the background, as visiting it would read it, and the copy is examined. A
+copy kept from an earlier read is used again while the file there is unchanged,
+and never for evidence. The report names the file there.</p>
 <p>It refuses what is no file, and a file that is neither a PDF nor one of those
 pictures (a PDF begins with <code>%PDF-</code>).</p>
 <p>The work runs in the background, as a job, and the editor never waits. The
@@ -533,8 +538,8 @@ the SHA-256.</p>
 <tbody>
 <tr><td>none</td><td><kbd>C-c R</kbd></td><td><code>palimpsest-write-report</code></td><td>Write the report as text to a file asked for, NAME-revision-report.txt offered in the directory last saved to, else in the home directory; never in an evidence directory nor in the package's own directory, nothing written over.</td></tr>
 </tbody></table></div>
-<p>Both refuse the same places as <kbd>C-c s</kbd>: never beside the PDF examined, never
-in the cache directory, nothing written over. A directory named in
+<p>Both refuse the same places as <kbd>C-c s</kbd>: the package's own directory in the
+cache, and a name already taken, nothing written over. A directory named in
 <code>*evidence-directories*</code> is refused as well, saying which directory and which
 entry made it evidence. When you are asked where to save, give the case's own
 work directory, beside the evidence directory and not inside it.</p>
@@ -703,9 +708,9 @@ of their size on their page come last, each with its line and its place in it:
 on its scanned page. Those pages follow the pages of shapes in the same PDF,
 with the characters that match nothing framed there with the same label.
 Characters not judged, because too few pixels are left once the ink the scanner
-clipped is set aside, are framed dotted as
-<kbd>C-c d</kbd> frames them and labelled <code>not judged: clipped</code>, with the key line,
-both where they are set and on the scanned page.</p>
+clipped is set aside, are framed dotted, as <kbd>C-c d</kbd> frames them, and labelled
+<code>not judged: clipped</code>, with the key line, both where they are set and on the
+scanned page.</p>
 <p>The view is the revision whose part of the report the cursor is in, else the
 latest, with one save more, made in the background and written to the report's
 own directory. The PDF itself is never changed. <kbd>C-c t</kbd> again closes the view.</p>
@@ -781,7 +786,10 @@ or a seal that is the same in two of them. Pictures that are not scans are set
 beside one another by their octets. The marks of the scanned pages that are as
 large as a signature or a stamp are laid over one another pixel by pixel, as
 <code>palimpsest</code> does within one file, and fitted to one another at another size
-and turn, where the grain of their paper says whether the two are one picture.</p>
+and turn, where the grain of their paper says whether the two are one picture.
+A directory on another machine, <code>/ssh:HOST:/path/</code>, is read into copies here
+first, for you alone, in the background, only its files named <code>.pdf</code> and at most
+200 of them.</p>
 <p>It lists the pictures that are in more than one file, the pairs of marks of
 two files that are the same, and the pairs alike at another size or turn that
 share their grain; one sheet scanned or kept in both files is not among them.
@@ -807,9 +815,11 @@ tables of the file's pictures. It is plain text, with one <code>KIND: VALUE</cod
 line after <code>palimpsest fingerprint 1</code>, the PDF's name and its SHA-256.</p>
 <p><kbd>C-c c</kbd> in a report asks for a directory, reads every <code>NAME-fingerprint.txt</code> in
 it and in the directories under it, in the background, and shows
-<code>*Palimpsest: cases*</code>. It reads at most 2,000 fingerprints. The command runs
-only in a report. Save the reports of the files of one matter, each to a
-directory under one directory, then use <kbd>C-c c</kbd> on that directory.</p>
+<code>*Palimpsest: cases*</code>. It reads at most 2,000 fingerprints. The directory is
+one on this machine; one on another machine is refused, as the directories
+under it are not read into copies. The command runs only in a report. Save the
+reports of the files of one matter, each to a directory under one directory,
+then use <kbd>C-c c</kbd> on that directory.</p>
 <div class="tablewrap"><table>
 <thead>
 <tr><th>Modal</th><th>Non-modal</th><th>Command</th><th>What it does</th></tr>
@@ -861,14 +871,15 @@ from what the issuer's own system writes. A bank, an employer or a billing
 system writes every document with one program in one way, and the examiner can
 often get other documents of that issuer: last month's statement, another
 payslip, an invoice a colleague received.</p>
-<p><kbd>C-c g</kbd> in a report asks <code>Known-genuine PDF, or a directory of them:</code>. Give
-one file, or a directory, whose PDFs are all taken, the first 12 by name. The
-file of the report is examined again, shut in as before, with the genuine files
-beside it, read only. The report's summary then lists them under <code>Set beside</code>,
-and <code>* Checks</code> has a row <code>Beside known-genuine files</code>. Run <kbd>C-c g</kbd> again to
-set the file beside other documents; with <kbd>C-u</kbd> it is examined alone again. A
-file that is no PDF, and the examined file itself, are left out, and the
-summary says so.</p>
+<p><kbd>C-c g</kbd> in a report asks <code>Known-genuine PDF, or a directory of them:</code>. Give one
+file, or a directory, whose PDFs are all taken, the first 12 by name. The file
+of the report is examined again, shut in as before, with the genuine files
+beside it, read only; a file or directory on another machine is read into copies
+here first, in the background. The report's summary then lists them under
+<code>Set beside</code>, and <code>* Checks</code> has a row <code>Beside known-genuine files</code>. Run
+<kbd>C-c g</kbd> again to set the file beside other documents; with <kbd>C-u</kbd> it is examined
+alone again. A file that is no PDF, and the examined file itself, are left out,
+and the summary says so.</p>
 <div class="tablewrap"><table>
 <thead>
 <tr><th>Modal</th><th>Non-modal</th><th>Command</th><th>What it does</th></tr>
@@ -1185,9 +1196,9 @@ tabs, form feeds, spaces, line ends) are strong, and the finding names and
 counts the kinds.</p>
 <p>Strength: Strong for 16 octets or more after the last <code>%%EOF</code> that are not
 shaped as a printing system's banner or printer job lines, for another file
-there (<code>%PDF-</code>), for 64 octets or more of white space mixing its kinds, and for a
-kilobyte of white space. Worth a look for PDF objects with no <code>%%EOF</code> after them
-(a later save cut short leaves them too), a few octets, printer job lines,
+there (<code>%PDF-</code>), for 64 octets or more of white space mixing its kinds, and for
+a kilobyte of white space. Worth a look for PDF objects with no <code>%%EOF</code> after
+them (a later save cut short leaves them too), a few octets, printer job lines,
 padding of one octet repeated, less white space than that, and octets before
 <code>%PDF-</code>. For the record for a banner.</p>
 <p>Runs on: a PDF.</p>
@@ -1389,8 +1400,8 @@ moves the text on only to kern a pair or spread the spaces; a figure placed for
 other widths was set again with another font, or at the positions of the figures
 it replaced. Text in fonts that give no widths (the standard fonts written
 without them) and fonts placed unlike their widths all over the page are left
-out. On the honest run of 977 files (62 PDFs written by programs, 70 real
-documents, 845 honest scans) and 85 more born-digital PDFs (LibreOffice, LaTeX,
+out. On the first honest run, of 977 files (62 PDFs written by programs, 70 real
+documents, 845 honest scans), and 85 more born-digital PDFs (LibreOffice, LaTeX,
 Skia) none was named.</p>
 <p>A cell of a table set apart from its column is worth a look: a figure in a
 column of four or more (figures a size or more apart from the words beside them,
@@ -1557,7 +1568,7 @@ keeps, where that font sets 40 characters of the page or fewer, is worth a look
 too: a program that keeps a page's fonts keeps them all, and tools that write
 over a redaction do not embed. A run set apart from its line, or a line off an
 edge, that lies in running text or boilerplate is for the record too (chapter 6,
-Where a sign lies). On the honest run of 977 files, the files with such a
+Where a sign lies). On the first honest run, of 977 files, the files with such a
 finding worth a look came from 66 to 6; the samples made for these checks change
 one run or one line, and each keeps it.</p>
 <p>Text never seen (invisible, clipped, outside the page, in a layer that is off,
@@ -1737,16 +1748,17 @@ hand into a figure or a word about a pixel off. Of 100 characters pasted by hand
 them a pixel off or more; none of 20 pasted in place. On 1,001 honest pictures
 it named 662 of 173,216 words, about one in 260.</p>
 <p>A word off its line by its baseline alone, unlike its neighbours in no other
-way, is for the record when it lies more than 5 pixels off, its place and
-offset given: on honest scans such words came on most full pages (2,261 words
-on 320 of the 977 files of the honest run, the middle one 4.6 pixels off),
-headings, superscripts and figures of another size among them. Up to 5 pixels,
-as a word pasted by hand lies, it stays worth a look. A word off its line by its
-baseline and unlike in another way too, or a character set off its line, stays
-worth a look. So does a word unlike its neighbours both in how it looks and
-where it sits. A word unlike its neighbours that lies in running text or
-boilerplate, read from the page's text there, is for the record (chapter 6,
-Where a sign lies).</p>
+way, is for the record when it lies more than 5 pixels off, its place and offset
+given: on honest scans such words came on most full pages (2,261 words on 320 of
+the 977 files of the first honest run, the middle one 4.6 pixels off), headings,
+superscripts and figures of another size among them. Up to 5 pixels, as a word
+pasted by hand lies, it stays worth a look. A word off its line by its baseline
+and unlike in another way too, or a character set off its line, stays worth a
+look. So does a word unlike its neighbours both in how it looks and where it
+sits; a character counts there as a way its word sits only up to 5 pixels off
+its line, as one pasted by hand lies. A word unlike its neighbours that lies in
+running text or boilerplate, read from the page's text there, is for the record
+(chapter 6, Where a sign lies).</p>
 <p>A band of lines too crooked to part, as a page photographed leaves them, is
 read in pieces across, each piece a line of its own, and its words have no
 neighbours on their line: a quarter of the words of the honest files measured.
@@ -2004,15 +2016,18 @@ within 12 pixels. One is a copy: a character there is nearer a character
 elsewhere on the page than prints of one character are, its twin away from every
 such region and off the region's rows, both with the grain of the scan, as a
 figure copied from the scanned text has its source. The other is a word there
-that holds a character off its line. Software that stamps a page after it was
-saved (a received stamp, a PAID mark, a page number, a Bates number, a fax
-header) leaves regions that lack the traces too, and draws each figure the same
-every time: on 114 honest pages stamped so, 53 held such a region and 23 of them
-a copy at it. But a stamp's twins stand in the stamp, within the regions or on
-their rows, and its characters on one line as they were drawn: none of the 114
-drew the strong sign, and none of the other honest files measured holds a region
-with either sign at it. Eight pasted places of the hand set are strong by it.
-The finding says which of the two backs each region.</p>
+that holds a character off its line by 5 pixels or fewer
+(<strong>baseline-alone-most</strong>), as a character pasted by hand lies; one further off is
+most often a letter of another line or a superscript read as the character's
+foot. Software that stamps a page after it was saved (a received stamp, a PAID
+mark, a page number, a Bates number, a fax header) leaves regions that lack the
+traces too, and draws each figure the same every time: on 114 honest pages
+stamped so, 53 held such a region and 23 of them a copy at it. But a stamp's
+twins stand in the stamp, within the regions or on their rows, and its
+characters on one line as they were drawn: none of the 114 drew the strong sign,
+and none of the other honest files measured holds a region with either sign at
+it. Seven pasted places of the hand set are strong by it. The finding says which
+of the two backs each region.</p>
 <p>A JPEG saved a second time at the same quality leaves no trace of the first
 save: decoded and saved again at the same steps its blocks come back as they
 were, those laid in between and the rest alike (none of either changes, on the
@@ -2093,7 +2108,10 @@ paper. A file written anew as a single save, as a program collecting garbage
 writes it, keeps no earlier picture at all, and nothing can be compared. An
 edit under grain of 25 grey levels or more added all over the page is not
 found: the grain stands as far as the edit does.</p>
-<p>Strength: Worth a look. Never strong for the regions a later save changed.</p>
+<p>Strength: Strong for a region lacking the page's JPEG traces where a character
+of a group of copies or a character off its line stands in it. Worth a look
+otherwise, and for paper painted over. Never strong for the regions a later save
+changed.</p>
 <p>Runs on: a PDF or a picture file. Not run when: no scanned pages.</p>
 <h3 id="07-what-palimpsest-looks-for--paper-copied-over-paper"><span class="num">7.4.10</span> Paper copied over paper</h3>
 <p>A clone stamp or a content-aware fill removes a word by copying paper from
@@ -2422,12 +2440,13 @@ longer than the 64 KB of a string the reader keeps, as long-term validation data
 can be, or which hold more than 64 signed attributes: it is said to be not read
 because it is large. The signature value itself is not verified against the
 signer's key, so a digest written anew into <code>/Contents</code> together with the change
-is not caught here. A file signed and then saved again after it keeps its signed
-octets as they were, and they still meet the digest. A <code>/ByteRange</code> that stops
-short, leaves out more than its value, or covers another save than its own means
-the signature does not vouch for its whole revision. Some signing programs leave
-out only the hex digits of <code>/Contents</code>, not its brackets; that is its value too.
-A save after a signature that changes what a page draws, a page, the page tree
+is not caught here.</p>
+<p>A file signed and then saved again after it keeps its signed octets as they
+were, and they still meet the digest. A <code>/ByteRange</code> that stops short, leaves
+out more than its value, or covers another save than its own means the signature
+does not vouch for its whole revision. Some signing programs leave out only the
+hex digits of <code>/Contents</code>, not its brackets; that is its value too.</p>
+<p>A save after a signature that changes what a page draws, a page, the page tree
 (a node is known by the pages under it, written with <code>/Type</code> or not) or the
 catalogue (the trailer's <code>/Root</code>) is strong: the signature does not vouch for
 what is shown. What a later save changes is judged by what uses it: annotations,
@@ -2456,8 +2475,8 @@ directly, by reference, or as a real such as 2.0) that a later save shows, and
 so is form filling or signing a certification does not allow. A page written
 again with its keys in another order, or with its boxes rounded by less than a
 hundredth of a point (MuPDF writes 595.303937007874 as 595.30398), is not
-changed by that: no change a reader could see fits under a hundredth of a point.
-A signature whose octets reach past the end of the file says the file was cut
+changed by that: no change a reader could see fits under a hundredth of a point.</p>
+<p>A signature whose octets reach past the end of the file says the file was cut
 short after it was signed, unless the gap its range leaves out is not where its
 <code>/Contents</code> lie in this file: then the range was made over another layout, and
 the file was written again, smaller, after it was signed, which is worth a look.
@@ -2468,31 +2487,38 @@ worth a look, as a change of line ends before the signing save moves it by one
 amount too. A signature may cover the white space after its <code>%%EOF</code> line, and
 its offsets may count from the <code>%PDF-</code> header when octets come before it, as
 signing programs differ there. A <code>/ByteRange</code> of only zeros is the value written
-before signing: the signature was never completed. A usage rights signature
-(<code>/UR3</code>), which a form's publisher writes so that a reader's program may save
-the form filled in, vouches for nothing the form shows: the publisher's later
-saves change forms so honestly, and changes after it, its digest not met among
-them, are for the record. A program that writes such a form anew (pdftk filling
-it in, qpdf, a file joined to another) moves every object and keeps the
-<code>/ByteRange</code> as it was, so the range fits nothing in the file: it leaves out no
-<code>/Contents</code> and ends where no save ends. That is for the record too, for the
-signature the catalogue's <code>/Perms</code> names as its usage rights (<code>/UR3</code> or <code>/UR</code>)
-and no form field holds. A signature that only says of itself that it is usage
-rights is judged as an approval signature here: a forger can write that into any
-signature. A usage rights range that leaves out its own <code>/Contents</code> and stops
-short was made over the file as it lies, and stays strong. A shadow attack is an
-object in the signed octets that the signed document does not use, brought into
-use by a later save (hide, replace, hide and replace).</p>
+before signing: the signature was never completed. Signing programs write a
+<code>/ByteRange</code> of two pairs, four integers (each may be given by reference); one
+of more pairs, or of numbers that are not integers, cannot be read here. Such a
+range is set beside neither the file's saves nor the signature's digest, so a
+range of three pairs passes every check unmade and the signature vouches for
+nothing that can be trusted; that is worth a look, as a signing program may
+write more pairs honestly.</p>
+<p>A usage rights signature (<code>/UR3</code>), which a form's publisher writes so that a
+reader's program may save the form filled in, vouches for nothing the form
+shows: the publisher's later saves change forms so honestly, and changes after
+it, its digest not met among them, are for the record. A program that writes
+such a form anew (pdftk filling it in, qpdf, a file joined to another) moves
+every object and keeps the <code>/ByteRange</code> as it was, so the range fits nothing in
+the file: it leaves out no <code>/Contents</code> and ends where no save ends. That is for
+the record too, for the signature the catalogue's <code>/Perms</code> names as its usage
+rights (<code>/UR3</code> or <code>/UR</code>) and no form field holds. A signature that only says of
+itself that it is usage rights is judged as an approval signature here: a forger
+can write that into any signature. A usage rights range that leaves out its own
+<code>/Contents</code> and stops short was made over the file as it lies, and stays strong.</p>
+<p>A shadow attack is an object in the signed octets that the signed document does
+not use, brought into use by a later save (hide, replace, hide and replace).</p>
 <p>Strength: Strong for octets changed in place, not meeting the digest their
 signature signed while its <code>/ByteRange</code> fits the file; for a <code>/ByteRange</code> that
-is unreadable, leaves out more than the signature's value, stops short or covers
-another save, unless the file shows it was written again whole; for a later save
+leaves out more than the signature's value, stops short or covers another save,
+unless the file shows it was written again whole; for a later save
 that changes what a page draws, fills a form its permissions do not allow, or
 changes annotations under /P 1; and for a shadow attack. Worth a look for a
 signed file that shows it was written again whole, its digest not met or its
 range made over another layout, for changes after a signature that its
 permissions allow, for annotations /P 2 does not allow, for a signature reaching
-past the end of a file cut short, and for one never completed. For the record
+past the end of a file cut short, for one never completed, and for a
+<code>/ByteRange</code> that cannot be read here. For the record
 for the signatures themselves, for a digest met or not checked, for changes
 after a usage rights signature, and for a usage rights signature made over
 another layout of the file.</p>
@@ -2810,13 +2836,13 @@ whole number of octets, or words such as <code>512M</code>, <code>1.5G</code> or
 <tr><th>Setting</th><th>Default</th><th>Values</th><th>What it changes</th></tr>
 </thead>
 <tbody>
-<tr><td><code>*palimpsest-largest-file*</code></td><td><code>536870912</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most octets a PDF may have to be examined.</td></tr>
-<tr><td><code>*palimpsest-largest-stream*</code></td><td><code>67108864</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most octets one stream of a PDF may decode to, and a page's content streams together.</td></tr>
-<tr><td><code>*palimpsest-most-decoded*</code></td><td><code>8589934592</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most octets of streams decoded and of page content read while one PDF is examined, all together.</td></tr>
+<tr><td><code>*palimpsest-largest-file*</code></td><td><code>536870912</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most octets a PDF may have to be examined.</td></tr>
+<tr><td><code>*palimpsest-largest-stream*</code></td><td><code>67108864</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most octets one stream of a PDF may decode to, and a page's content streams together.</td></tr>
+<tr><td><code>*palimpsest-most-decoded*</code></td><td><code>8589934592</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most octets of streams decoded and of page content read while one PDF is examined, all together.</td></tr>
 <tr><td><code>*palimpsest-most-objects*</code></td><td><code>1000000</code></td><td>a whole number, 1 or more</td><td>The most objects of a PDF read, and the most entries one cross-reference section may list.</td></tr>
 <tr><td><code>*palimpsest-most-revisions*</code></td><td><code>500</code></td><td>a whole number, 1 or more</td><td>The most saves (revisions) of a PDF taken apart.</td></tr>
-<tr><td><code>*palimpsest-largest-written*</code></td><td><code>2147483648</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most octets the revisions of one PDF, each written out as a PDF of its own, may take together.</td></tr>
-<tr><td><code>*palimpsest-largest-shown*</code></td><td><code>1048576</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most octets of an object's stream shown by C-c o.</td></tr>
+<tr><td><code>*palimpsest-largest-written*</code></td><td><code>2147483648</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most octets the revisions of one PDF, each written out as a PDF of its own, may take together.</td></tr>
+<tr><td><code>*palimpsest-largest-shown*</code></td><td><code>1048576</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most octets of an object's stream shown by C-c o.</td></tr>
 <tr><td><code>*palimpsest-scan-pixels*</code></td><td><code>60000000</code></td><td>a whole number, 1 or more</td><td>The most pixels a picture may have for its words to be measured.</td></tr>
 <tr><td><code>*palimpsest-seconds*</code></td><td><code>3600</code></td><td>a number of seconds, 1 or more, or a time in words such as 500ms, 90s, 30m or 2h, at most a hundred years</td><td>The most seconds the work on one file may take: examining it, showing one of its objects, drawing a copy of it, or reading it to set beside others.</td></tr>
 </tbody></table></div>
@@ -2841,11 +2867,11 @@ home directory, no network and none of your other files. The pictures it turns
 into pixels are decoded there as well, each by a program held to its own files.
 It sends back the report's words, its links and the files it wrote, and the
 editor builds the report from those. Nothing it sends back is run.</p>
-<p>Each of these Tuatara may take 1 GB of memory and three times
-<code>*palimpsest-largest-file*</code> besides, 2.5 GB by default, and may run for
+<p>Each of these Tuatara may take 1 GiB of memory and three times
+<code>*palimpsest-largest-file*</code> besides, 2.5 GiB by default, and may run for
 <code>*palimpsest-seconds*</code>, an hour by default. A file that needs more is stopped
 there, and the editor carries on. Its report then says, under <code>Stopped</code>, for
-example <code>The check of letter.pdf stopped: it needed more than 2,560 MB of
+example <code>The check of letter.pdf stopped: it needed more than 2.5 GiB of
 memory</code>, or that it took more than the seconds given. What was found before it
 stopped is not kept. For an object shown or a copy drawn, the message says the
 same. Raise <code>*palimpsest-largest-file*</code> or <code>*palimpsest-seconds*</code> to give a
@@ -2853,8 +2879,7 @@ large file more room, and close the report and examine the file again.</p>
 <h2 id="09-settings-and-limits--fixed-limits"><span class="num">9.3</span> Fixed limits</h2>
 <p>These are not settings:</p>
 <ul>
-<li>at most 5,000,000 cross-reference entries in all the sections of one file, and
-  1,000,000 from one section;</li>
+<li>at most 5,000,000 cross-reference entries in all the sections of one file;</li>
 <li>references followed 64 deep, the page tree read 64 deep, a node met twice
   passed over; a form's fields read 32 deep and 10,000 at most;</li>
 <li>forms drawn within forms followed 8 deep;</li>
@@ -2865,11 +2890,11 @@ large file more room, and close the report and examine the file again.</p>
 <li>a cross-reference section not where <code>startxref</code> says is looked for up to 64
   octets either side;</li>
 <li>at most 64 cross-reference sections followed by <code>/Prev</code>;</li>
-<li>at most 100,000 <code>%%EOF</code> lines outside streams read, 500 saves taken apart
-  (<code>*palimpsest-most-revisions*</code>), the saves after the 499th read as one, the
-  file as it is now (a signature over one of those saves is put on record, as
-  the saves after it cannot be compared), and 5 saves inferred within streams
-  compared with the save holding them;</li>
+<li>at most 100,000 <code>%%EOF</code> lines outside streams read, and 5 saves inferred
+  within streams compared with the save holding them (past
+  <code>*palimpsest-most-revisions*</code> saves, a setting, the last saves are read as
+  one, the file as it is now; a signature over one of those saves is put on
+  record, as the saves after it cannot be compared);</li>
 <li>at most 12 known-genuine files set beside the examined file, their habits
   read from their first 3 pages; figures set against each other across the
   first 50 pages of a document;</li>
@@ -3081,7 +3106,7 @@ large file more room, and close the report and examine the file again.</p>
 </ol>
 </div>
 <h2 id="09-settings-and-limits--what-palimpsest-cannot-see"><span class="num">9.6</span> What palimpsest cannot see</h2>
-<p>Palimpsest reads what a file holds. A change that leaves nothing in the file
+<p>palimpsest reads what a file holds. A change that leaves nothing in the file
 cannot be found, and a careful forger leaves little. These figures come from
 87 forged documents made by another hand with other tools, at five levels of
 care, each beside the honest document it was made from, and 18 honest copies
@@ -3179,13 +3204,13 @@ settings and commands are in chapters 21 and 22 of its manual.</p>
 <tr><th>Setting</th><th>Default</th><th>Values</th><th>What it changes</th></tr>
 </thead>
 <tbody>
-<tr><td><code>*palimpsest-largest-file*</code></td><td><code>536870912</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most octets a PDF may have to be examined.</td></tr>
-<tr><td><code>*palimpsest-largest-shown*</code></td><td><code>1048576</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most octets of an object's stream shown by C-c o.</td></tr>
-<tr><td><code>*palimpsest-largest-stream*</code></td><td><code>67108864</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most octets one stream of a PDF may decode to, and a page's content streams together.</td></tr>
-<tr><td><code>*palimpsest-largest-written*</code></td><td><code>2147483648</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most octets the revisions of one PDF, each written out as a PDF of its own, may take together.</td></tr>
+<tr><td><code>*palimpsest-largest-file*</code></td><td><code>536870912</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most octets a PDF may have to be examined.</td></tr>
+<tr><td><code>*palimpsest-largest-shown*</code></td><td><code>1048576</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most octets of an object's stream shown by C-c o.</td></tr>
+<tr><td><code>*palimpsest-largest-stream*</code></td><td><code>67108864</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most octets one stream of a PDF may decode to, and a page's content streams together.</td></tr>
+<tr><td><code>*palimpsest-largest-written*</code></td><td><code>2147483648</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most octets the revisions of one PDF, each written out as a PDF of its own, may take together.</td></tr>
 <tr><td><code>*palimpsest-look-colour*</code></td><td><code>&quot;#1a4ce6&quot;</code></td><td>text, or a keyword, or a whole number from 0 to 255</td><td>The colour a sign worth a look is framed in on a drawn scanned picture.</td></tr>
 <tr><td><code>*palimpsest-look-line*</code></td><td><code>:dashed</code></td><td>:whole, :dashed, :dotted</td><td>How the frame of a sign worth a look is drawn on a drawn scanned picture.</td></tr>
-<tr><td><code>*palimpsest-most-decoded*</code></td><td><code>8589934592</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), at most 4E</td><td>The most octets of streams decoded and of page content read while one PDF is examined, all together.</td></tr>
+<tr><td><code>*palimpsest-most-decoded*</code></td><td><code>8589934592</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most octets of streams decoded and of page content read while one PDF is examined, all together.</td></tr>
 <tr><td><code>*palimpsest-most-objects*</code></td><td><code>1000000</code></td><td>a whole number, 1 or more</td><td>The most objects of a PDF read, and the most entries one cross-reference section may list.</td></tr>
 <tr><td><code>*palimpsest-most-revisions*</code></td><td><code>500</code></td><td>a whole number, 1 or more</td><td>The most saves (revisions) of a PDF taken apart.</td></tr>
 <tr><td><code>*palimpsest-not-judged-colour*</code></td><td><code>&quot;#007326&quot;</code></td><td>text, or a keyword, or a whole number from 0 to 255</td><td>The colour a character not judged is framed in on a drawn scanned picture.</td></tr>

@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>palimpsest Manual</strong>
-<small>for Tuatara 0.90.52 and later</small>
+<small>for Tuatara 0.90.65 and later</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -132,9 +132,9 @@ tabs, form feeds, spaces, line ends) are strong, and the finding names and
 counts the kinds.</p>
 <p>Strength: Strong for 16 octets or more after the last <code>%%EOF</code> that are not
 shaped as a printing system's banner or printer job lines, for another file
-there (<code>%PDF-</code>), for 64 octets or more of white space mixing its kinds, and for a
-kilobyte of white space. Worth a look for PDF objects with no <code>%%EOF</code> after them
-(a later save cut short leaves them too), a few octets, printer job lines,
+there (<code>%PDF-</code>), for 64 octets or more of white space mixing its kinds, and for
+a kilobyte of white space. Worth a look for PDF objects with no <code>%%EOF</code> after
+them (a later save cut short leaves them too), a few octets, printer job lines,
 padding of one octet repeated, less white space than that, and octets before
 <code>%PDF-</code>. For the record for a banner.</p>
 <p>Runs on: a PDF.</p>
@@ -336,8 +336,8 @@ moves the text on only to kern a pair or spread the spaces; a figure placed for
 other widths was set again with another font, or at the positions of the figures
 it replaced. Text in fonts that give no widths (the standard fonts written
 without them) and fonts placed unlike their widths all over the page are left
-out. On the honest run of 977 files (62 PDFs written by programs, 70 real
-documents, 845 honest scans) and 85 more born-digital PDFs (LibreOffice, LaTeX,
+out. On the first honest run, of 977 files (62 PDFs written by programs, 70 real
+documents, 845 honest scans), and 85 more born-digital PDFs (LibreOffice, LaTeX,
 Skia) none was named.</p>
 <p>A cell of a table set apart from its column is worth a look: a figure in a
 column of four or more (figures a size or more apart from the words beside them,
@@ -504,7 +504,7 @@ keeps, where that font sets 40 characters of the page or fewer, is worth a look
 too: a program that keeps a page's fonts keeps them all, and tools that write
 over a redaction do not embed. A run set apart from its line, or a line off an
 edge, that lies in running text or boilerplate is for the record too (chapter 6,
-Where a sign lies). On the honest run of 977 files, the files with such a
+Where a sign lies). On the first honest run, of 977 files, the files with such a
 finding worth a look came from 66 to 6; the samples made for these checks change
 one run or one line, and each keeps it.</p>
 <p>Text never seen (invisible, clipped, outside the page, in a layer that is off,
@@ -684,16 +684,17 @@ hand into a figure or a word about a pixel off. Of 100 characters pasted by hand
 them a pixel off or more; none of 20 pasted in place. On 1,001 honest pictures
 it named 662 of 173,216 words, about one in 260.</p>
 <p>A word off its line by its baseline alone, unlike its neighbours in no other
-way, is for the record when it lies more than 5 pixels off, its place and
-offset given: on honest scans such words came on most full pages (2,261 words
-on 320 of the 977 files of the honest run, the middle one 4.6 pixels off),
-headings, superscripts and figures of another size among them. Up to 5 pixels,
-as a word pasted by hand lies, it stays worth a look. A word off its line by its
-baseline and unlike in another way too, or a character set off its line, stays
-worth a look. So does a word unlike its neighbours both in how it looks and
-where it sits. A word unlike its neighbours that lies in running text or
-boilerplate, read from the page's text there, is for the record (chapter 6,
-Where a sign lies).</p>
+way, is for the record when it lies more than 5 pixels off, its place and offset
+given: on honest scans such words came on most full pages (2,261 words on 320 of
+the 977 files of the first honest run, the middle one 4.6 pixels off), headings,
+superscripts and figures of another size among them. Up to 5 pixels, as a word
+pasted by hand lies, it stays worth a look. A word off its line by its baseline
+and unlike in another way too, or a character set off its line, stays worth a
+look. So does a word unlike its neighbours both in how it looks and where it
+sits; a character counts there as a way its word sits only up to 5 pixels off
+its line, as one pasted by hand lies. A word unlike its neighbours that lies in
+running text or boilerplate, read from the page's text there, is for the record
+(chapter 6, Where a sign lies).</p>
 <p>A band of lines too crooked to part, as a page photographed leaves them, is
 read in pieces across, each piece a line of its own, and its words have no
 neighbours on their line: a quarter of the words of the honest files measured.
@@ -951,15 +952,18 @@ within 12 pixels. One is a copy: a character there is nearer a character
 elsewhere on the page than prints of one character are, its twin away from every
 such region and off the region's rows, both with the grain of the scan, as a
 figure copied from the scanned text has its source. The other is a word there
-that holds a character off its line. Software that stamps a page after it was
-saved (a received stamp, a PAID mark, a page number, a Bates number, a fax
-header) leaves regions that lack the traces too, and draws each figure the same
-every time: on 114 honest pages stamped so, 53 held such a region and 23 of them
-a copy at it. But a stamp's twins stand in the stamp, within the regions or on
-their rows, and its characters on one line as they were drawn: none of the 114
-drew the strong sign, and none of the other honest files measured holds a region
-with either sign at it. Eight pasted places of the hand set are strong by it.
-The finding says which of the two backs each region.</p>
+that holds a character off its line by 5 pixels or fewer
+(<strong>baseline-alone-most</strong>), as a character pasted by hand lies; one further off is
+most often a letter of another line or a superscript read as the character's
+foot. Software that stamps a page after it was saved (a received stamp, a PAID
+mark, a page number, a Bates number, a fax header) leaves regions that lack the
+traces too, and draws each figure the same every time: on 114 honest pages
+stamped so, 53 held such a region and 23 of them a copy at it. But a stamp's
+twins stand in the stamp, within the regions or on their rows, and its
+characters on one line as they were drawn: none of the 114 drew the strong sign,
+and none of the other honest files measured holds a region with either sign at
+it. Seven pasted places of the hand set are strong by it. The finding says which
+of the two backs each region.</p>
 <p>A JPEG saved a second time at the same quality leaves no trace of the first
 save: decoded and saved again at the same steps its blocks come back as they
 were, those laid in between and the rest alike (none of either changes, on the
@@ -1040,7 +1044,10 @@ paper. A file written anew as a single save, as a program collecting garbage
 writes it, keeps no earlier picture at all, and nothing can be compared. An
 edit under grain of 25 grey levels or more added all over the page is not
 found: the grain stands as far as the edit does.</p>
-<p>Strength: Worth a look. Never strong for the regions a later save changed.</p>
+<p>Strength: Strong for a region lacking the page's JPEG traces where a character
+of a group of copies or a character off its line stands in it. Worth a look
+otherwise, and for paper painted over. Never strong for the regions a later save
+changed.</p>
 <p>Runs on: a PDF or a picture file. Not run when: no scanned pages.</p>
 <h3 id="paper-copied-over-paper"><span class="num">7.4.10</span> Paper copied over paper</h3>
 <p>A clone stamp or a content-aware fill removes a word by copying paper from
@@ -1369,12 +1376,13 @@ longer than the 64 KB of a string the reader keeps, as long-term validation data
 can be, or which hold more than 64 signed attributes: it is said to be not read
 because it is large. The signature value itself is not verified against the
 signer's key, so a digest written anew into <code>/Contents</code> together with the change
-is not caught here. A file signed and then saved again after it keeps its signed
-octets as they were, and they still meet the digest. A <code>/ByteRange</code> that stops
-short, leaves out more than its value, or covers another save than its own means
-the signature does not vouch for its whole revision. Some signing programs leave
-out only the hex digits of <code>/Contents</code>, not its brackets; that is its value too.
-A save after a signature that changes what a page draws, a page, the page tree
+is not caught here.</p>
+<p>A file signed and then saved again after it keeps its signed octets as they
+were, and they still meet the digest. A <code>/ByteRange</code> that stops short, leaves
+out more than its value, or covers another save than its own means the signature
+does not vouch for its whole revision. Some signing programs leave out only the
+hex digits of <code>/Contents</code>, not its brackets; that is its value too.</p>
+<p>A save after a signature that changes what a page draws, a page, the page tree
 (a node is known by the pages under it, written with <code>/Type</code> or not) or the
 catalogue (the trailer's <code>/Root</code>) is strong: the signature does not vouch for
 what is shown. What a later save changes is judged by what uses it: annotations,
@@ -1403,8 +1411,8 @@ directly, by reference, or as a real such as 2.0) that a later save shows, and
 so is form filling or signing a certification does not allow. A page written
 again with its keys in another order, or with its boxes rounded by less than a
 hundredth of a point (MuPDF writes 595.303937007874 as 595.30398), is not
-changed by that: no change a reader could see fits under a hundredth of a point.
-A signature whose octets reach past the end of the file says the file was cut
+changed by that: no change a reader could see fits under a hundredth of a point.</p>
+<p>A signature whose octets reach past the end of the file says the file was cut
 short after it was signed, unless the gap its range leaves out is not where its
 <code>/Contents</code> lie in this file: then the range was made over another layout, and
 the file was written again, smaller, after it was signed, which is worth a look.
@@ -1415,31 +1423,38 @@ worth a look, as a change of line ends before the signing save moves it by one
 amount too. A signature may cover the white space after its <code>%%EOF</code> line, and
 its offsets may count from the <code>%PDF-</code> header when octets come before it, as
 signing programs differ there. A <code>/ByteRange</code> of only zeros is the value written
-before signing: the signature was never completed. A usage rights signature
-(<code>/UR3</code>), which a form's publisher writes so that a reader's program may save
-the form filled in, vouches for nothing the form shows: the publisher's later
-saves change forms so honestly, and changes after it, its digest not met among
-them, are for the record. A program that writes such a form anew (pdftk filling
-it in, qpdf, a file joined to another) moves every object and keeps the
-<code>/ByteRange</code> as it was, so the range fits nothing in the file: it leaves out no
-<code>/Contents</code> and ends where no save ends. That is for the record too, for the
-signature the catalogue's <code>/Perms</code> names as its usage rights (<code>/UR3</code> or <code>/UR</code>)
-and no form field holds. A signature that only says of itself that it is usage
-rights is judged as an approval signature here: a forger can write that into any
-signature. A usage rights range that leaves out its own <code>/Contents</code> and stops
-short was made over the file as it lies, and stays strong. A shadow attack is an
-object in the signed octets that the signed document does not use, brought into
-use by a later save (hide, replace, hide and replace).</p>
+before signing: the signature was never completed. Signing programs write a
+<code>/ByteRange</code> of two pairs, four integers (each may be given by reference); one
+of more pairs, or of numbers that are not integers, cannot be read here. Such a
+range is set beside neither the file's saves nor the signature's digest, so a
+range of three pairs passes every check unmade and the signature vouches for
+nothing that can be trusted; that is worth a look, as a signing program may
+write more pairs honestly.</p>
+<p>A usage rights signature (<code>/UR3</code>), which a form's publisher writes so that a
+reader's program may save the form filled in, vouches for nothing the form
+shows: the publisher's later saves change forms so honestly, and changes after
+it, its digest not met among them, are for the record. A program that writes
+such a form anew (pdftk filling it in, qpdf, a file joined to another) moves
+every object and keeps the <code>/ByteRange</code> as it was, so the range fits nothing in
+the file: it leaves out no <code>/Contents</code> and ends where no save ends. That is for
+the record too, for the signature the catalogue's <code>/Perms</code> names as its usage
+rights (<code>/UR3</code> or <code>/UR</code>) and no form field holds. A signature that only says of
+itself that it is usage rights is judged as an approval signature here: a forger
+can write that into any signature. A usage rights range that leaves out its own
+<code>/Contents</code> and stops short was made over the file as it lies, and stays strong.</p>
+<p>A shadow attack is an object in the signed octets that the signed document does
+not use, brought into use by a later save (hide, replace, hide and replace).</p>
 <p>Strength: Strong for octets changed in place, not meeting the digest their
 signature signed while its <code>/ByteRange</code> fits the file; for a <code>/ByteRange</code> that
-is unreadable, leaves out more than the signature's value, stops short or covers
-another save, unless the file shows it was written again whole; for a later save
+leaves out more than the signature's value, stops short or covers another save,
+unless the file shows it was written again whole; for a later save
 that changes what a page draws, fills a form its permissions do not allow, or
 changes annotations under /P 1; and for a shadow attack. Worth a look for a
 signed file that shows it was written again whole, its digest not met or its
 range made over another layout, for changes after a signature that its
 permissions allow, for annotations /P 2 does not allow, for a signature reaching
-past the end of a file cut short, and for one never completed. For the record
+past the end of a file cut short, for one never completed, and for a
+<code>/ByteRange</code> that cannot be read here. For the record
 for the signatures themselves, for a digest met or not checked, for changes
 after a usage rights signature, and for a usage rights signature made over
 another layout of the file.</p>
