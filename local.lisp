@@ -1088,7 +1088,7 @@ captures differ: what one scan holds and the other lacks is no edit."
           for earlier = (format nil "the picture ~a drew~:[~; on the page then at its place, taken out by the ~
                                      later save~] (object ~d)"
                                 (revision-name before) by-place (mark-object old))
-          do (flet ((note (words &optional details)
+          do (flet ((record (words &optional details)
                       (push (found :record (format nil "~a ~a" named words)
                                    :rule rule :revision (revision-index written) :page page
                                    :objects (list (mark-object m) (mark-object old))
@@ -1098,15 +1098,15 @@ captures differ: what one scan holds and the other lacks is no edit."
                             out)))
                (when (and (eq outcome :regions) capture)
                  ;; two captures: what they differ by is told, for the record, and is not named as an edit
-                 (note (format nil "is another capture than ~a, as the same sheet scanned again, another sheet of ~
-                                    its form or a picture that no longer reads whole is: its ink lies moved and the ~
-                                    paper's grain is its own in each. ~[Beyond that the two differ nowhere~:;They ~
-                                    differ in ~:*~d region~:p beyond that, as a speck, the shadow of a fold or of ~
-                                    the sheet's edge, or a mark made between the scans leaves; an edit moved and ~
-                                    given new grain reads the same~]: for the record."
-                               earlier (length data))
-                       (loop for r in (subseq data 0 (min (length data) *trace-regions-most*))
-                             collect (trace-region-detail m r width height (format nil "beside ~a" earlier))))
+                 (record (format nil "is another capture than ~a, as the same sheet scanned again, another sheet of ~
+                                      its form or a picture that no longer reads whole is: its ink lies moved and the ~
+                                      paper's grain is its own in each. ~[Beyond that the two differ nowhere~:;They ~
+                                      differ in ~:*~d region~:p beyond that, as a speck, the shadow of a fold or of ~
+                                      the sheet's edge, or a mark made between the scans leaves; an edit moved and ~
+                                      given new grain reads the same~]: for the record."
+                                 earlier (length data))
+                         (loop for r in (subseq data 0 (min (length data) *trace-regions-most*))
+                               collect (trace-region-detail m r width height (format nil "beside ~a" earlier))))
                  (setf data '()))
                (ecase outcome
                  ;; a region already told against a later picture is the same change seen again
@@ -1121,23 +1121,23 @@ captures differ: what one scan holds and the other lacks is no edit."
                                         (format nil "~a, laid back ~{~d across and ~d down~}" earlier shift)))
                             kept)))
                   (when weak
-                    (note (format nil "holds ~d region~:p only just over what is typical of ~:[its~;their~] kind, ~
-                                       scattered over it beside ~a, as a coarse save or another exposure leaves; ~
-                                       marks laid on by hand read the same: not named, for the record."
-                                  (length weak) (rest weak) earlier)
-                          (loop for r in (subseq weak 0 (min (length weak) *trace-regions-most*))
-                                collect (trace-region-detail m r width height (format nil "beside ~a" earlier)))))
+                    (record (format nil "holds ~d region~:p only just over what is typical of ~:[its~;their~] kind, ~
+                                         scattered over it beside ~a, as a coarse save or another exposure leaves; ~
+                                         marks laid on by hand read the same: not named, for the record."
+                                    (length weak) (rest weak) earlier)
+                            (loop for r in (subseq weak 0 (min (length weak) *trace-regions-most*))
+                                  collect (trace-region-detail m r width height (format nil "beside ~a" earlier)))))
                   (when (plusp unjudged)
-                    (note (format nil "holds ~d tile~:p of ink, too few to tell what a save moved there: its ink ~
-                                       was not set beside ~a, its paper was."
-                                  unjudged earlier))))
-                 (:another (note (format nil "was not set beside ~a: its ink does not lie where that one's does, ~
-                                              as a page scanned again, moved far, turned or drawn anew does, or ~
-                                              a picture that no longer reads whole, and the two tell of no place."
-                                         earlier)))
-                 (:size (note (format nil "was not set beside ~a: that one is ~{~a by ~a~} pixels, this one ~d by ~d."
-                                      earlier data width height)))
-                 (:unread (note (format nil "was not set beside ~a: that one ~a." earlier data))))))
+                    (record (format nil "holds ~d tile~:p of ink, too few to tell what a save moved there: its ink ~
+                                         was not set beside ~a, its paper was."
+                                    unjudged earlier))))
+                 (:another (record (format nil "was not set beside ~a: its ink does not lie where that one's does, ~
+                                                as a page scanned again, moved far, turned or drawn anew does, or ~
+                                                a picture that no longer reads whole, and the two tell of no place."
+                                           earlier)))
+                 (:size (record (format nil "was not set beside ~a: that one is ~{~a by ~a~} pixels, this one ~d by ~d."
+                                        earlier data width height)))
+                 (:unread (record (format nil "was not set beside ~a: that one ~a." earlier data))))))
     (when kept
       (let* ((kept (sort kept #'> :key (lambda (entry) (trace-region-score (first entry)))))
              (listed (subseq kept 0 (min (length kept) *trace-regions-most*)))
@@ -1180,7 +1180,8 @@ it is one of a group of COPIES (COPIED-GLYPHS) with another character of
 SCAN's picture away from every one of REGIONS and off REGION's rows, both
 with grain of their own, as a figure copied from the scanned text to
 another place has its source; :CHARACTER when a word at it holds a
-character off its line (SCAN-PICTURE-ODD); else NIL. A stamp, a page
+character off its line no further than a pasted one lies
+\(NEAR-CHARACTER-WAY-P); else NIL. A stamp, a page
 number or a fax header that software drew on the page after it was saved
 lacks the traces too, and repeats its figures alike: but its twins stand
 in the stamp, within the regions or on their rows, and its characters
@@ -1205,7 +1206,7 @@ backing."
              :copy)
             ((some (lambda (odd)
                      (let ((word (car odd)))
-                       (and (find :character (cdr odd) :key #'first)
+                       (and (find-if #'near-character-way-p (cdr odd))
                             (box-at-region-p region (word-box-x0 word) (word-box-y0 word)
                                              (word-box-x1 word) (word-box-y1 word)))))
                    (scan-picture-odd scan))
@@ -1221,9 +1222,10 @@ in words.")
   (concatenate 'string " Here another sign stands at the same place: a character there is nearer a character "
                "elsewhere on the page than prints of one character are, its twin away from every such region and off "
                "its rows, both with the grain of the scan, as a figure copied from the scanned text has its source; or "
-               "a word there holds a character off its line. A stamp, a page number or a fax header drawn by software "
-               "repeats its figures within itself and sets them on one line, and drew neither on the honest pages "
-               "stamped so that were measured. Two measures apart from each other agree on the place: a strong sign.")
+               "a word there holds a character a few pixels off its line, as a pasted one lies. A stamp, a page "
+               "number or a fax header drawn by software repeats its figures within itself and sets them on one line, "
+               "and drew neither on the honest pages stamped so that were measured. Two measures apart from each other "
+               "agree on the place: a strong sign.")
   "What the rule of a region's finding says more when another sign backs it
 \(TRACE-BACKING).")
 
@@ -1297,8 +1299,9 @@ tables than the rest (STRIP-TABLE-FINDINGS)."
                                                                 in ~a, ~a"
                                                            page (- (trace-region-x1 first) (trace-region-x0 first))
                                                            (- (trace-region-y1 first) (trace-region-y0 first))
-                                                           (string-right-trim " " (subseq (at first) 0
-                                                                                          (position #\( (at first))))
+                                                           (let ((place (at first)))
+                                                             (string-right-trim " " (subseq place 0
+                                                                                            (position #\( place))))
                                                            (scan-named m :short t) shows))
                                                (and (eq strength :strong) (length regions)))
                                        :rule (if (eq strength :strong)

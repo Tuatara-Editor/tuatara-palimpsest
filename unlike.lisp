@@ -11,48 +11,6 @@
 
 ;;; Words unlike the rest
 
-(declaim (inline nth-least))
-(defun nth-least (values count k)
-  "The Kth least (from 0) of the first COUNT numbers of VALUES, a vector,
-found by setting them in order in place as far as it needs: VALUES's first
-COUNT are left in another order."
-  (declare (type vector values) (type fixnum count k))
-  (let ((low 0) (high (1- count)))
-    (declare (type fixnum low high))
-    (loop
-      (when (>= low high) (return (aref values k)))
-      (let ((pivot (aref values (ash (+ low high) -1))) (i low) (j high))
-        (declare (type fixnum i j))
-        (loop while (<= i j)
-              do (loop while (< (aref values i) pivot) do (incf i))
-                 (loop while (> (aref values j) pivot) do (decf j))
-                 (when (<= i j)
-                   (rotatef (aref values i) (aref values j))
-                   (incf i) (decf j)))
-        (cond ((<= k j) (setf high j))
-              ((>= k i) (setf low i))
-              (t (return (aref values k))))))))
-
-(defun median-of (values &key (even :upper))
-  "The middle of VALUES, a list of numbers: of an even count, the upper of
-the two middle ones, or with EVEN :mean, halfway between them; NIL for
-none."
-  (let ((count (length values)))
-    (declare (type fixnum count))
-    (flet ((middle (vector)
-             (declare (type simple-vector vector))
-             (let* ((k (floor count 2)) (upper (nth-least vector count k)))
-               (if (or (oddp count) (eq even :upper))
-                   upper
-                   ;; the lower middle is the greatest of those the selection left before the upper one
-                   (/ (+ upper (loop for i below k maximize (svref vector i))) 2)))))
-      (cond ((zerop count) nil)
-            ((<= count 4096)
-             (let ((vector (make-array count)))
-               (declare (dynamic-extent vector))
-               (middle (replace vector values))))
-            (t (middle (replace (make-array count) values)))))))
-
 (defparameter *scan-measures*
   '((:offset word-box-baseline 1.5 5 "a ~a baseline" "higher" "lower")
     (:turn word-box-slope 1.5 4 "turned ~a" "anticlockwise" "clockwise")
@@ -1713,7 +1671,8 @@ of its box passes a half."
             (loop for j from (+ h 1) downto 2
                   for here = (cover j)
                   when (>= here 0.5f0)
-                    return (- (+ (glyph-y0 glyph) (- j 2) 1) (/ (- 0.5f0 below) (max 0.001f0 (- here below))))
+                    ;; from the middle of row J, where it passes, toward the middle of the row under it
+                    return (- (+ (glyph-y0 glyph) (- j 2) 1.5f0) (/ (- 0.5f0 below) (max 0.001f0 (- here below))))
                   do (setf below here)))))))
 
 (defun straight-through (points)
@@ -2072,7 +2031,7 @@ many its ink holds, none of the measures of the page."
                   (when colours
                     ;; a mark too faint to be letters in a coloured ink is read by its darkest colour instead
                     (let* ((faint (remove-if-not (lambda (g) (word-box-faint (glyph-word g))) glyphs))
-                           (plain (set-difference glyphs faint))
+                           (plain (remove-if (lambda (g) (word-box-faint (glyph-word g))) glyphs))
                            (coloured (coloured-glyphs grey colours width height level skipped counts plain)))
                       (setf glyphs (append plain coloured (glyphs-outside faint coloured)))))
                   (dolist (g glyphs)
@@ -2224,7 +2183,9 @@ word's strokes."
 (defun characters-kept (scan counted)
   "How many characters the scanned pictures read so far keep, COUNTED
 before SCAN, once SCAN's are counted too: SCAN's characters let go when
-they would take them past *SCAN-CHARACTERS-IN-ALL*. As a second value, true
+they would take them past *SCAN-CHARACTERS-IN-ALL*. The characters let go
+stay counted, so every picture after the first let go is let go too, and the
+characters read are those of the pages before it. As a second value, true
 when they were let go."
   (let ((now (+ counted (length (scan-picture-glyphs scan)))))
     (if (> now *scan-characters-in-all*)
@@ -2234,7 +2195,8 @@ when they were let go."
 (defun marks-kept (scan counted)
   "How many pixels the marks of the scanned pictures read so far keep, COUNTED
 before SCAN, once SCAN's are counted too: SCAN's marks let go when they would
-take them past *MARKS-PIXELS-IN-ALL*, its marks then :LET-GO."
+take them past *MARKS-PIXELS-IN-ALL*, its marks then :LET-GO. The marks let
+go are not counted, so a later picture whose marks still fit keeps them."
   (let ((now (+ counted (let ((marks (scan-picture-marks scan)))
                           (if (listp marks) (loop for m in marks sum (length (ink-mark-pixels m))) 0)))))
     (if (> now *marks-pixels-in-all*)
@@ -2823,15 +2785,29 @@ have been drawn flat by a program, and is judged as any other."
 holding DETAIL (a SCAN-DETAIL): on a black and white picture
 \(BLACK-AND-WHITE-DETAIL-P) only how they are turned, and the words unlike
 in no other way left out. Its ink, edges and paper hold no grey to tell
-them by (*SCAN-LOOKS*), and where a word sits is read too roughly there:
-honest pages kept as fax at 200 dots an inch gave words a pixel or two off
-their lines in 7 of 13 documents."
+them by (*SCAN-LOOKS*), and where a word sits is read too roughly there."
   (if (black-and-white-detail-p detail)
       (loop for (word . ways) in odd
             for kept = (remove-if (lambda (way) (or (member (first way) *scan-looks*) (eq (first way) :offset)))
                                   ways)
             when kept collect (cons word kept))
       odd))
+
+(defparameter *baseline-alone-most* 5
+  "How far, in pixels, a word off its line by its baseline alone may lie and
+stay worth a look (BASELINE-ONLY-P), a word further off noted for the
+record, as headings and superscripts are; and how far a character may lie
+off its line and still count as a way its word sits (NEAR-CHARACTER-WAY-P).
+See doc/measures.org.")
+
+(defun near-character-way-p (way)
+  "True when WAY, (KEY OWN USUAL WORDS ...) as CHARACTERS-UNLIKE gives it, is
+a character off its line (:CHARACTER) by no more than *BASELINE-ALONE-MOST*
+pixels. A character pasted by hand lies a pixel or two off; one tens of
+pixels off is most often a letter of another line, a superscript or an
+accent read as its foot, and backs no other sign (TRACE-BACKING,
+LOOKS-AND-SITS-UNLIKE-P)."
+  (and (eq (first way) :character) (<= (abs (second way)) *baseline-alone-most*)))
 
 (defun looks-and-sits-unlike-p (ways &optional paper)
   "True when the WAYS ((KEY OWN USUAL WORDS)...) a word is unlike the rest
@@ -2843,7 +2819,8 @@ is not enough: a stamp, a form filled in or a line printed in another pass
 has another ink and sits apart for one cause; and narrow strokes read as
 softer edges and, within a word's box, as cleaner paper. Nor is a look
 told beside a word's row alone (ROWS-UNLIKE), which is a rougher measure
-than a line's."
+than a line's; nor a character further off its line than a pasted one lies
+\(NEAR-CHARACTER-WAY-P)."
   (and (some (lambda (w) (destructuring-bind (key own usual words &optional block beside glyph) w
                            (declare (ignore words beside glyph))
                            (and (not (eq block :row))
@@ -2851,4 +2828,7 @@ than a line's."
                                   (:edges (< own usual))
                                   (:noise (and paper (< own usual) (<= own (/ paper 2))))))))
              ways)
-       (some (lambda (w) (not (member (first w) *scan-looks*))) ways)))
+       (some (lambda (w) (if (eq (first w) :character)
+                             (near-character-way-p w)
+                             (not (member (first w) *scan-looks*))))
+             ways)))

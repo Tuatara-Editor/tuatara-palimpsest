@@ -131,10 +131,10 @@ for the record tell of none."
       (when (and (finding-method f) (not (eq (finding-strength f) :record)))
         (let ((entry (assoc (finding-method f) ways)))
           (if entry (push f (cdr entry)) (push (list (finding-method f) f) ways)))))
-    (sort (loop for (key . some) in ways
-                collect (append (method-of key) (list (reverse some))))
-          (lambda (a b) (or (> (second a) (second b))
-                            (and (= (second a) (second b)) (> (length (fifth a)) (length (fifth b)))))))))
+    (stable-sort (loop for (key . some) in ways
+                       collect (append (method-of key) (list (reverse some))))
+                 (lambda (a b) (or (> (second a) (second b))
+                                   (and (= (second a) (second b)) (> (length (fifth a)) (length (fifth b)))))))))
 
 (defun strong-way-p (way)
   "True when WAY (METHODS-FOUND) is shown by a strong sign, not only by signs worth a look."
@@ -415,13 +415,12 @@ many held more traits than were read, are said."
                           you to judge, not proof.~%"
                      (loop for (members) in groups sum (length members)) (length cases) (length alone)))
         (when (plusp left)
-          (put (format nil "Only the first ~:d fingerprints were read and grouped (*cases-prints-most*); ~:d more ~
-                            found were not.~%"
+          (put (format nil "Only the first ~:d fingerprints were read and grouped; ~:d more found were ~
+                            not.~%"
                        *cases-prints-most* left)
                :list-note))
         (when (plusp cut)
-          (put (format nil "~:d fingerprint~:p held more than ~:d traits; the rest were not read ~
-                            (*fingerprint-traits-most*).~%"
+          (put (format nil "~:d fingerprint~:p held more than ~:d traits; the rest were not read.~%"
                        cut *fingerprint-traits-most*)
                :list-note))
         (loop for (members shared) in cases for k from 1
@@ -471,17 +470,6 @@ and buttons, made in the background (SHOWN-TEXT)."
     (setf (buffer-point buffer) 0)
     (show-buffer buffer)))
 
-(defun start-directory-job (prompt make-job work name)
-  "Ask for a directory by PROMPT and work on it in the background: the job
-MAKE-JOB, called with the directory, makes, its work WORK, called with the
-job and the directory, in a thread named NAME. Nothing for no answer; a
-path that is no directory is said."
-  (let ((directory (read-directory-path prompt :note nil)))
-    (when directory
-      (if (not (eq (path-kind directory) :directory))
-          (message "~a is not a directory" (abbreviated-path directory))
-          (start-job-thread (funcall make-job directory) (lambda (job) (funcall work job directory)) :name name)))))
-
 (defmethod job-take-in ((job palimpsest-cases-job))
   "Show the groups of the fingerprints found, or say there were none."
   (let ((groups (palimpsest-cases-job-groups job)) (directory (palimpsest-cases-job-directory job)))
@@ -514,8 +502,14 @@ that share enough of their ways of editing and their tools (the programs
 named, the JPEG tables a scan was saved with, how later saves keep their
 cross-references) are put in one group, with what they share and how alike
 each two are. A sign that one hand or one kit made them, for you to judge.
-Read in the background."
-  (let ((buffer (current-buffer)))
-    (start-directory-job "Group the cases whose fingerprints are under directory: "
-                         (lambda (directory) (make-palimpsest-cases-job buffer directory))
-                         #'cases-work "tuatara palimpsest cases")))
+Read in the background. The directory is one on this machine: the
+directories under it are read too, which a directory on another machine is
+not read into copies with."
+  (let ((buffer (current-buffer))
+        (directory (read-directory-path "Group the cases whose fingerprints are under directory: " :note nil)))
+    (cond ((null directory))
+          ((not (eq (path-kind directory) :directory))
+           (message "~a is not a directory on this machine" (abbreviated-path directory)))
+          (t (start-job-thread (make-palimpsest-cases-job buffer directory)
+                               (lambda (job) (cases-work job directory))
+                               :name "tuatara palimpsest cases")))))

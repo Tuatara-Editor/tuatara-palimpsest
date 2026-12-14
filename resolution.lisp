@@ -27,16 +27,13 @@ hold the detail of a lower resolution: made larger, blurred, or scanned by
 a scanner whose optics are softer than its pixels. See doc/measures.org.")
 
 (defparameter *edge-resolution-spread* 1.9
-  "The widest middle width of the ink's edges, in pixels, of the honest pages
-scanned at the resolution of their pixels (1.9, on 206 of 209 pages scanned on
-flatbeds and office machines). A page whose edges are wider has the detail of a
-resolution from its pixels' times *EDGE-SHARPEST* over its edges' width to its
-pixels' times this over it. A page whose edges are narrower was scanned at the
-resolution of its pixels, or made larger from no less than its pixels' times
-*EDGE-SHARPEST* over its edges' width. On 257 honest pages made larger, smaller
-or larger again in the ways *EDGE-SCANNED-WIDEST* names, that held for the
-resolution they were made from on all but one, a page made twice as large by
-repeating its pixels, which REPEATED-PIXELS tells.")
+  "The widest middle width of the ink's edges, in pixels, of pages scanned at
+the resolution of their pixels. A page whose edges are wider has the detail
+of a resolution from its pixels' times *EDGE-SHARPEST* over its edges' width
+to its pixels' times this over it. A page whose edges are narrower was
+scanned at the resolution of its pixels, or made larger from no less than its
+pixels' times *EDGE-SHARPEST* over its edges' width; one made larger by
+repeating its pixels is told by REPEATED-PIXELS. See doc/measures.org.")
 
 (defparameter *edges-least* 1000
   "The fewest edges of ink a scanned page must have for the width of its edges

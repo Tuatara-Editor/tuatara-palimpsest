@@ -135,6 +135,24 @@ never as a picture; NIL when it is no JPEG or says nothing."
   '("/FreeText" "/Stamp" "/Square" "/Circle" "/Ink" "/Polygon" "/PolyLine" "/Line" "/Redact" "/Caret")
   "The kinds of annotation that can look like part of the page.")
 
+(defun annotation-flags (pdf revision annotation)
+  "The flags (/F) of the dictionary ANNOTATION as REVISION of PDF has them,
+as an integer: a reference followed, and a real with no fraction read as its
+integer, as readers do (2.0 is 2); 0 when it has none or they are no such
+number."
+  (let ((flags (dref pdf revision annotation "/F")))
+    (cond ((integerp flags) flags)
+          ((and (realp flags) (= flags (fround flags))) (round flags))
+          (t 0))))
+
+(defun hidden-flags-p (flags &key invisible)
+  "True when FLAGS, an annotation's flags as ANNOTATION-FLAGS reads them,
+hide it from view: its hidden bit (2) or its no-view bit (32) set, and with
+INVISIBLE its invisible bit (1) too, which hides an annotation of a kind the
+reader does not know. A negative is read as two's complement, as a reader
+taking /F as a 32-bit integer does: -2 has the hidden bit set."
+  (logtest flags (if invisible 35 34)))
+
 (defun annotation-lines (pdf revision page)
   "What is laid over PAGE in REVISION, a line for each annotation but a popup:
 its kind, what it says (a form field its name and value), its colours for a
@@ -151,14 +169,14 @@ set side by side, as their text is."
                          (stamp (name-text (pdf-get annot "/Name")))
                          (fill (let ((c (deref pdf revision (pdf-get annot "/IC"))))
                                  (and (consp c) (every #'realp c) c)))
-                         (flags (let ((f (pdf-get annot "/F"))) (if (integerp f) f 0))))
+                         (flags (annotation-flags pdf revision annot)))
                     (format nil "~a~@[ ~a~]~@[ field ~s~]~@[ = ~s~]~@[ ~s~]~@[, filled ~a~]~@[ at ~{~d,~d to ~
                                  ~d,~d~}~]~:[~;, hidden~]"
                             (name-text subtype) stamp field (and field (field-value pdf revision annot))
                             (and contents (shorten-string contents 100 :one-line t))
                             (and fill (= (length fill) 3) (colour-words fill))
                             (and box (mapcar #'round box))
-                            (plusp (logand flags (logior 1 2 32)))))))
+                            (hidden-flags-p flags :invisible t)))))
 
 (defun check-annotations (pdf revision)
   "Annotations that look like the page, added later, hidden, or marked for redaction and never applied."
@@ -167,7 +185,7 @@ set side by side, as their text is."
       (dolist (value (page-annots page))
         (guarding-item (out "an annotation of page ~d" (1+ (page-index page)))
           (let* ((annot (deref pdf revision value)) (number (pdf-ref-p value))
-                 (subtype (pdf-get annot "/Subtype")) (flags (let ((f (pdf-get annot "/F"))) (if (integerp f) f 0)))
+                 (subtype (pdf-get annot "/Subtype")) (flags (annotation-flags pdf revision annot))
                  (p (1+ (page-index page)))
                  (written (and number (written-in pdf revision number)))
                  (later (and written (plusp (revision-index written))))
@@ -200,7 +218,7 @@ set side by side, as their text is."
                            :objects (and number (list number))
                            :evidence evidence)
                     out))
-            (when (plusp (logand flags (logior 1 2 32)))
+            (when (hidden-flags-p flags :invisible t)
               (push (found :look (format nil "A~:[~;n~] ~@[~a ~]annotation on page ~d is hidden from view (its flags ~
                                               are ~d)."
                                          ;; the article as the next word wants it, the kind or "annotation"
@@ -496,7 +514,7 @@ program built on it (PAGES-WRITTEN-ANEW): worth a look, the pages named."
                                                               the maker's way" (pages-words others :ranges t)))))
                      :evidence (loop for number in (page-contents first-page) repeat 2
                                      append (object-evidence pdf revision number))
-                     :steps (list (format nil "Decode the content stream~p of page ~d (object~:*~*~p ~{~d~^, ~}) and ~
+                     :steps (list (format nil "Decode the content stream~p of page ~d (object~p ~{~d~^, ~}) and ~
                                                read the strings before Tj and TJ: (literal) and <hex>."
                                           (length (page-contents first-page)) (first numbers)
                                           (length (page-contents first-page)) (page-contents first-page))

@@ -109,15 +109,6 @@ corner, as wide as OLD's smaller side but no less than 10 and no more than
           (every (lambda (a b) (<= (abs (- a b)) *box-tolerance*))
                  new (list left (- top side) (+ left side) top)))))))
 
-(defun hidden-flags-p (flags)
-  "True when FLAGS, an annotation's /F as read, its reference followed, hides
-it: its hidden bit (2) or its no-view bit (32) set. A real with no fraction
-is read as its integer, as readers do (2.0 hides)."
-  ;; other reals hide nothing here; a negative is read as two's complement, as a reader taking /F as a 32-bit
-  ;; integer does, so -2 has the hidden bit set
-  (let ((flags (if (and (realp flags) (not (integerp flags)) (= flags (round flags))) (round flags) flags)))
-    (and (integerp flags) (logtest flags 34))))
-
 (defun first-appearance-numbers (pdf before after)
   "The notes on AFTER's pages that AFTER, a later save of PDF, gives an
 appearance (/AP) where BEFORE, the save before it, had them with none and
@@ -138,8 +129,8 @@ each number to that of its note. Kept for the save."
                        (not (name-p (pdf-get new "/Subtype") "/Widget"))
                        (dictionaries-alike-p old new (cons "/Rect" *first-appearance-keys*))
                        ;; a note hidden when certified and shown now is a change to what the page shows
-                       (not (and (hidden-flags-p (dref pdf before old "/F"))
-                                 (not (hidden-flags-p (dref pdf after new "/F")))))
+                       (not (and (hidden-flags-p (annotation-flags pdf before old))
+                                 (not (hidden-flags-p (annotation-flags pdf after new)))))
                        (or (pdf-values-alike-p (pdf-get old "/Rect") (pdf-get new "/Rect") *box-tolerance*)
                            (and (name-p (pdf-get new "/Subtype") "/Text")
                                 (icon-rect-p (pdf-get old "/Rect") (pdf-get new "/Rect")))))
@@ -222,10 +213,9 @@ nothing: its /Rect of no area, or its flags (/F) hiding it, and no
 appearance that draws, none or a normal appearance stream of white space
 alone, as a document time stamp's field is written."
   (let* ((rect (pdf-array-items (dref pdf revision widget "/Rect")))
-         (flags (dref pdf revision widget "/F"))
          (appearance (dref pdf revision widget "/AP"))
          (normal (and appearance (pdf-ref-p (pdf-get appearance "/N")))))
-    (and (or (and (integerp flags) (logtest flags 2))
+    (and (or (hidden-flags-p (annotation-flags pdf revision widget))
              (null rect)
              (and (= (length rect) 4) (every #'realp rect)
                   (or (= (first rect) (third rect)) (= (second rect) (fourth rect)))))
@@ -346,20 +336,14 @@ it is usage rights is not one."
     (and (null field) (pdf-dictionary-p perms)
          (or (eql (pdf-ref-p (pdf-get perms "/UR3")) number) (eql (pdf-ref-p (pdf-get perms "/UR")) number)))))
 
-(defun signed-octets (octets range base)
-  "The octets RANGE, a signature's /ByteRange of four integers counted from
-BASE, covers in OCTETS, its two parts joined into a new vector; NIL when
-they do not all lie within OCTETS. The copy takes memory and time in
-proportion to the octets covered, nearly the whole file: Tuatara's API sums
-one run of octets only (OCTETS-SHA256, OCTETS-MD5), so the two parts are
-joined to be summed as one."
+(defun signed-ranges (octets range base)
+  "The two runs of OCTETS, each (START . END), that RANGE, a signature's /ByteRange of four integers counted from
+BASE, covers; NIL when they do not all lie within OCTETS. OCTETS-SHA256 and OCTETS-MD5 sum them one after the other
+\(:RANGES), so nothing is copied."
   (destructuring-bind (from size at more) range
     (let ((first (+ base from)) (second (+ base at)) (n (length octets)))
       (when (and (<= 0 first) (<= 0 size) (<= (+ first size) n) (<= 0 second) (<= 0 more) (<= (+ second more) n))
-        (let ((joined (make-array (+ size more) :element-type '(unsigned-byte 8))))
-          (replace joined octets :start2 first :end2 (+ first size))
-          (replace joined octets :start1 size :start2 second :end2 (+ second more))
-          joined)))))
+        (list (cons first (+ first size)) (cons second (+ second more)))))))
 
 (defparameter *line-end-points-most* 10000
   "The most places, objects and cross-reference sections, LINE-ENDS-CHANGED
@@ -460,9 +444,9 @@ that length begin, each an octet lost or gained. Reads at most
   (let ((octets (pdf-octets pdf)) (tables '()) (starts '()) (count 0))
     (flet ((entry-at-p (at)
              (and (<= (+ at 18) (length octets))
-                  (loop for i from at below (+ at 10) always (digit-p (aref octets i)))
+                  (loop for i from at below (+ at 10) always (octet-digit-p (aref octets i)))
                   (= (aref octets (+ at 10)) 32)
-                  (loop for i from (+ at 11) below (+ at 16) always (digit-p (aref octets i)))
+                  (loop for i from (+ at 11) below (+ at 16) always (octet-digit-p (aref octets i)))
                   (= (aref octets (+ at 16)) 32)
                   (member (aref octets (+ at 17)) '(102 110)))))
       (loop for r across (pdf-revisions pdf)
@@ -593,11 +577,11 @@ words (REWRITE-SIGNS)."
                  "first is a change made under the signature.")
   "The rule a finding of a signed file written again whole gives.")
 
-(defun digest-finding (number revision signed contents subfilter range rights evidence steps
+(defun digest-finding (number revision octets signed contents subfilter range rights evidence steps
                        &key misfit rewritten signs)
   "The finding, of the save numbered REVISION from 0, of whether SIGNED, the
-octets the signature in object NUMBER covers by its /ByteRange RANGE
-\(SIGNED-OCTETS), sum to the digest it signed, which CONTENTS, the octets of
+runs of OCTETS the signature in object NUMBER covers by its /ByteRange RANGE
+\(SIGNED-RANGES), sum to the digest it signed, which CONTENTS, the octets of
 its /Contents, and SUBFILTER, its /SubFilter, give (SIGNED-DIGEST), as two
 values: the finding and :MET, :NOT-MET or NIL when it cannot be told.
 Strong when they do not sum to it: the octets were changed under the
@@ -636,7 +620,9 @@ the signature's own. Summing takes time in proportion to the octets."
                                     number (length digest) name (fourth algorithm))
                     :rule rule :revision revision :objects (list number) :evidence evidence :steps steps))
             (t
-             (let* ((sum (ecase (third algorithm) (:sha256 (octets-sha256 signed)) (:md5 (octets-md5 signed))))
+             (let* ((sum (ecase (third algorithm)
+                           (:sha256 (octets-sha256 octets :ranges signed))
+                           (:md5 (octets-md5 octets :ranges signed))))
                     (held (octets-hex digest))
                     (lines (append evidence (list (format nil "The octets covered, summed by ~a: ~a" name sum)
                                                   (format nil "The digest signed, ~a: ~a" how held))))
@@ -692,6 +678,144 @@ told, the dictionary kept in an object stream or its /Contents not found."
              (let ((inside (- (+ base (second range)) value)))
                (not (and (member inside '(0 1)) (= (- value-end (+ base (third range))) inside)))))))))
 
+(defun later-save-findings (pdf covered number rights permission)
+  "What the saves of PDF after COVERED, the save the signature in object
+NUMBER covers, change, as CHECK-SIGNATURES words it, newest first: judged
+by the certification's permission PERMISSION (NIL for an approval), for
+the record after a usage RIGHTS signature."
+  (let ((out '()))
+    (loop for k from (1+ (revision-index covered)) below (length (pdf-revisions pdf))
+          do (let* ((r (aref (pdf-revisions pdf) k))
+                    (kinds (time-stamp-carriers pdf r (save-change-kinds pdf r)))
+                    (content (remove :content kinds :key #'cdr :test-not #'eq))
+                    (annotations (remove :annotation kinds :key #'cdr :test-not #'eq))
+                    (forms (remove-if-not (lambda (kind) (member kind '(:form :signature)))
+                                          kinds :key #'cdr))
+                    (allowed-annotations (or (null permission) (>= permission 3)))
+                    (allowed-forms (or (null permission) (>= permission 2))))
+               (cond (content
+                      (push (found (if rights :record :strong)
+                                   (format nil "~@(~a~), after the ~:[~;usage rights ~]signature in ~
+                                                object ~d, changes what the document shows (object~p ~
+                                                ~{~d~^, ~}): ~:[the signature does not vouch for what ~
+                                                is shown~;usage rights let a reader's program save a ~
+                                                form filled in, and vouch for nothing it shows~]."
+                                           (revision-name r)
+                                           rights
+                                           number
+                                           (length content)
+                                           (mapcar #'car content)
+                                           rights)
+                                   :rule (concatenate 'string "Saves after a signature may add "
+                                                              "signatures, validation data, form "
+                                                              "values and annotations as its "
+                                                              "permissions allow; any other change "
+                                                              "alters what was signed.")
+                                   :revision k :objects (mapcar #'car content)
+                                   :details (loop for (n) in content
+                                                  repeat 20
+                                                  collect (format nil "object ~d~@[, ~a~]"
+                                                                  n
+                                                                  (role-words pdf r n)))
+                                   :evidence (loop for (n) in content
+                                                   repeat 10
+                                                   append (object-evidence pdf r n))
+                                   :method (unless rights :signature-bypassed))
+                            out))
+                     ((or (and annotations (not allowed-annotations))
+                          (and forms (not allowed-forms)))
+                      ;; annotations alone, which a viewer adds honestly, are worth a look but
+                      ;; where the certification allows no changes at all (/P 1)
+                      (let ((strong (or (and forms (not allowed-forms))
+                                        (and annotations (eql permission 1)))))
+                        (push (found (if strong :strong :look)
+                                     (format nil "~@(~a~), after the signature in object ~d, makes ~
+                                                  changes its permissions (/P ~a) do not allow~
+                                                  ~:[: it adds or changes annotations, as a viewer ~
+                                                  does when someone adds a note~;~]."
+                                             (revision-name r) number permission strong)
+                                     :rule (concatenate 'string "A certification signature's /P "
+                                                                "allows no changes but validation "
+                                                                "data and document time stamps (1), "
+                                                                "those, form filling and signing "
+                                                                "(2), or those and annotations (3).")
+                                     :revision k
+                                     :objects (mapcar #'car (append annotations forms))
+                                     :method (and strong :signature-bypassed))
+                              out)))
+                     (kinds
+                      ;; after usage rights, which vouch for nothing shown, for the record
+                      (push (found (if rights :record :look)
+                                   (format nil "~@(~a~), after the signature in object ~d, adds ~
+                                                or changes ~{~a~^, ~}." (revision-name r) number
+                                           (remove-duplicates
+                                             (mapcar (lambda (k)
+                                                       (ecase (cdr k)
+                                                         (:annotation "annotations")
+                                                         (:form "form values")
+                                                         (:signature "signatures")
+                                                         (:time-stamp "document time stamps")
+                                                         (:security "validation data")
+                                                         (:metadata "metadata")
+                                                         (:first-appearance
+                                                          (format nil "an appearance written for the ~
+                                                                       note in object ~d, which had ~
+                                                                       none"
+                                                                  (gethash (car k)
+                                                                           (first-appearance-numbers
+                                                                            pdf
+                                                                            (aref (pdf-revisions pdf)
+                                                                                  (1- (revision-index
+                                                                                       r)))
+                                                                            r))))
+                                                         (:unseen
+                                                          "objects no page draws")))
+                                                     kinds)
+                                             :test #'string=))
+                                   :rule (concatenate 'string "Changes after a signature are allowed "
+                                                              "when they are signatures, validation "
+                                                              "data, form values, annotations or "
+                                                              "metadata, and change nothing a page "
+                                                              "draws.")
+                                   :revision k :objects (mapcar #'car kinds))
+                            out)))))
+    out))
+
+(defun shadow-findings (pdf covered number rights)
+  "The shadow attack on the signature in object NUMBER of PDF, as a list of
+one finding or none: objects in COVERED, the save it covers, that the signed
+document does not use and a later save brings into use; for the record after
+a usage RIGHTS signature."
+  (let ((last (last-revision pdf)) (out '()))
+    (let ((signed-reach (revision-reach pdf covered)) (final-reach (revision-reach pdf last))
+          (shadows '()))
+      (maphash (lambda (n v) (declare (ignore v))
+                 (unless (gethash n signed-reach)
+                   (let ((w (written-in pdf last n)))
+                     (when (and w
+                                (<= (revision-index w) (revision-index covered))
+                                (not (structural-p pdf last n)))
+                       (push n shadows)))))
+               final-reach)
+      (when shadows
+        (setf shadows (sort shadows #'<))
+        (push (found (if rights :record :strong)
+                     (format nil "Object~p ~{~d~^, ~} ~:*~:*~[~;was~:;were~]~* hidden, unused, in the ~
+                                  part the ~:[~;usage rights ~]signature in object ~d covers, and ~
+                                  brought into use by a later save: ~:[a shadow attack~;as a shadow ~
+                                  attack does, though usage rights vouch for nothing shown~]."
+                             (length shadows) shadows rights number rights)
+                     :rule (concatenate 'string "An object in the signed octets that the signed "
+                                                "document never uses, but a later save does, lets "
+                                                "what was signed show something else.")
+                     :revision (revision-index last) :objects shadows
+                     :evidence (loop for n in shadows
+                                     repeat 10
+                                     append (object-evidence pdf last n))
+                     :method (unless rights :signature-bypassed))
+              out)))
+    out))
+
 (defun check-signatures (pdf)
   "Each signature: what it claims, whether its bytes cover its whole save,
 what later saves change, and objects hidden in the signed part brought into
@@ -700,7 +824,8 @@ use later."
     (dolist (signature (signatures pdf last))
       (guarding-item (out "the signature in object ~d" (first signature))
         (destructuring-bind (number dict field) signature
-          (let* ((range (pdf-array-items (dref pdf last dict "/ByteRange")))
+          (let* ((items (pdf-array-items (dref pdf last dict "/ByteRange")))
+                 (range (if (= (length items) 4) (mapcar (lambda (item) (deref pdf last item)) items) items))
                  (written (written-in pdf last number))
                  (read-end (and (= (length range) 4) (every #'integerp range) (+ (third range) (fourth range))))
                  (base (and read-end (signed-base pdf range)))
@@ -736,9 +861,12 @@ use later."
                                  (and reference 2)))
                  (evidence (append (object-evidence pdf last number)
                                    (key-evidence pdf last number "/ByteRange")))
-                 (steps (list (format nil "Read /ByteRange [~{~a~^ ~}] in object ~d: the octets from ~a for ~a, and ~
-                                           from ~a for ~a, are what was signed."
-                                      range number (first range) (second range) (third range) (fourth range)))))
+                 (steps (list (if read-end
+                                  (format nil "Read /ByteRange [~{~a~^ ~}] in object ~d: the octets from ~a for ~a, ~
+                                               and from ~a for ~a, are what was signed."
+                                          range number (first range) (second range) (third range) (fourth range))
+                                  (format nil "Read /ByteRange in object ~d: ~:d item~:p, not four integers."
+                                          number (length items))))))
             (push (found :record (format nil "~a signature~@[ in field ~s~] (object ~d)~@[ by ~a~]~@[, dated ~a~]~
                                               ~@[, for ~s~]~@[, ~a~]; its certificate is not judged here."
                                          (cond (reference "A certification") (rights "A usage rights")
@@ -754,22 +882,30 @@ use later."
                          :evidence evidence :steps steps)
                   out)
             (guarding-item (out "the digest of the signature in object ~d" number)
-              (let ((signed (and signed-end (notevery #'zerop range) (signed-octets octets range base))))
+              (let ((signed (and signed-end (notevery #'zerop range) (signed-ranges octets range base))))
                 (when signed
                   (multiple-value-bind (finding met)
-                      (digest-finding number (revision-index last) signed raw (dref pdf last dict "/SubFilter")
+                      (digest-finding number (revision-index last) octets signed raw (dref pdf last dict "/SubFilter")
                                       range permitted evidence steps :misfit misfit :rewritten rewritten
                                       :signs sign-words)
                     (setf status met)
                     (push finding out)))))
             (cond ((not signed-end)
-                   (push (found :strong (format nil "The signature in object ~d has a /ByteRange that cannot be read: ~
-                                                     it vouches for nothing that can be told." number)
-                                :rule "A /ByteRange is four numbers."
+                   (push (found :look (format nil "The signature in object ~d has a /ByteRange that cannot be read ~
+                                                   here (~:d item~:p, not four integers): none of the signature's ~
+                                                   checks is made, so it vouches for nothing that can be trusted ~
+                                                   here." number (length items))
+                                :rule (concatenate 'string "A /ByteRange is pairs of an offset and a length. Signing "
+                                                           "programs write two pairs, four integers, leaving out the "
+                                                           "signature's /Contents; only such a range is read here. "
+                                                           "Another range, three pairs say, is set beside neither "
+                                                           "the file's saves nor the digest the signature holds, so "
+                                                           "a range written so passes every check unmade. A writer "
+                                                           "that gives more pairs is no forgery by that alone.")
                                 :revision (revision-index last)
                                 :objects (list number)
                                 :evidence evidence
-                                :method :signature-bypassed)
+                                :steps steps)
                          out))
                   ((every #'zerop range)
                    (push (found :look (format nil "The signature in object ~d has a /ByteRange of only zeros, the ~
@@ -920,127 +1056,7 @@ use later."
                                 out)))
                    ;; what later saves change
                    (when covered
-                     (loop for k from (1+ (revision-index covered)) below (length (pdf-revisions pdf))
-                           do (let* ((r (aref (pdf-revisions pdf) k))
-                                     (kinds (time-stamp-carriers pdf r (save-change-kinds pdf r)))
-                                     (content (remove :content kinds :key #'cdr :test-not #'eq))
-                                     (annotations (remove :annotation kinds :key #'cdr :test-not #'eq))
-                                     (forms (remove-if-not (lambda (kind) (member kind '(:form :signature)))
-                                                           kinds :key #'cdr))
-                                     (allowed-annotations (or (null permission) (>= permission 3)))
-                                     (allowed-forms (or (null permission) (>= permission 2))))
-                                (cond (content
-                                       (push (found (if rights :record :strong)
-                                                    (format nil "~@(~a~), after the ~:[~;usage rights ~]signature in ~
-                                                                 object ~d, changes what the document shows (object~p ~
-                                                                 ~{~d~^, ~}): ~:[the signature does not vouch for what ~
-                                                                 is shown~;usage rights let a reader's program save a ~
-                                                                 form filled in, and vouch for nothing it shows~]."
-                                                            (revision-name r)
-                                                            rights
-                                                            number
-                                                            (length content)
-                                                            (mapcar #'car content)
-                                                            rights)
-                                                    :rule (concatenate 'string "Saves after a signature may add "
-                                                                               "signatures, validation data, form "
-                                                                               "values and annotations as its "
-                                                                               "permissions allow; any other change "
-                                                                               "alters what was signed.")
-                                                    :revision k :objects (mapcar #'car content)
-                                                    :details (loop for (n) in content
-                                                                   repeat 20
-                                                                   collect (format nil "object ~d~@[, ~a~]"
-                                                                                   n
-                                                                                   (role-words pdf r n)))
-                                                    :evidence (loop for (n) in content
-                                                                    repeat 10
-                                                                    append (object-evidence pdf r n))
-                                                    :method (unless rights :signature-bypassed))
-                                             out))
-                                      ((or (and annotations (not allowed-annotations))
-                                           (and forms (not allowed-forms)))
-                                       ;; annotations alone, which a viewer adds honestly, are worth a look but
-                                       ;; where the certification allows no changes at all (/P 1)
-                                       (let ((strong (or (and forms (not allowed-forms))
-                                                         (and annotations (eql permission 1)))))
-                                         (push (found (if strong :strong :look)
-                                                      (format nil "~@(~a~), after the signature in object ~d, makes ~
-                                                                   changes its permissions (/P ~a) do not allow~
-                                                                   ~:[: it adds or changes annotations, as a viewer ~
-                                                                   does when someone adds a note~;~]."
-                                                              (revision-name r) number permission strong)
-                                                      :rule (concatenate 'string "A certification signature's /P "
-                                                                                 "allows no changes but validation "
-                                                                                 "data and document time stamps (1), "
-                                                                                 "those, form filling and signing "
-                                                                                 "(2), or those and annotations (3).")
-                                                      :revision k
-                                                      :objects (mapcar #'car (append annotations forms))
-                                                      :method (and strong :signature-bypassed))
-                                               out)))
-                                      (kinds
-                                       ;; after usage rights, which vouch for nothing shown, for the record
-                                       (push (found (if rights :record :look)
-                                                    (format nil "~@(~a~), after the signature in object ~d, adds ~
-                                                                 or changes ~{~a~^, ~}." (revision-name r) number
-                                                            (remove-duplicates
-                                                              (mapcar (lambda (k)
-                                                                        (ecase (cdr k)
-                                                                          (:annotation "annotations")
-                                                                          (:form "form values")
-                                                                          (:signature "signatures")
-                                                                          (:time-stamp "document time stamps")
-                                                                          (:security "validation data")
-                                                                          (:metadata "metadata")
-                                                                          (:first-appearance
-                                                                           (format nil "an appearance written for the ~
-                                                                                        note in object ~d, which had ~
-                                                                                        none"
-                                                                                   (gethash (car k)
-                                                                                            (first-appearance-numbers
-                                                                                             pdf
-                                                                                             (aref (pdf-revisions pdf)
-                                                                                                   (1- (revision-index
-                                                                                                        r)))
-                                                                                             r))))
-                                                                          (:unseen
-                                                                           "objects no page draws")))
-                                                                      kinds)
-                                                              :test #'string=))
-                                                    :rule (concatenate 'string "Changes after a signature are allowed "
-                                                                               "when they are signatures, validation "
-                                                                               "data, form values, annotations or "
-                                                                               "metadata, and change nothing a page "
-                                                                               "draws.")
-                                                    :revision k :objects (mapcar #'car kinds))
-                                             out)))))
+                     (setf out (append (later-save-findings pdf covered number rights permission) out))
                      ;; shadow attacks: in the signed part, unused, then used
-                     (let ((signed-reach (revision-reach pdf covered)) (final-reach (revision-reach pdf last))
-                           (shadows '()))
-                       (maphash (lambda (n v) (declare (ignore v))
-                                  (unless (gethash n signed-reach)
-                                    (let ((w (written-in pdf last n)))
-                                      (when (and w
-                                                 (<= (revision-index w) (revision-index covered))
-                                                 (not (structural-p pdf last n)))
-                                        (push n shadows)))))
-                                final-reach)
-                       (when shadows
-                         (setf shadows (sort shadows #'<))
-                         (push (found (if rights :record :strong)
-                                      (format nil "Object~p ~{~d~^, ~} ~:*~:*~[~;was~:;were~]~* hidden, unused, in the ~
-                                                   part the ~:[~;usage rights ~]signature in object ~d covers, and ~
-                                                   brought into use by a later save: ~:[a shadow attack~;as a shadow ~
-                                                   attack does, though usage rights vouch for nothing shown~]."
-                                              (length shadows) shadows rights number rights)
-                                      :rule (concatenate 'string "An object in the signed octets that the signed "
-                                                                 "document never uses, but a later save does, lets "
-                                                                 "what was signed show something else.")
-                                      :revision (revision-index last) :objects shadows
-                                      :evidence (loop for n in shadows
-                                                      repeat 10
-                                                      append (object-evidence pdf last n))
-                                      :method (unless rights :signature-bypassed))
-                               out))))))))))
+                     (setf out (append (shadow-findings pdf covered number rights) out)))))))))
     out))

@@ -92,11 +92,13 @@ of one counted as one: one at least, three at most."
 
 (defun grown-rows (rows reach)
   "ROWS (GLYPH-SHAPE) with each pixel of ink grown by REACH pixels every way:
-a vector longer by twice REACH, its first row REACH rows above ROWS' first."
+a vector longer by twice REACH, its first row REACH rows above ROWS' first,
+and each row REACH pixels wider on the left, so that its bit REACH is ROWS'
+first column and growth left of that column is kept."
   (let* ((tall (length rows)) (grown (make-array (+ tall (* 2 reach)) :initial-element 0)))
     (dotimes (j tall grown)
-      (let* ((r (svref rows j)) (wide r))
-        (loop for k from 1 to reach do (setf wide (logior wide (ash r k) (ash r (- k)))))
+      (let* ((r (svref rows j)) (wide (ash r reach)))
+        (loop for k from 1 to reach do (setf wide (logior wide (ash r (+ reach k)) (ash r (- reach k)))))
         (loop for k from j to (+ j (* 2 reach)) do (setf (svref grown k) (logior (svref grown k) wide)))))))
 
 (defun rows-ink (rows)
@@ -162,7 +164,9 @@ in one only of more than 0.3)."
                                        (declare (type (unsigned-byte 62) p q pg qg))
                                        (incf only (logcount (logxor p q)))
                                        (incf either (logcount (logior p q)))
-                                       (incf away (+ (logcount (logandc2 p qg)) (logcount (logandc2 q pg)))))))
+                                       ;; the grown rows begin REACH pixels further left
+                                       (incf away (+ (logcount (logandc2 (ash p reach) qg))
+                                                     (logcount (logandc2 (ash q reach) pg)))))))
                           (when (plusp either)
                             (setf best
                                   (min best
@@ -446,13 +450,27 @@ what the frame means (WRITE-SIGNS-KEY) when it has none yet."
   "About how wide TEXT is set in Helvetica SIZE points tall, a little more rather than less."
   (* 0.55 size (length text)))
 
+(defun spaced-words (text)
+  "TEXT's words, parted at single spaces, each further space of a run kept at the front of the word after it
+\(at the end of the last word for a run ending TEXT), so that the words joined by single spaces give TEXT back:
+a file's name quoted with two spaces in a row keeps them."
+  (let ((words '()) (spaces 0))
+    (dolist (part (uiop:split-string text :separator " "))
+      (if (string= part "")
+          (incf spaces)
+          (setf words (cons (concatenate 'string (make-string spaces :initial-element #\Space) part) words)
+                spaces 0)))
+    (cond ((zerop spaces) (nreverse words))
+          (words (nreverse (cons (concatenate 'string (first words) (make-string spaces :initial-element #\Space))
+                                 (rest words))))
+          ((string= text "") '())
+          (t (list text)))))
+
 (defun wrapped-lines (text size width)
-  "TEXT broken into lines of words no wider than WIDTH points, set SIZE points tall."
-  (let ((lines '()) (line nil))
-    (dolist (word (uiop:split-string text :separator " ") (nreverse (if line (cons line lines) lines)))
-      (cond ((null line) (setf line word))
-            ((<= (text-width (format nil "~a ~a" line word) size) width) (setf line (format nil "~a ~a" line word)))
-            (t (push line lines) (setf line word))))))
+  "TEXT broken into lines of words no wider than WIDTH points, set SIZE points tall (TEXT-WIDTH); a word
+wider than that has a line of its own. A character counts the columns it takes, a combining mark none. A run
+of spaces in TEXT is kept as it is (SPACED-WORDS): the lines joined by single spaces give TEXT back."
+  (fill-words (spaced-words text) (floor width (text-width " " size))))
 
 (defun sheet-paragraph (sheet text size &key (grey 0) (after 0))
   "Write TEXT on SHEET as a paragraph of lines SIZE points tall in GREY,
@@ -586,13 +604,12 @@ its characters were let go for those of the file's pages before it
   (cond ((null scan) "its picture could not be read")
         ((scan-picture-unread scan) "no lines of characters could be read from it")
         (cut (format nil "not set side by side: the scanned pages before it hold ~:d characters, as many as are read ~
-                          in all (*scan-characters-in-all*)"
+                          in all"
                      *scan-characters-in-all*))
         ((and (null (scan-picture-glyphs scan))
               (scan-picture-characters scan)
               (> (scan-picture-characters scan) *scan-characters-most*))
-         (format nil "not set side by side: it holds more than ~:d characters, as many as are read on a page ~
-                      (*scan-characters-most*)"
+         (format nil "not set side by side: it holds more than ~:d characters, as many as are read on a page"
                  *scan-characters-most*))
         ((null (scan-picture-glyphs scan)) "no characters could be read from it")))
 
@@ -638,14 +655,13 @@ judged, framed where they are set too."
         (funcall framer s nil)))
     (when (> (length groups) *shapes-groups-shown-most*)
       (let ((rest (nthcdr *shapes-groups-shown-most* groups)))
-        (sheet-paragraph sheet (format nil "and ~:d more shape~:p, of ~:d character~:p, not drawn ~
-                                            (*shapes-groups-shown-most*)"
+        (sheet-paragraph sheet (format nil "and ~:d more shape~:p, of ~:d character~:p, not drawn"
                                        (length rest) (reduce #'+ rest :key #'length))
                          6 :grey *shape-note-grey* :after 2)))
     (when alone
       (sheet-room sheet 40)
       (sheet-paragraph sheet (format nil "Matching no other shape of this size on page ~d: ~:d~@[, ~:d of them drawn ~
-                                          and framed (*shapes-alone-shown-most*)~]"
+                                          and framed~]"
                                      number (length alone)
                                      (and (> (length alone) *shapes-alone-shown-most*) *shapes-alone-shown-most*))
                        8 :after 2)
@@ -693,7 +709,7 @@ and the characters not judged too, dotted (FRAME-GLYPH), the key with them
     (push (list margin (shape-sheet-y sheet)
                 (lambda (shape-pages)
                   (format nil "Page ~d (page ~d of this copy)~@[: ~a~]~@[: the first ~:d of its ~:d characters, from ~
-                               the top (*shapes-page-most*)~]"
+                               the top~]"
                           number (+ shape-pages number) words
                           (and (not words) (> held *shapes-page-most*) *shapes-page-most*) held)))
           (shape-sheet-headings sheet))

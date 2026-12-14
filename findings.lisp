@@ -101,7 +101,7 @@ the check can say it could not finish (UNFINISHED) and the rest stands."
     (:words-paper 54 "a word on cleaner or noisier paper" "a shaded row, a stain or a fold, light falling unevenly")
     (:words-baseline 485 "a word off its line by its baseline"
      "a heading, a superscript or a figure in another size, a curled or tilted page")
-    (:words-character 248 "a character off its line" "a curled or tilted page, a second JPEG save, italic type")
+    (:words-character 258 "a character off its line" "a curled or tilted page, a second JPEG save, italic type")
     (:words-turn 41 "a word turned against its line" "a curled page, a stamp or handwriting at a slant")
     (:words-both 17 "a word unlike its line both in how it looks and where it sits"
      "a stamp or a form's second ink printed off the line")
@@ -322,8 +322,12 @@ NIL when it has no such entry."
                   (block entry
                     (map-pdf-dictionary (lambda (name value after next)
                                           (declare (ignore value))
+                                          ;; the key's own /, not its decoded length: #xx escapes are longer
                                           (when (string= name key)
-                                            (return-from entry (values (- after (length name)) next))))
+                                            (return-from entry
+                                              (values (or (position 47 octets :end after :from-end t)
+                                                          (- after (length name)))
+                                                      next))))
                                         octets open)
                     nil)))
             (and at (values octets at value-end label))))))))

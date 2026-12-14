@@ -328,7 +328,7 @@ as a JPEG and laid into a page kept without loss are. Returns COPIES."
                                 (some (lambda (w)
                                         (every (lambda (ws) (some (lambda (v) (near-ways-p v w)) ws)) measured))
                                       (find-if #'identity measured))))))
-            (setf (fifth c) :look (sixth c) :grid)))))))
+            (setf (copy-group-strength c) :look (copy-group-why c) :grid)))))))
 
 (defparameter *stamp-ink-apart* 60
   "How far apart, at least, the colour of a stamp's ink lies from the
@@ -417,7 +417,7 @@ stamp-like character to its stamp."
       (dolist (c copies) (dolist (g (first c)) (setf (gethash g group-of) c)))
       (dolist (c copies copies)
         (let ((stamp (gethash (first (first c)) stamp-of)))
-          (when (and (eq (fifth c) :strong) stamp
+          (when (and (eq (copy-group-strength c) :strong) stamp
                      (every (lambda (g) (eql (gethash g stamp-of) stamp)) (first c))
                      (eq (multiple-value-bind (known seen) (gethash stamp drawn)
                            (if seen
@@ -433,12 +433,13 @@ stamp-like character to its stamp."
                          t)
                      (drawn-grain-p (first c) (remove-if (lambda (g)
                                                            (or (gethash g stamp-of)
-                                                               (eq (fifth (gethash g group-of)) :strong)
+                                                               (let ((group (gethash g group-of)))
+                                                                 (and group (eq (copy-group-strength group) :strong)))
                                                                (word-box-faint (glyph-word g))))
                                                          (gethash (picture-key (first (first c))) on-page))
                                     (scan-picture-paper (scan-of-glyph scans (first (first c))))
                                     (some (lambda (g) (gethash g turn-of)) (first c))))
-            (setf (fifth c) :look (sixth c) :stamp))))
+            (setf (copy-group-strength c) :look (copy-group-why c) :stamp))))
       (light-copies copies scans stamp-of)
       (values copies stamp-of))))
 
@@ -529,7 +530,7 @@ Returns COPIES."
                    ;; a light copy turned as well: its grain follows its source's
                    (grain-source copy (gethash (picture-key copy) on-page))))))
       (dolist (c copies copies)
-        (when (and (eq (fifth c) :strong) (every (lambda (g) (word-box-faint (glyph-word g))) (first c)))
+        (when (and (eq (copy-group-strength c) :strong) (every (lambda (g) (word-box-faint (glyph-word g))) (first c)))
           (let* ((grain (scan-picture-paper-grain (scan-of-glyph scans (first (first c)))))
                  (most (and grain (plusp grain) (* *regreyed-share* grain))))
             ;; copies the same pixel for pixel stand for one another; a copy cut with a neighbour's ink differs
@@ -538,7 +539,7 @@ Returns COPIES."
                            (dolist (g (first c))
                              (unless (some (lambda (a) (same-pixels-p a g)) apart) (push g apart)))
                            (loop for copy in (nreverse apart) repeat 4 thereis (source-p copy most))))
-              (setf (fifth c) :look (sixth c) :light))))))))
+              (setf (copy-group-strength c) :look (copy-group-why c) :light))))))))
 
 (defparameter *stamp-grain-most* 0.6
   "How far, at most, the cores of a group of copies in a stamp drawn by a
@@ -549,9 +550,9 @@ doc/measures.org.")
 (defparameter *stamp-paper-grain-least* 1
   "How far, at least, the paper within the boxes of a page's characters
 typically strays (GLYPH-PAPER-GRAIN), in grey levels, for the paper within
-a stamp's figures to be set beside it (DRAWN-GRAIN-P). Pages of grain 1
-give about 1, of grain 7 about 4; on paper cleaner than this a copy's paper
-is as clean as a drawn figure's, and the cores alone are judged.")
+a stamp's figures to be set beside it (DRAWN-GRAIN-P). On paper cleaner
+than this a copy's paper is as clean as a drawn figure's, and the cores
+alone are judged. See doc/measures.org.")
 
 (defparameter *stamp-paper-grain-most* 1/5
   "How far, at most, the paper within the boxes of a group of copies in a
@@ -1078,18 +1079,15 @@ pixel for pixel is no source, but another print of one figure."
 ink and edge of a stamp's figure typically lie from one straight line
 through them (GLYPH-COLOUR-LINE) for the figure to be drawn by a program
 and smoothed (DRAWN-GRAIN-P); half of what the page's characters give at
-most. Stamps drawn in the page's face, red and blue, turned 0 to 10
-degrees, blurred by 0.5 to 1 pixel, lay 0.33 to 1.03 from it, sharp ones
-0.18 to 0.26; the characters of made-up scans of grain 1.5 to 9 lie 1.7 to
-12, copies of them that keep their own colours 4.2 to 10.7.")
+most. See doc/measures.org.")
 
 (defparameter *stamp-ground-apart-least* 8
   "How far apart, at least, in levels of red, green and blue, the line
 through the colours of a stamp's figure (GLYPH-COLOUR-LINE) passes from the
 page's paper at the paper's grey, for the figure to have been drawn on a
-ground of its own (DRAWN-GRAIN-P). Red and blue stamps smoothed into white
-pass 13 to 15 from it; a character of the page recoloured with its paper,
-its greys mapped by one rule, passes through the paper, 0 to 2 from it.")
+ground of its own (DRAWN-GRAIN-P): a character of the page recoloured with
+its paper, its greys mapped by one rule, passes through the paper. See
+doc/measures.org.")
 
 (defun glyph-colour-line (glyph paper)
   "How the colours of GLYPH's ink and edge (its pixels darker than three

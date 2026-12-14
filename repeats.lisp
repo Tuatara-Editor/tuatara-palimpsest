@@ -539,14 +539,15 @@ signature or a stamp that are alike in two places, each pair worth a look
           (push (unfinished (format nil "the large marks of page ~d" (1+ (page-index (scan-picture-page scan))))
                             (scan-picture-marks scan))
                 out)))
-      (let ((let-go (loop for scan in scans
-                          when (eq (scan-picture-marks scan) :let-go)
-                            collect (1+ (page-index (scan-picture-page scan))))))
+      (let ((let-go (remove-duplicates (loop for scan in scans
+                                             when (eq (scan-picture-marks scan) :let-go)
+                                               collect (1+ (page-index (scan-picture-page scan))))
+                                       :from-end t)))
         (when let-go
           (push (found :record (format nil "The marks as large as a signature or a stamp of ~:d scanned page~:p ~
                                             (~{~d~^, ~}) were not set beside the others: the file's marks would ~
                                             keep more than ~:d pixels."
-                                       (length let-go) (remove-duplicates let-go) *marks-pixels-in-all*)
+                                       (length let-go) let-go *marks-pixels-in-all*)
                        :rule (concatenate 'string "The pixels the marks of a file keep are bounded; past the "
                                           "bound a page's marks are let go.")
                        :revision (revision-index revision) :page (first let-go))
@@ -605,7 +606,7 @@ those let go when their pixels pass ROOM. Its workings are let go after."
             (setf (compared-file-why file) "it holds no page that could be read"))
           (when (> (loop for m in (compared-file-marks file) sum (length (ink-mark-pixels m))) room)
             (setf (compared-file-marks file) '()
-                  (compared-file-why file) "its marks were not kept, past *compared-marks-pixels-most*"))
+                  (compared-file-why file) (format nil "its marks were not kept: they hold more than ~:d pixels" room)))
           file)
       ((or error storage-condition) (condition)
         (make-compared-file :name name :path path
@@ -775,7 +776,7 @@ among those compared."
                         differ is for you to judge.~%"
                    (length files) (length pictures) (length pairs) (and turned (length turned))))
       (when (plusp past)
-        (put (format nil "Only the first ~:d PDFs were compared (*compared-files-most*); ~:d more found were not.~%"
+        (put (format nil "Only the first ~:d PDFs were compared; ~:d more found were not.~%"
                      (length files) past)
              :list-note))
       (when pictures
@@ -815,14 +816,17 @@ of a directory share, as palimpsest set them beside one another
 on a file's name opens it; \\[quit-window] leaves."
   :lighter "Palimpsest compared" :interactive nil)
 
-(defstruct (palimpsest-compare-job (:include job) (:constructor make-palimpsest-compare-job (buffer directory))
+(defstruct (palimpsest-compare-job (:include job)
+                                   (:constructor make-palimpsest-compare-job (buffer directory paths past))
                                    (:copier nil))
-  "Setting beside one another the PDFs of DIRECTORY, for BUFFER, a job;
-PATHS, the PDFs found there (DIRECTORY-PDFS); FOUND, how many files, pictures
-in more than one, pairs of marks the same and pairs alike at another size or
-turn; SHOWN, the list's text, faces and buttons, made
-in the background (SHOWN-TEXT); PROGRESS, the share of the files read."
-  directory paths found shown (progress 0))
+  "Setting beside one another the PDFs of DIRECTORY, as it was given, for
+BUFFER, a job; PATHS, its PDFs here, copies for a directory on another
+machine, as many as *COMPARED-FILES-MOST*, and PAST, how many more it holds;
+FOUND, how many files, pictures in more than one, pairs of marks the same and
+pairs alike at another size or turn; SHOWN, the list's text, faces and
+buttons, made in the background (SHOWN-TEXT); PROGRESS, the share of the
+files read."
+  directory paths past found shown (progress 0))
 
 (setf (documentation 'palimpsest-compare-job-p 'function) "True when OBJECT is a PALIMPSEST-COMPARE-JOB.")
 
@@ -850,25 +854,21 @@ in the background (SHOWN-TEXT); PROGRESS, the share of the files read."
                       ~[~:;, ~:*~:d alike at another size or turn~]"
                      files pictures pairs turned))))))
 
-(defun directory-pdfs (directory)
-  "The PDFs of DIRECTORY, not those of the directories under it: its regular
-files named .pdf (in any case), sorted by name, as paths. An entry that is a
-link is left out, wherever it leads, so that nothing outside the directory
-is read."
-  (loop for (name nil nil own) in (directory-entries directory)
-        when (and (eq own :regular) (> (length name) 4) (string-equal ".pdf" name :start2 (- (length name) 4)))
-          collect (path-join directory name)))
+(defun pdf-name-p (name)
+  "True when NAME, an entry of a directory, is named as a PDF is: .pdf at its
+end, in any case."
+  (and (> (length name) 4) (string-equal ".pdf" name :start2 (- (length name) 4))))
 
-(defun compare-work (job directory)
-  "What a job setting beside one another the PDFs of DIRECTORY does
+(defun compare-work (job)
+  "What a job setting beside one another the PDFs of a directory does
 \(PALIMPSEST-COMPARE-JOB): each PDF read in a Tuatara of its own shut in
 \(COMPARED-SHUT-IN), one at a time, and what they said set beside one another
 in one more (COMPARE-SHUT-IN), which makes the list; nothing of the PDFs is
 read in the editor."
-  (let ((paths (directory-pdfs directory)))
-    (setf (palimpsest-compare-job-paths job) paths)
+  (let ((paths (palimpsest-compare-job-paths job))
+        (directory (palimpsest-compare-job-directory job)))
     (when (rest paths)
-      (let ((paths (subseq paths 0 (min (length paths) *compared-files-most*))) (room *compared-marks-pixels-most*))
+      (let ((room *compared-marks-pixels-most*))
         (with-work-directory (marks)
           (with-work-directory (list)
             (let ((entries
@@ -893,7 +893,7 @@ read in the editor."
               (destructuring-bind (&optional pieces found &rest more)
                   (shut-in 'compare-shut-in (list marks) list "Comparing the files"
                            :arguments (list :entries entries :words (abbreviated-path directory)
-                                            :past (- (length (palimpsest-compare-job-paths job)) (length paths))))
+                                            :past (palimpsest-compare-job-past job)))
                 (declare (ignore more))
                 (setf (palimpsest-compare-job-found job)
                       (if (and (listp found) (= 4 (length found)) (every #'integerp found)) found (list 0 0 0 0))
@@ -916,9 +916,15 @@ in more than one file, the pairs of marks of two files the same and the pairs
 alike at another size or turn that share their grain. No hand signs twice alike
 and no stamp presses twice alike, but an office's logo, or a signature it keeps
 as a picture, is honestly the same in every letter: whether they should differ
-is for you to judge. The files are only read, as many as *compared-files-most*
-of them; read in the background, as long as examining each of them takes."
-  (let ((buffer (current-buffer)))
-    (start-directory-job "Compare the pictures and marks of the PDFs in directory: "
-                         (lambda (directory) (make-palimpsest-compare-job buffer directory))
-                         #'compare-work "tuatara palimpsest compare")))
+is for you to judge. The files are only read, as many as 200 of them; read
+in the background, as long as examining each of them takes.
+A directory on another machine (/ssh:HOST:/path) is read into copies here
+for you alone first."
+  (let ((buffer (current-buffer))
+        (directory (read-directory-path "Compare the pictures and marks of the PDFs in directory: " :note nil)))
+    (when directory
+      (local-copies-later directory
+                          (lambda (paths past)
+                            (start-job-thread (make-palimpsest-compare-job buffer directory paths past) #'compare-work
+                                              :name "tuatara palimpsest compare"))
+                          :take #'pdf-name-p :most *compared-files-most* :directory t))))

@@ -24,6 +24,9 @@ beside one another by their octets. The marks of the scanned pages that are as
 large as a signature or a stamp are laid over one another pixel by pixel, as
 =palimpsest= does within one file, and fitted to one another at another size
 and turn, where the grain of their paper says whether the two are one picture.
+A directory on another machine, =/ssh:HOST:/path/=, is read into copies here
+first, for you alone, in the background, only its files named =.pdf= and at most
+200 of them.
 
 It lists the pictures that are in more than one file, the pairs of marks of
 two files that are the same, and the pairs alike at another size or turn that
@@ -49,9 +52,11 @@ line after =palimpsest fingerprint 1=, the PDF's name and its SHA-256.
 
 ~C-c c~ in a report asks for a directory, reads every =NAME-fingerprint.txt= in
 it and in the directories under it, in the background, and shows
-=*Palimpsest: cases*=. It reads at most 2,000 fingerprints. The command runs
-only in a report. Save the reports of the files of one matter, each to a
-directory under one directory, then use ~C-c c~ on that directory.
+=*Palimpsest: cases*=. It reads at most 2,000 fingerprints. The directory is
+one on this machine; one on another machine is refused, as the directories
+under it are not read into copies. The command runs only in a report. Save the
+reports of the files of one matter, each to a directory under one directory,
+then use ~C-c c~ on that directory.
 
 #+table: commands palimpsest-group-cases
 
@@ -100,14 +105,15 @@ system writes every document with one program in one way, and the examiner can
 often get other documents of that issuer: last month's statement, another
 payslip, an invoice a colleague received.
 
-~C-c g~ in a report asks =Known-genuine PDF, or a directory of them:=. Give
-one file, or a directory, whose PDFs are all taken, the first 12 by name. The
-file of the report is examined again, shut in as before, with the genuine files
-beside it, read only. The report's summary then lists them under =Set beside=,
-and =* Checks= has a row =Beside known-genuine files=. Run ~C-c g~ again to
-set the file beside other documents; with ~C-u~ it is examined alone again. A
-file that is no PDF, and the examined file itself, are left out, and the
-summary says so.
+~C-c g~ in a report asks =Known-genuine PDF, or a directory of them:=. Give one
+file, or a directory, whose PDFs are all taken, the first 12 by name. The file
+of the report is examined again, shut in as before, with the genuine files
+beside it, read only; a file or directory on another machine is read into copies
+here first, in the background. The report's summary then lists them under
+=Set beside=, and =* Checks= has a row =Beside known-genuine files=. Run
+~C-c g~ again to set the file beside other documents; with ~C-u~ it is examined
+alone again. A file that is no PDF, and the examined file itself, are left out,
+and the summary says so.
 
 #+table: commands palimpsest-compare-genuine
 

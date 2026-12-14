@@ -97,8 +97,8 @@ saying why."
           (case outcome
             (:done (plain-data result))
             (:memory (error 'check-stopped
-                            :words (format nil "~a stopped: it needed more than ~:d MB of memory" label
-                                           (floor (shut-in-memory) (* 1024 1024)))))
+                            :words (format nil "~a stopped: it needed more than ~a of memory" label
+                                           (octets-words (shut-in-memory) :binary t))))
             (:timeout (error 'check-stopped
                              :words (format nil "~a stopped: it took more than ~:d seconds" label
                                             *palimpsest-seconds*)))

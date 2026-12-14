@@ -31,8 +31,7 @@ box of its pieces and of the paper they match."
   "The least grain, in grey levels, of a page's paper near its words for it to
 be searched for copied paper (COPIED-PAPER): the middle spread of its blocks
 of 8 by 8 pixels free of ink and of white, taken every 16 pixels. Flat paper
-holds nothing a copy could be told by; of 535 honest pictures measured, 336
-had less, most of them white or saved as JPEGs.")
+holds nothing a copy could be told by. See doc/measures.org.")
 
 (defparameter *copied-paper-block-grain* 1/2
   "The least spread a block of 8 by 8 pixels of paper must keep, as a share of

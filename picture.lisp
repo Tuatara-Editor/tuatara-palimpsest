@@ -354,7 +354,6 @@ value held by many fields is looked into once."
                                :key #'second :test #'string= :from-end t)
             programs)))
 
-
 (defun editing-tools (tools)
   "Those of TOOLS, entries of *PDF-TOOLS*, that are editing programs."
   (remove :editor tools :key #'third :test-not #'eq))

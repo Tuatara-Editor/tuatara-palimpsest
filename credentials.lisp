@@ -544,11 +544,6 @@ true when more attributes follow than DER-ITEMS reads."
             return (and (eql (first values) #x31) (first (der-items octets (second values) (third values))))
           finally (return (values nil more)))))
 
-(defparameter *pdf-string-read-most* 65536
-  "The most octets of a PDF string Tuatara's reader keeps (a hex string's,
-as PDF-OBJECT-AT reads it): a signature's /Contents that long may have been
-cut short.")
-
 (defun time-stamp-imprint (content)
   "The message imprint of CONTENT, the octets of a time stamp's TSTInfo (RFC
 3161), as two values, each (TAG FROM TO) of CONTENT: the object identifier
@@ -587,9 +582,9 @@ is not read because it is large: /Contents as long as the reader keeps
   (if (name-p subfilter "/adbe.x509.rsa_sha1")
       (values nil "it is a bare RSA signature value (adbe.x509.rsa_sha1), whose digest lies only within the value")
       (let* ((parts (signed-data octets)) (box (getf parts :content)))
-        (cond ((and (null parts) (>= (length octets) *pdf-string-read-most*))
+        (cond ((and (null parts) (>= (length octets) *pdf-string-limit*))
                (values nil (format nil "its /Contents are not read because they are large: palimpsest reads ~:d ~
-                                        octets of a string, and these fill them" *pdf-string-read-most*)))
+                                        octets of a string, and these fill them" *pdf-string-limit*)))
               ((null parts) (values nil "its /Contents hold no CMS SignedData that can be read"))
               (box
                (multiple-value-bind (content more) (der-octet-string octets box)
@@ -882,8 +877,8 @@ contents are OCTETS (CREDENTIALS-IN); NIL when it keeps none."
 ;;; Generators' marks
 
 (defparameter *digital-source-types*
-  '(("trainedAlgorithmicMedia" :generated "made by a model trained on other pictures, an image generator")
-    ("compositeWithTrainedAlgorithmicMedia" :generated "put together with parts an image generator made")
+  '(("trainedAlgorithmicMedia" :generator "made by a model trained on other pictures, an image generator")
+    ("compositeWithTrainedAlgorithmicMedia" :generator "put together with parts an image generator made")
     ("algorithmicMedia" :program "made by a program from nothing taken from life, as a fractal is")
     ("compositeSynthetic" nil "put together from parts, some made by a program")
     ("digitalCapture" nil "taken by a camera or scanner")
@@ -902,7 +897,7 @@ contents are OCTETS (CREDENTIALS-IN); NIL when it keeps none."
     ("virtualRecording" nil "recorded from a scene a computer drew")
     ("screenCapture" nil "taken from a screen"))
   "The digital source types IPTC names, which content credentials and XMP
-use to say how a picture was made, each (NAME KIND WORDS): KIND :GENERATED
+use to say how a picture was made, each (NAME KIND WORDS): KIND :GENERATOR
 for those that say an image generator made it or a part of it, :PROGRAM for
 one that says a program made it from nothing taken from life, WORDS what the
 type means.")
@@ -914,7 +909,7 @@ or a part of it, :PROGRAM when a program made it from nothing taken from
 life, else NIL (*DIGITAL-SOURCE-TYPES*)."
   (let ((known (assoc name *digital-source-types* :test #'string-equal)))
     (values (if known (format nil "~a (~a)" (first known) (third known)) (format nil "~a" name))
-            (and known (case (second known) (:generated :generator) (:program :program))))))
+            (and known (second known)))))
 
 (defparameter *generator-texts*
   '(("parameters" ("Steps:" "Sampler:" "Seed:" "CFG scale:" "Negative prompt:")
@@ -1231,15 +1226,17 @@ they were made, each picture's own (MAKING-FINDINGS)."
   "What PDF says, as REVISION has it, of how it and its pictures were made:
 content credentials in files embedded in it, the digital source type of its
 XMP, and the JPEG pictures' own credentials and marks (MAKING-FINDINGS)."
-  (append (loop for (credentials number) in (pdf-credential-stores pdf revision)
-                append (making-findings "the PDF" credentials '() '()
-                                        :revision (revision-index revision) :objects (list number)
-                                        :evidence (object-evidence pdf revision number)))
-          (multiple-value-bind (fields tree number) (xmp-of pdf revision)
-            (declare (ignore tree))
-            (multiple-value-bind (marks facts) (generator-marks (loop for (name . value) in fields
-                                                                      when (stringp value)
-                                                                        collect (list "XMP" name value)))
-              (making-findings "the PDF" '() marks facts :revision (revision-index revision)
-                                                         :objects (and number (list number)))))
-          (pdf-picture-making pdf revision)))
+  (let ((stores (pdf-credential-stores pdf revision)))
+    (append (loop for (credentials number) in stores
+                  append (making-findings "the PDF" credentials '() '()
+                                          :revision (revision-index revision) :objects (list number)
+                                          :evidence (object-evidence pdf revision number)))
+            (multiple-value-bind (fields tree number) (xmp-of pdf revision)
+              (declare (ignore tree))
+              (multiple-value-bind (marks facts) (generator-marks (loop for (name . value) in fields
+                                                                        when (stringp value)
+                                                                          collect (list "XMP" name value))
+                                                                  :credentials (and stores t))
+                (making-findings "the PDF" '() marks facts :revision (revision-index revision)
+                                                           :objects (and number (list number)))))
+            (pdf-picture-making pdf revision))))

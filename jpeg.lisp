@@ -222,11 +222,12 @@ when there are none."
     (and octets (format nil "tables ~a~@[, ~a~]" (fnv-hex octets)
                         (and quality (format nil "~:[about ~;~]quality ~d" standard quality))))))
 
-(defun picture-head-layout (pdf revision mark)
+(defun picture-head-layout (pdf revision mark &optional head)
   "The layout (JPEG-LAYOUT) of the JPEG picture MARK of REVISION of PDF
 draws, its last filter a JPEG's, read from its segments however far they
-reach (JPEG-PICTURE-HEAD), once for each picture object; NIL for any other
-picture, or one whose layout cannot be read."
+reach (JPEG-PICTURE-HEAD, or HEAD when the caller has read them), once for
+each picture object; NIL for any other picture, or one whose layout cannot
+be read."
   (let ((filters (mapcar #'car (pdf-stream-filters (mark-dict mark))))
         (object (revision-object pdf revision (mark-object mark))))
     (when (and filters object (jpeg-filter-p (car (last filters))))
@@ -235,5 +236,5 @@ picture, or one whose layout cannot be read."
           (if there
               layout
               (setf (gethash object kept)
-                    (let ((head (jpeg-picture-head pdf revision mark)))
+                    (let ((head (or head (jpeg-picture-head pdf revision mark))))
                       (and head (handler-case (jpeg-layout head) (error () nil)))))))))))

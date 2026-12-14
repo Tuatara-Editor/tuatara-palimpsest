@@ -29,10 +29,11 @@ shadings are."
 more, so that a white written as 0.98 by a program that rounds is white."
   (and colour (every (lambda (c) (>= c 0.95)) colour)))
 
-(defun centre-inside-p (mark box-mark)
-  "True when the middle of MARK lies within BOX-MARK's box."
-  (inside-box-p (list (mark-x0 box-mark) (mark-y0 box-mark) (mark-x1 box-mark) (mark-y1 box-mark))
-                (/ (+ (mark-x0 mark) (mark-x1 mark)) 2) (/ (+ (mark-y0 mark) (mark-y1 mark)) 2)))
+(defun centre-inside-p (mark box-mark &optional (slack 0.5))
+  "True when the middle of MARK lies within BOX-MARK's box, give or take
+SLACK."
+  (inside-box-p (mark-box box-mark) (/ (+ (mark-x0 mark) (mark-x1 mark)) 2) (/ (+ (mark-y0 mark) (mark-y1 mark)) 2)
+                slack))
 
 (defun centre-height (mark)
   "The height of the middle of MARK's box."
@@ -53,7 +54,7 @@ only those at its height are looked at."
         for mark = (aref sorted k)
         when (centre-inside-p mark box-mark) collect mark))
 
-(defun area (mark)
+(defun mark-area (mark)
   "The area of MARK's box, in square points."
   (* (max 0 (mark-width mark)) (max 0 (mark-height mark))))
 
@@ -683,7 +684,7 @@ for the record (PLACE-WORTH-CHANGING)."
                                   (format nil "~?~:[~; It lies in running text or boilerplate, where a change would ~
                                                serve no one: for the record.~]"
                                           words (list (page-check-number check) (length runs)) noted)
-                                  (format nil rule)
+                                  rule
                                   (mapcar #'second runs)
                                   :kind :layout
                                   :place (cond (noted :prose)
@@ -930,7 +931,7 @@ not finish and leaves the findings of the others standing."
          (page-area (* (- (third (page-media page)) (first (page-media page)))
                        (- (fourth (page-media page)) (second (page-media page)))))
          (scan (and (plusp page-area)
-                    (find-if (lambda (m) (and (eq (mark-kind m) :image) (>= (area m) (* 0.85 page-area)))) marks)))
+                    (find-if (lambda (m) (and (eq (mark-kind m) :image) (>= (mark-area m) (* 0.85 page-area)))) marks)))
          (check (make-page-check pdf revision page marks
                                  (remove-if-not (lambda (m) (eq (mark-kind m) :text)) (coerce marks 'list))
                                  (1+ (page-index page)) scan)))

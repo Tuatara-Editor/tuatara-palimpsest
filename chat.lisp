@@ -58,7 +58,7 @@ CHAT-NORMAL-TEXT makes it, is a place left to fill (*CHAT-PLACEHOLDERS*)."
                  (first *chat-placeholders*))
            (member inside (rest *chat-placeholders*) :test #'string=))))
 
-(defun count-matches (part text)
+(defun times-held (part text)
   "How many times TEXT holds PART, counted from each place it begins."
   (loop for at = (search part text) then (search part text :start2 (1+ at))
         while at count t))
@@ -76,7 +76,7 @@ left out."
     (setf found (remove-if (lambda (one)
                              (some (lambda (other)
                                      (and (not (eq one other)) (search (second one) (second other))
-                                          (= (count-matches (second one) text) (count-matches (second other) text))))
+                                          (= (times-held (second one) text) (times-held (second other) text))))
                                    found))
                            found))
     (loop for open = (position #\[ text) then (position #\[ text :start (1+ open))

@@ -1404,7 +1404,7 @@ noted for the record, not named worth a look."
 (defun page-text-lines (pdf revision page)
   "The lines of text PAGE of REVISION of PDF draws, its invisible text (a
 scan's text recognition) among them (PAGE-LINES-OF)."
-  (page-lines-of (remove-if-not (lambda (m) (eq (mark-kind m) :text)) (coerce (marks-of pdf revision page) 'list))))
+  (page-lines-of (marks-of pdf revision page)))
 
 (defun line-at-box (lines box)
   "The text of the first of LINES (PAGE-TEXT-LINES) one of whose runs

@@ -299,7 +299,7 @@ of one name the first are set beside one another, and the PDF says so."
           for kinds = (use-kinds pdf revision (reverse (gethash base by-name)))
           for uses = (if (> (length kinds) *same-name-uses-most*)
                          (progn (note pdf "It holds ~:d kinds of use of fonts named ~a: the first ~d were set beside ~
-                                           one another (*same-name-uses-most*)"
+                                           one another"
                                       (length kinds) base *same-name-uses-most*)
                                 (subseq kinds 0 *same-name-uses-most*))
                          kinds)

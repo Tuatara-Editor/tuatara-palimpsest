@@ -42,9 +42,7 @@ See doc/measures.org.")
   "The fewest flat pixels each of the 64 places of the grid of 8 by 8 pixels
 must hold for a picture's pattern to be measured (GENERATOR-GRID). Below a
 few thousand, chance alone moves the pattern's size against the noise
-\(*GENERATOR-GRID-EFFECT*) as far as a decoder's: at 300, a pattern just
-above chance comes to 0.1. Of the generator's pictures, 69 of 82 hold 2,000
-or more, and one of the 46 named with 300 is lost.")
+\(*GENERATOR-GRID-EFFECT*) as far as a decoder's. See doc/measures.org.")
 
 (defparameter *generator-grid-noise-least* 1.5
   "The least noise of a picture's flat pixels, the root of the mean of their

@@ -59,10 +59,11 @@ done) bound."
 
 (defun check-name (check)
   "CHECK's label as it reads within a sentence: its first letter small, unless its first word is a short form (JPEG)."
-  (let ((label (check-label check)))
-    (if (and (> (length label) 1) (lower-case-p (char label 1)))
-        (string-downcase label :end 1)
-        label)))
+  (let* ((label (check-label check))
+         (word (subseq label 0 (or (position #\Space label) (length label)))))
+    (if (and (> (length word) 1) (notany #'lower-case-p word))
+        label
+        (string-downcase label :end (min 1 (length label))))))
 
 ;;; Why a check is not run
 

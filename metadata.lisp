@@ -12,7 +12,7 @@ Read once for each metadata object, however many revisions share it."
   (let* ((value (pdf-get (catalogue pdf revision) "/Metadata"))
          (object (and (pdf-ref-p value) (revision-object pdf revision (second value)))))
     (when object
-      (let ((kept (or (getf (pdf-cache pdf) :xmp) (setf (getf (pdf-cache pdf) :xmp) (make-hash-table :test 'eq)))))
+      (let ((kept (kept-for-pdf (pdf :xmp) (make-hash-table :test 'eq))))
         (values-list
          (multiple-value-bind (read there) (gethash object kept)
            (if there
@@ -173,8 +173,9 @@ dates alike only as far as the coarser is written, for the record."
                                                      as alike as the coarser is written, to the ~:[year~;month~]: ~s ~
                                                      and ~s."
                                                 words (= parts 2) a b)
-                                :rule (format nil "Dates are compared as finely as the coarser of the two is written; ~
-                                                   one given only to the month or the year agrees with any day of it.")
+                                :rule (concatenate 'string "Dates are compared as finely as the coarser of the two is "
+                                                           "written; one given only to the month or the year agrees "
+                                                           "with any day of it.")
                                 :revision (revision-index last) :objects objects
                                 :evidence (append (info-evidence reading key) (xmp-evidence reading local)))
                          out))
@@ -183,8 +184,9 @@ dates alike only as far as the coarser is written, for the record."
                    (push (found :look
                                 (format nil "The document information and the XMP metadata give different ~a: ~s and ~
                                              ~s; one was changed without the other." words a b)
-                                :rule (format nil "A program saving a PDF writes the same dates, programs and title in ~
-                                                   its document information and its XMP metadata.")
+                                :rule (concatenate 'string "A program saving a PDF writes the same dates, programs "
+                                                           "and title in its document information and its XMP "
+                                                           "metadata.")
                                 :revision (revision-index last) :objects objects
                                 :evidence (append (info-evidence reading key) (xmp-evidence reading local))
                                 :method :metadata-edited :kind :info-xmp)
@@ -285,8 +287,8 @@ the file was made or derived from."
     (when (and document original (string/= document original))
       (push (found :look (format nil "The XMP metadata says the document was made from another one (original ~a, now ~
                                       ~a)." original document)
-                   :rule (format nil "xmpMM:OriginalDocumentID names the document a file was first made as; a ~
-                                      different xmpMM:DocumentID means it became another.")
+                   :rule (concatenate 'string "xmpMM:OriginalDocumentID names the document a file was first made as; "
+                                              "a different xmpMM:DocumentID means it became another.")
                    :revision (revision-index last) :evidence (xmp-evidence reading "OriginalDocumentID")
                    :method :other-program)
             out))
@@ -321,9 +323,9 @@ for none."
                                 producer nor as its creator: what the file says of itself was written anew after it ~
                                 was made."
                            (second tool) toolkit (fourth tool))
-             :rule (format nil "A program that makes a PDF writes its XMP with its own toolkit, named in the packet's ~
-                                x:xmptk; a packet written by a program that edits metadata was put there afterwards. ~
-                                Archives and publishers add titles and keywords so too.")
+             :rule (concatenate 'string "A program that makes a PDF writes its XMP with its own toolkit, named in the "
+                                        "packet's x:xmptk; a packet written by a program that edits metadata was put "
+                                        "there afterwards. Archives and publishers add titles and keywords so too.")
              :revision (revision-index last)
              :objects (remove nil (list (metadata-reading-xmp-number reading)))
              :evidence (and (metadata-reading-xmp-number reading)
@@ -351,10 +353,11 @@ that edits PDFs, and Acrobat saving again what another program made."
             do (push (found :record (format nil "~{~a~#[~; and ~:;, ~]~} name~:[s~;~] ~a, ~a: the file passed ~
                                                  through a program that edits PDFs."
                                             places-in-order (rest places-in-order) name what)
-                            :rule (format nil "The programs a file names in its producer and creator, as ~
-                                               *pdf-tools* lists them, tell how it was made and changed. Honest ~
-                                               files pass through such programs too, a scan's text recognition in ~
-                                               Acrobat among them, so it is for the record, each program once.")
+                            :rule (concatenate 'string "The programs a file names in its producer and creator, as "
+                                                       "palimpsest knows them, tell how it was made and changed. "
+                                                       "Honest files pass through such programs too, a scan's text "
+                                                       "recognition in Acrobat among them, so it is for the record, "
+                                                       "each program once.")
                             :revision (revision-index last)
                             :evidence (loop for place in places-in-order
                                             append (if (char= #\/ (char place 0))
@@ -368,8 +371,9 @@ that edits PDFs, and Acrobat saving again what another program made."
                       (not (search "pdfmaker" producer))))
                (not (search "acrobat" (string-downcase creator))))
       (push (found :record (format nil "It was made by ~a and saved again by ~a." creator producer)
-                   :rule (format nil "A producer naming Adobe Acrobat (not Distiller or PDFMaker) beside a creator ~
-                                      naming another program means the file was opened and saved in Acrobat.")
+                   :rule (concatenate 'string "A producer naming Adobe Acrobat (not Distiller or PDFMaker) beside a "
+                                              "creator naming another program means the file was opened and saved in "
+                                              "Acrobat.")
                    :revision (revision-index last)
                    :evidence (append (info-evidence reading "/Creator") (info-evidence reading "/Producer"))
                    :method :other-program)
@@ -414,16 +418,16 @@ removed, another first ID."
                        :rule "XMP metadata is a stream of XML the catalogue's /Metadata names."
                        :revision (revision-index revision))
                 (found :look (format nil "~@(~a~) removes the XMP metadata." (revision-name revision))
-                       :rule (format nil "A save that drops the catalogue's /Metadata has removed what the file said ~
-                                          of itself.")
+                       :rule (concatenate 'string "A save that drops the catalogue's /Metadata has removed what the "
+                                                  "file said of itself.")
                        :revision (revision-index revision) :method :metadata-removed :kind :metadata-removed))
             out))
     (let ((a (first (revision-id pdf before))) (b (first (revision-id pdf revision))))
       (when (and a b (not (equalp a b)))
         (push (found :look (format nil "~@(~a~) gives the file another first ID than the save before: another ~
                                         document's ID, or one rewritten." (revision-name revision))
-                     :rule (format nil "The first part of a file's /ID stays the same in every save; only the second ~
-                                        changes.")
+                     :rule (concatenate 'string "The first part of a file's /ID stays the same in every save; only "
+                                                "the second changes.")
                      :revision (revision-index revision)
                      :evidence (list (format nil "before: <~a>; now: <~a>" (id-hex a) (id-hex b))
                                      (format nil "trailer of ~a at ~a" (revision-name revision)
@@ -439,8 +443,8 @@ once, differing; NIL when they do not."
     (when (and (= (length (pdf-revisions pdf)) 1) id (not (equalp (first id) (second id))))
       (found :record (format nil "The two parts of the file's /ID differ: it was saved again after it was first ~
                                   made, or its program writes them so.")
-             :rule (format nil "A program writes the two parts of /ID alike when it makes a file, and changes the ~
-                                second each time it saves it.")
+             :rule (concatenate 'string "A program writes the two parts of /ID alike when it makes a file, and "
+                                        "changes the second each time it saves it.")
              :revision 0
              :evidence (list (format nil "/ID [<~a> <~a>] in the trailer at ~a" (id-hex (first id)) (id-hex (second id))
                                      (offset-words (or (revision-trailer-at last) 0))))))))

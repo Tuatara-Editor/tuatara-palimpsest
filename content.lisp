@@ -81,8 +81,15 @@ NIL when it names none."
 each with what it inherits from the nodes above it. A node met twice, or
 deeper than 64, is passed over and noted."
   (when (eq (revision-pages revision) :unread)
-    (let ((pages '()) (seen (make-hash-table)) (count 0))
+    (let ((pages '()) (seen (make-hash-table)) (count 0) (full nil))
       (labels ((walk (value inherited depth chain)
+                 ;; once the pages are as many as may be read, the rest of the tree is left alone
+                 (when (>= count *palimpsest-most-objects*)
+                   (setf full t)
+                   (note pdf "In revision ~d, its page tree holds more than ~:d pages (*palimpsest-most-objects*): ~
+                              the rest were not read"
+                         (1+ (revision-index revision)) *palimpsest-most-objects*)
+                   (return-from walk))
                  (let* ((number (pdf-ref-p value))
                         (node (deref pdf revision value)))
                    (cond ((not (pdf-dictionary-p node)))
@@ -91,10 +98,6 @@ deeper than 64, is passed over and noted."
                                     (problem :look "its page tree meets object ~d twice, or goes deeper than 64" number)
                                     (problem :look "its page tree goes deeper than 64"))
                                 (revision-problems revision)))
-                         ((>= count *palimpsest-most-objects*)
-                          (note pdf "In revision ~d, its page tree holds more than ~:d pages ~
-                                     (*palimpsest-most-objects*): the rest were not read"
-                                (1+ (revision-index revision)) *palimpsest-most-objects*))
                          (t
                           (when number (setf (gethash number seen) t))
                           (let ((inherited (append (loop for key in '("/Resources" "/MediaBox" "/CropBox" "/Rotate")
@@ -106,6 +109,8 @@ deeper than 64, is passed over and noted."
                             (if (and (assoc "/Kids" node :test #'equal) (listp kids)
                                      (not (name-p (pdf-get node "/Type") "/Page")))
                                 (dolist (kid kids)
+                                  (when full
+                                    (return))
                                   (walk kid inherited (1+ depth) (if number (cons number chain) chain)))
                                 (flet ((inherited-value (key)
                                          (deref pdf revision (cdr (assoc key inherited :test #'string=)))))
@@ -470,21 +475,22 @@ makes a font of two-octet codes read one octet at a time."
 (defun read-cid-widths (pdf revision descendant font)
   "Set FONT's widths from the /W and /DW of DESCENDANT, the dictionary of
 the font of two-octet codes it draws with, in REVISION of PDF: at most 65,536
-codes."
-  (let ((w (dref pdf revision descendant "/W")))
+widths in all, however the ranges of /W overlap; the rest are not read."
+  (let ((w (dref pdf revision descendant "/W")) (left 65536))
     (setf (font-default-width font) (let ((d (pdf-get descendant "/DW"))) (if (realp d) d 1000)))
-    (loop while (and (consp w) (< (hash-table-count (font-widths font)) 65536))
+    (loop while (and (consp w) (plusp left))
           do (let ((first (pop w)) (next (pop w)))
                (cond ((and (integerp first) (listp next))
                       (let ((widths (deref pdf revision next)))
                         (when (and (listp widths) (not (pdf-dictionary-p widths)))
                           (loop for c from first for width in widths
-                                repeat 65536
-                                when (realp width) do (setf (gethash c (font-widths font)) width)))))
+                                while (plusp left)
+                                when (realp width) do (setf (gethash c (font-widths font)) width) (decf left)))))
                      ((and (integerp first) (integerp next) (realp (first w)))
                       (let ((width (pop w)))
-                        (loop for c from first to (min next (+ first 65535))
-                              do (setf (gethash c (font-widths font)) width))))
+                        (loop for c from first to next
+                              while (plusp left)
+                              do (setf (gethash c (font-widths font)) width) (decf left))))
                      (t (return)))))))
 
 (defun symbolic-font-p (descriptor)
@@ -524,7 +530,7 @@ for Unicode itself (platform 0)."
         (flet ((u16 (k) (+ (ash (aref data k) 8) (aref data (1+ k)))))
           (loop for record from (+ at 4) below (min end (+ at 4 (* 8 (u16 (+ at 2))))) by 8
                 thereis (and (<= (+ record 4) end)
-                           (let ((platform (u16 record)) (encoding (u16 (+ record 2))))
+                             (let ((platform (u16 record)) (encoding (u16 (+ record 2))))
                                (or (= platform 0) (and (= platform 3) (member encoding '(1 10))))))))))))
 
 (defun encoding-names-glyphs-p (pdf revision font descriptor)
@@ -646,7 +652,7 @@ once for each set of the objects its reading follows (its dictionary, its
 encoding, widths, ToUnicode map, descriptor and descendant), so that a
 revision in which any of them is another reads its own."
   (let ((key (or (pdf-ref-p value) value))
-        (cache (or (getf (pdf-cache pdf) :fonts) (setf (getf (pdf-cache pdf) :fonts) (make-hash-table :test 'eql)))))
+        (cache (kept-for-pdf (pdf :fonts) (make-hash-table :test 'eql))))
     (or (loop for (font . read) in (gethash key cache)
               when (every (lambda (pair) (same-object-p (cdr pair) (revision-object pdf revision (car pair)))) read)
                 return font)
@@ -798,30 +804,30 @@ FILL-AT and STROKE-AT, where the operators setting the colours are, each
 (setf (documentation 'state-p 'function) "True when OBJECT is a STATE."
       (documentation 'copy-state 'function) "A copy of a STATE, for q to keep and Q to bring back.")
 
-(defun bounded (x)
+(defun coordinate-bounded (x)
   "The real X as a double-float, no further from 0 than *FARTHEST-COORDINATE*."
   (float (max (- *farthest-coordinate*) (min *farthest-coordinate* x)) 1d0))
 
-(defun times (m n)
+(defun matrix-times (m n)
   "The matrix M times the matrix N, each (a b c d e f) as a PDF writes them,
-each entry BOUNDED."
+each entry COORDINATE-BOUNDED."
   (destructuring-bind (a b c d e f) m
     (destructuring-bind (a2 b2 c2 d2 e2 f2) n
-      (list (bounded (+ (* a a2) (* b c2))) (bounded (+ (* a b2) (* b d2)))
-            (bounded (+ (* c a2) (* d c2))) (bounded (+ (* c b2) (* d d2)))
-            (bounded (+ (* e a2) (* f c2) e2)) (bounded (+ (* e b2) (* f d2) f2))))))
+      (list (coordinate-bounded (+ (* a a2) (* b c2))) (coordinate-bounded (+ (* a b2) (* b d2)))
+            (coordinate-bounded (+ (* c a2) (* d c2))) (coordinate-bounded (+ (* c b2) (* d d2)))
+            (coordinate-bounded (+ (* e a2) (* f c2) e2)) (coordinate-bounded (+ (* e b2) (* f d2) f2))))))
 
 (defun translated (m dx dy)
   "The matrix M, (a b c d e f) as a PDF writes it, moved by DX DY in its own
 units: (1 0 0 1 DX DY) times M, its new entries BOUNDED, its first four the
 same, so that text moved on along its line makes no more than it must."
   (destructuring-bind (a b c d e f) m
-    (list a b c d (bounded (+ (* dx a) (* dy c) e)) (bounded (+ (* dx b) (* dy d) f)))))
+    (list a b c d (coordinate-bounded (+ (* dx a) (* dy c) e)) (coordinate-bounded (+ (* dx b) (* dy d) f)))))
 
 (defun apply-matrix (m x y)
   "The point X Y moved by the matrix M, as two values, each BOUNDED."
   (destructuring-bind (a b c d e f) m
-    (values (bounded (+ (* a x) (* c y) e)) (bounded (+ (* b x) (* d y) f)))))
+    (values (coordinate-bounded (+ (* a x) (* c y) e)) (coordinate-bounded (+ (* b x) (* d y) f)))))
 
 (defun matrix-p (value)
   "True when VALUE is a matrix: six numbers."
@@ -829,8 +835,9 @@ same, so that text moved on along its line makes no more than it must."
 
 (defun colour-of (operands)
   "The colour OPERANDS give (one grey, three red green blue, four cyan magenta
-yellow black), as (red green blue); NIL for another kind."
-  (let ((numbers (remove-if-not #'realp operands)))
+yellow black), as (red green blue), each 0 to 1; NIL for another kind. Each
+operand is held to 0 to 1 first, as readers draw it."
+  (let ((numbers (mapcar (lambda (x) (max 0 (min 1 x))) (remove-if-not #'realp operands))))
     (case (length numbers)
       (1 (let ((g (first numbers))) (list g g g)))
       (3 numbers)
@@ -1392,6 +1399,10 @@ coordinates."
         (t (list (max (first a) (first b)) (max (second a) (second b))
                  (min (third a) (third b)) (min (fourth a) (fourth b))))))
 
+(defun mark-box (mark)
+  "MARK's box, as (X0 Y0 X1 Y1)."
+  (list (mark-x0 mark) (mark-y0 mark) (mark-x1 mark) (mark-y1 mark)))
+
 (defun inside-box-p (box x y &optional (slack 0.5))
   "True when the point X Y is within BOX, give or take SLACK."
   (and (<= (- (first box) slack) x (+ (third box) slack)) (<= (- (second box) slack) y (+ (fourth box) slack))))
@@ -1661,7 +1672,7 @@ on after each (NUDGES), its font, size and colour."
   (let ((state (content-reading-state reading)) (stops (content-reading-stops reading)))
     (destructuring-bind (x y m) start
       (multiple-value-bind (x1 y1)
-          (apply-matrix (times (content-reading-tm reading) (state-ctm state)) 0 (state-rise state))
+          (apply-matrix (matrix-times (content-reading-tm reading) (state-ctm state)) 0 (state-rise state))
         (let* ((size (state-size state)) (scale (state-scale state))
                (up (sqrt (+ (expt (third m) 2) (expt (fourth m) 2))))
                (across (sqrt (+ (expt (first m) 2) (expt (second m) 2))))
@@ -1724,7 +1735,7 @@ their text added (TEXT-MARK) when the font is known and shows any."
                    (when (= (length codes) 1) (incf singles))
                    (dolist (code codes)
                      (unless start
-                       (let ((m (times tm (state-ctm state))))
+                       (let ((m (matrix-times tm (state-ctm state))))
                          (multiple-value-bind (x y) (apply-matrix m 0 (state-rise state)) (setf start (list x y m)))))
                      (write-string (cdr code) text)
                      (when drawn
@@ -1817,7 +1828,7 @@ in the unit square of its CTM."
 
 (defun operand-number (operands k)
   "The Kth of OPERANDS, from 0, bounded (BOUNDED) when it is a number, else 0."
-  (let ((v (nth k operands))) (if (realp v) (bounded v) 0)))
+  (let ((v (nth k operands))) (if (realp v) (coordinate-bounded v) 0)))
 
 (defun graphics-state-operator (reading name)
   "Take into READING's graphics state the graphics state parameters named
@@ -1858,7 +1869,7 @@ q Q cm w gs and the colour operators."
                     (stack (decf (content-reading-stack-depth reading))
                            (setf state (pop stack)))))
         (:|cm| (when (and (= (length operands) 6) (every #'realp operands))
-                 (setf (state-ctm state) (times operands (state-ctm state)))))
+                 (setf (state-ctm state) (matrix-times operands (state-ctm state)))))
         (:|w| (when (realp (first operands)) (setf (state-line-width state) (operand-number operands 0))))
         (:|gs| (graphics-state-operator reading (first operands)))
         ((:|g| :|rg| :|k|)
@@ -2036,7 +2047,7 @@ is off."
                           (inner (copy-state (content-reading-state reading))))
                       (when data
                         (let ((matrix (pdf-get dict "/Matrix")))
-                          (when (matrix-p matrix) (setf (state-ctm inner) (times matrix (state-ctm inner)))))
+                          (when (matrix-p matrix) (setf (state-ctm inner) (matrix-times matrix (state-ctm inner)))))
                         (form-clip inner (box-of (dref pdf revision dict "/BBox")))
                         (read-content drawing data
                                       (or (let ((r (dref pdf revision dict "/Resources"))) (and (pdf-dictionary-p r) r))
@@ -2163,7 +2174,7 @@ is read: that is noted in PDF, and nothing is drawn."
   "What PAGE draws in REVISION (PAGE-MARKS), kept to be used again while the
 pages kept draw no more than *MOST-MARKS-KEPT* marks together, those kept
 longest let go first."
-  (let* ((cache (or (getf (pdf-cache pdf) :marks) (setf (getf (pdf-cache pdf) :marks) (make-hash-table :test 'equal))))
+  (let* ((cache (kept-for-pdf (pdf :marks) (make-hash-table :test 'equal)))
          (key (list (revision-index revision) (page-index page)))
          (kept (gethash key cache)))
     (if kept

@@ -272,7 +272,7 @@ findings. True when it framed any."
                         (when (glyph-on-mark-p glyph mark page)
                           (setf drawn t)
                           (frame-glyph frame mark glyph width height label (funcall strength-of entry)))))))
-      (frame-groups copies "copy" (lambda (entry) (if (eq (fifth entry) :strong) :strong :look)))
+      (frame-groups copies "copy" (lambda (entry) (if (eq (copy-group-strength entry) :strong) :strong :look)))
       (dolist (piece pieces)
         (when (and (eql (block-piece-picture piece) (mark-object mark))
                    (eql (block-piece-page piece) (page-index page)))
@@ -285,16 +285,21 @@ findings. True when it framed any."
 
 (defun hatch-clipped-ink (out glyph mark width height)
   "Write to OUT a grey hatch over each pixel of GLYPH, cut from the picture
-MARK draws (WIDTH by HEIGHT pixels), that is ink the scanner clipped. True
-when there was any."
+MARK draws (WIDTH by HEIGHT pixels), that is ink the scanner clipped, as
+one path stroked once. True when there was any."
   (let ((pixels (glyph-pixels glyph)) (across (glyph-width glyph)) (any nil))
-    (dotimes (j (glyph-box-height glyph) any)
+    (dotimes (j (glyph-box-height glyph))
       (dotimes (i (glyph-box-width glyph))
         (when (<= (aref pixels (+ (* (+ 2 j) across) 2 i)) (glyph-clipped glyph))
-          (setf any t)
+          (unless any
+            (write-line "q 0.6 0.6 0.6 RG 0.1 w" out)
+            (setf any t))
           (let ((x (+ (glyph-x0 glyph) i)) (y (+ (glyph-y0 glyph) j)))
             (destructuring-bind (px0 py0 px1 py1) (picture-page-box mark (list x y (1+ x) (1+ y)) width height)
-              (format out "q 0.6 0.6 0.6 RG 0.1 w ~,3f ~,3f m ~,3f ~,3f l S Q~%" px0 py0 px1 py1))))))))
+              (format out "~,3f ~,3f m ~,3f ~,3f l~%" px0 py0 px1 py1))))))
+    (when any
+      (write-line "S Q" out))
+    any))
 
 (defun frame-not-judged (out frame scan mark page &key copies bare not-judged)
   "Frame on PAGE, dark green and dotted (STRENGTH-FRAME), the characters of

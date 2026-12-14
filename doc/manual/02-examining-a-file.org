@@ -19,6 +19,12 @@ file, the file on a line of rimu or of the directory editor. A picture is
 examined as one scanned page. When the buffer is not one of those, or always
 with ~C-u~, it asks =PDF or picture to examine:=.
 
+A file on another machine, =/ssh:HOST:/path= on a line of rimu or typed as the
+answer, need not be visited first. It is read into a copy here, for you alone,
+in the background, as visiting it would read it, and the copy is examined. A
+copy kept from an earlier read is used again while the file there is unchanged,
+and never for evidence. The report names the file there.
+
 It refuses what is no file, and a file that is neither a PDF nor one of those
 pictures (a PDF begins with =%PDF-=).
 

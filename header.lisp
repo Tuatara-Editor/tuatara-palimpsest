@@ -43,6 +43,11 @@ frame's SOF0 to SOF15 (START-OF-FRAME-P), DRI, COM, or its number in hex."
         ((start-of-frame-p marker) (format nil "SOF~d" (- marker #xc0)))
         (t (format nil "~2,'0x" marker))))
 
+(defun frame-kind-word (marker)
+  "The kind of JPEG frame its start-of-frame MARKER begins, in a word:
+\"baseline\", \"extended\" or \"progressive\"; NIL for another."
+  (case marker (#xc0 "baseline") (#xc1 "extended") (#xc2 "progressive")))
+
 (defun layout-words (layout)
   "LAYOUT, a JPEG-LAYOUT, in words for the record: its segments, its frame,
 its sampling, its Huffman tables and its steps (JPEG-LAYOUT-TABLES),
@@ -52,9 +57,10 @@ libjpeg's standard ones at a quality or its own."
     (let ((standard (and standard quality)))
       (format nil "segments ~{~a~^ ~}; ~a frame~@[, sampling ~{~{~dx~d~}~^ ~}~]~@[; ~a Huffman tables~]~@[; ~a~]"
               (mapcar #'marker-name (jpeg-layout-markers layout))
-              (case (jpeg-layout-frame layout)
-                ((nil) "no") (#xc0 "a baseline") (#xc1 "an extended") (#xc2 "a progressive")
-                (t (format nil "a ~a" (marker-name (jpeg-layout-frame layout)))))
+              (let* ((frame (jpeg-layout-frame layout)) (word (and frame (frame-kind-word frame))))
+                (cond ((null frame) "no")
+                      (word (format nil "~:[a~;an~] ~a" (find (char word 0) "aeiou") word))
+                      (t (format nil "a ~a" (marker-name frame)))))
               (jpeg-layout-sampling layout)
               (case (jpeg-layout-huffman layout) (:standard "the standard's") (:own "its own"))
               (cond (standard (format nil "libjpeg's standard steps at quality ~d" standard))
@@ -72,7 +78,7 @@ it as programs built on libjpeg do."
           (let ((frame (jpeg-layout-frame layout)))
             (and frame (/= frame #xc0)
                  (list (format nil "its frame is ~a (~a), not the baseline one a device writes"
-                               (case frame (#xc2 "progressive") (#xc1 "extended") (t "another kind"))
+                               (or (frame-kind-word frame) "another kind")
                                (marker-name frame)))))))
 
 (defun header-findings (layout fields name &key place)
@@ -271,7 +277,7 @@ fitted, in words. NIL and why not, in words, when it cannot be judged."
       (return-from thumbnail-likeness (values nil "the thumbnail shows too little to be set beside the picture")))
     (destructuring-bind (misfit likeness residual a b gain rw rh (x0 y0 quarter mirror kind)) best
       (declare (ignore misfit))
-      (let* ((size (max 8 (floor rw 10))) (worst (list 0 0 nil))
+      (let* ((size (min (max 8 (floor rw 10)) rw rh)) (worst (list 0 0 nil))
              ;; cells a size apart, and a last one flush with the edge, so that no strip goes unread
              (starts (lambda (extent)
                        (let ((all (loop for at from 0 to (- extent size) by size collect at)))
@@ -425,7 +431,7 @@ draws say beside the device its EXIF names (JPEG-HEADER-FINDINGS)."
                  (when head
                    (setf out (revappend
                               (jpeg-header-findings
-                               (or (picture-head-layout pdf revision m) (jpeg-layout head))
+                               (or (picture-head-layout pdf revision m head) (jpeg-layout head))
                                (picture-fields (octets-metadata head :jpeg))
                                (format nil "the JPEG picture ~a (object ~d) on page ~d"
                                        (mark-text m) (mark-object m) (1+ (page-index page)))

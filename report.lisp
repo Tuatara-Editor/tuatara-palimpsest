@@ -143,7 +143,7 @@ shut in (EXAMINE-SHUT-IN), and the report made from what that sent back
   (let* ((path (palimpsest-job-path job))
          (directory (palimpsest-job-directory job))
          (analysis (make-analysis :path path :name (native-file-name path) :directory directory
-                                  :place (abbreviated-path path))))
+                                  :place (report-place path))))
     (handler-case
         (take-examined analysis (shut-in 'examine-shut-in (cons path (palimpsest-job-references job)) directory
                                          (format nil "The check of ~a" (analysis-name analysis))
@@ -158,11 +158,6 @@ shut in (EXAMINE-SHUT-IN), and the report made from what that sent back
       (check-stopped (condition) (setf (analysis-stopped analysis) (check-stopped-words condition))))
     (setf (analysis-shown analysis) (shown-text (shown-pieces analysis))
           (palimpsest-job-analysis job) analysis)))
-
-(defun hex-sum-p (value)
-  "True when VALUE is a SHA-256 sum written in hex, in either case: a string of 64 hex digits. Sums that
-come back from the work shut in are checked by this, not by Tuatara's SHA-256-HEX-P, which takes small letters only."
-  (and (stringp value) (= 64 (length value)) (every (lambda (c) (digit-char-p c 16)) value)))
 
 (defun examine-file (path directory &key place references)
   "Examine the file at PATH as the work shut in does: read whole and those
@@ -245,7 +240,7 @@ directory."
       (declare (ignore more))
       (let ((directory (analysis-directory analysis)))
         (setf (analysis-size analysis) (and (integerp size) (<= 0 size) size)
-              (analysis-sha256 analysis) (and (hex-sum-p sum) sum)
+              (analysis-sha256 analysis) (and (sha256-hex-p sum) sum)
               (analysis-picture analysis) (and (stringp kind)
                                                (car (find kind *picture-kinds*
                                                           :key (lambda (entry) (symbol-name (car entry)))
@@ -260,7 +255,7 @@ directory."
                               (declare (ignore more))
                               (let ((file (path-join directory (format nil "revision-~d.pdf" k)))
                                     (log (path-join directory (format nil "revision-~d.log" k))))
-                                (if (and (hex-sum-p sum)
+                                (if (and (sha256-hex-p sum)
                                          (eq :regular (path-kind file :follow nil))
                                          (eq :regular (path-kind log :follow nil)))
                                     (list file log sum)
@@ -909,11 +904,18 @@ left to the editor (SHOWN-PIECES)."
                        (lambda (buffer) (report-render buffer (palimpsest-job-analysis job)))
                        "~a could not be examined: ~a~%"))
 
+(defun report-place (path)
+  "The file at PATH, a native name, as a report names it: the file on another
+machine it is the copy of (REMOTE-COPY-ORIGIN), else its path, ~ for your
+home directory."
+  (or (remote-copy-origin path) (abbreviated-path path)))
+
 (defun palimpsest-buffer (native)
   "The buffer of the report on the PDF at NATIVE: the one there is, else a
 new one, the PDF examined for it in the background (EXAMINE), its revisions
-written to a directory of its own, deleted when it is closed."
-  (let ((name (native-file-name native)))
+written to a directory of its own, deleted when it is closed. A copy of a
+file on another machine is named after that file."
+  (let ((name (native-file-name (or (remote-copy-origin native) native))))
     (reading-buffer '*palimpsest-reports* (lambda (b) (buffer-local b 'palimpsest-path)) native
                     (format nil "*Palimpsest: ~a*" name)
                     (format nil "Examining ~a for signs of editing...~%" name)
@@ -961,13 +963,12 @@ report and the fingerprint (SOURCE NIL)."
                 when file append (list (list file (native-file-name file) sum) (list log (native-file-name log) nil)))
           (list (list nil (report-file-name analysis) nil) (list nil (fingerprint-file-name analysis) nil))))
 
-(defun directory-refusal (analysis directory)
-  "Why nothing of ANALYSIS's may be written in DIRECTORY, in words: it is
+(defun directory-refusal (directory)
+  "Why nothing of a report's may be written in DIRECTORY, in words: it is
 within palimpsest's own directory in the cache, told by where DIRECTORY really
 leads, through links too, or a directory Tuatara writes nothing in, an
 evidence directory, every link followed (WRITING-REFUSAL); NIL when it may.
 Beside the PDF examined it may, unless that is an evidence directory."
-  (declare (ignore analysis))
   (flet ((real (path) (slash-ended (or (real-path-or-parent (string-right-trim "/" path)) path))))
     (let ((cache (private-cache-directory "palimpsest/")))
       (cond ((or (path-within-p directory cache) (path-within-p (real directory) (real cache)))
@@ -981,11 +982,11 @@ was last saved to, else in the home directory."
                (if (analysis-saved analysis) (abbreviated-path (slash-ended (analysis-saved analysis))) "~/")
                name))
 
-(defun target-refusal (analysis target &rest also)
-  "Why nothing of ANALYSIS's may be written as TARGET, a native name, nor as
+(defun target-refusal (target &rest also)
+  "Why nothing of a report's may be written as TARGET, a native name, nor as
 the files ALSO beside it, in words: TARGET's directory may not be written in
 \(DIRECTORY-REFUSAL), or some of them are there already; NIL when they may."
-  (or (directory-refusal analysis (parent-path target))
+  (or (directory-refusal (parent-path target))
       (let ((there (loop for path in (cons target also)
                          when (path-kind path :follow nil) collect (native-file-name path))))
         (and there
@@ -996,7 +997,7 @@ the files ALSO beside it, in words: TARGET's directory may not be written in
 in words; NIL when they can."
   (cond ((notany #'first (analysis-files analysis)) "no revision was written to save")
         ((and (path-kind directory) (not (eq :directory (path-kind directory)))) "it is not a directory")
-        (t (apply #'target-refusal analysis
+        (t (apply #'target-refusal
                   (loop for (nil name) in (saved-names analysis) collect (path-join (slash-ended directory) name))))))
 
 (defun ask-write-target (analysis prompt name &key also)
@@ -1006,7 +1007,7 @@ nothing may be written there (TARGET-REFUSAL), why said. ALSO is a function of
 the name giving the other files written beside it."
   (let ((target (read-new-native-path prompt :initial (offered-path analysis name) :writing t)))
     (when target
-      (let ((refusal (apply #'target-refusal analysis target (and also (funcall also target)))))
+      (let ((refusal (apply #'target-refusal target (and also (funcall also target)))))
         (if refusal
             (progn (message "Not written to ~a: ~a" (abbreviated-path target) refusal) nil)
             target)))))
@@ -1439,8 +1440,8 @@ it, on point's line; NIL when there is none."
          (line (buffer-line-text buffer start))
          (column (length (buffer-string buffer :start start :end point)))
          (before nil))
-    (cl-ppcre:do-scans (s e rs re "\\d+" line nil)
-      (declare (ignore rs re))
+    (cl-ppcre:do-scans (s e starts ends "\\d+" line nil)
+      (declare (ignore starts ends))
       (cond ((> s column) (return))
             ((< column e) (return-from number-at-point (parse-integer line :start s :end e)))
             ((<= column (1+ e)) (setf before (cons s e)))))
@@ -1503,20 +1504,37 @@ editing or forgery that examiners know, each with its evidence. A picture is
 examined as one scanned page, as a PDF's are, with what it says of itself (EXIF,
 XMP, its comments and text) and, for a JPEG, whether it was saved twice. The
 file the current buffer shows when it is one of these (a PDF's or picture's
-view, a visited file, a file on rimu's line), else, or with
-\\[universal-argument], one asked for. The report is made in the background.
+view, a visited file, a file on rimu's line, here or on another machine),
+else, or with \\[universal-argument], one asked for. A file on another
+machine is read into a copy here for you alone, in the background, and the
+report names the file there. The report is made in the background.
 Nothing in the file is run and the file is never changed; each revision of a PDF
 is written, with a log of how to find its signs by hand, to a directory for you
 alone."
-  (let* ((shown (and (not (prefix-argument)) (shown-file (current-buffer))))
-         (shown-examinable (and shown (examinable-p (native (expand-path shown)))))
-         (path (if shown-examinable shown (read-file-path "PDF or picture to examine: " :note nil))))
-    (when path
-      (let ((native (native (expand-path path))))
-        (cond
-          ((not (eq :regular (ignore-errors (path-kind native))))
-           (message "~a is not a file" (abbreviated-path native)))
-          ((not (or shown-examinable (examinable-p native)))
-           (message "~a is neither a PDF nor a PNG, JPEG or TIFF picture, by its first octets"
-                    (abbreviated-path native)))
-          (t (show-buffer (palimpsest-buffer native))))))))
+  (examine-named (and (not (prefix-argument)) (shown-file (current-buffer)))))
+
+(defun examine-named (shown)
+  "Show the report on SHOWN, the file the current buffer shows, here or on
+another machine, read into a copy here first when it is there; when it is
+none, no file, or neither a PDF nor a picture palimpsest examines, the report
+on a file asked for. Nothing for no answer."
+  (labels ((examine (name asked)
+             (local-copies-later name
+                                 (lambda (paths more)
+                                   (declare (ignore more))
+                                   (let ((native (first paths)))
+                                     (cond ((and native (examinable-p native))
+                                            (let ((report (palimpsest-buffer native)))
+                                              (show-buffer report)
+                                              ;; the copy is held until the report's job has ended
+                                              (first (last (jobs-of report :running t)))))
+                                           ((not asked) (ask))
+                                           ((null native) (message "~a is not a file" (escape-controls name)))
+                                           (t (message "~a is neither a PDF nor a PNG, JPEG or TIFF picture, by ~
+                                                        its first octets"
+                                                       (report-place native))))))
+                                 :take (constantly nil)))
+           (ask ()
+             (let ((path (read-file-path "PDF or picture to examine: " :note nil)))
+               (when path (examine path t)))))
+    (if shown (examine shown nil) (ask))))

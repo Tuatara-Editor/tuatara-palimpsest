@@ -46,12 +46,11 @@ upright (UPRIGHT-PICTURE-P)."
     (let* ((px0 (mark-x0 picture)) (py1 (mark-y1 picture))
            (sx (/ width (max 1d-6 (- (mark-x1 picture) px0))))
            (sy (/ height (max 1d-6 (- py1 (mark-y0 picture)))))
-           (box (list (mark-x0 picture) (mark-y0 picture) (mark-x1 picture) (mark-y1 picture)))
            (out '()))
       (loop for m across marks
             for frame = (mark-frame m)
             when (and (eq (mark-kind m) :text) (invisible-text-p m) frame
-                      (inside-box-p box (* 1/2 (+ (mark-x0 m) (mark-x1 m))) (* 1/2 (+ (mark-y0 m) (mark-y1 m))) 0))
+                      (centre-inside-p m picture 0))
               do (let ((ox (aref frame 0)) (oy (aref frame 1)) (ax (aref frame 2)) (ay (aref frame 3))
                        (ux (aref frame 4)) (uy (aref frame 5)))
                    (loop for (word first last) in (mark-placed-words m t)
@@ -87,9 +86,7 @@ excluded) are darker than DARK."
 
 (defparameter *layer-margin* 0.1
   "How far about a word of a text layer ink is looked for, in heights of its
-characters, for the word to stand on ink: honest layers from the scans
-measured put 99.9 % of their words on ink within their own box, and all but
-single letters on a rule or a speck within this.")
+characters, for the word to stand on ink. See doc/measures.org.")
 
 (defparameter *layer-contrast-least* 40
   "How many grey levels the paper of a scanned page must be lighter than its
@@ -198,11 +195,8 @@ turned or flipped (UPRIGHT-PICTURE-P) under invisible text, is not judged at
 all."
   (let ((lw (layer-words marks mark width height)))
     (when (and (null lw) (not (upright-picture-p mark))
-               (let ((box (list (mark-x0 mark) (mark-y0 mark) (mark-x1 mark) (mark-y1 mark))))
-                 (some (lambda (m) (and (eq (mark-kind m) :text) (invisible-text-p m)
-                                        (inside-box-p box (* 1/2 (+ (mark-x0 m) (mark-x1 m)))
-                                                      (* 1/2 (+ (mark-y0 m) (mark-y1 m))) 0)))
-                       marks)))
+               (some (lambda (m) (and (eq (mark-kind m) :text) (invisible-text-p m) (centre-inside-p m mark 0)))
+                     marks))
       (return-from scan-layer
         (make-layer-reading :unjudged "the picture is drawn turned or flipped")))
     (when lw

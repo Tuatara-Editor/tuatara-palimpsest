@@ -138,10 +138,7 @@ and one whose stops run backwards from its end to its start."
 \(CHARACTER-HIDDEN-P), as a vector of booleans, one for each character of its
 text, or NIL when they hide none. Spaces are never hidden."
   (let* ((text (mark-text run)) (n (length text)) (hidden nil)
-         (reach (let ((boxes (mapcar (lambda (c)
-                                       (let ((s (coverage-shape c)))
-                                         (list (mark-x0 s) (mark-y0 s) (mark-x1 s) (mark-y1 s))))
-                                     coverages)))
+         (reach (let ((boxes (mapcar (lambda (c) (mark-box (coverage-shape c))) coverages)))
                   (list (reduce #'min boxes :key #'first) (reduce #'min boxes :key #'second)
                         (reduce #'max boxes :key #'third) (reduce #'max boxes :key #'fourth)))))
     (when (and (mark-frame run) (mark-stops run))

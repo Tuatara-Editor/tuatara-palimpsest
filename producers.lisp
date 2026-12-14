@@ -139,11 +139,13 @@ follows it, so that canvas does not name Canva; within a word run together
                        (let ((own (first tool)))
                          (every (lambda (at)
                                   (some (lambda (other)
-                                          (let ((name (string-downcase (second other))))
-                                            (and (not (eq other tool))
-                                                 (some (lambda (from)
-                                                         (<= from at (+ at (length own)) (+ from (length name))))
-                                                       (places name)))))
+                                          (and (not (eq other tool))
+                                               ;; the other found by the text it is known by, or by its name
+                                               (some (lambda (name)
+                                                       (some (lambda (from)
+                                                               (<= from at (+ at (length own)) (+ from (length name))))
+                                                             (places name)))
+                                                     (list (first other) (string-downcase (second other))))))
                                         named))
                                 (places own))))
                      named))))))
@@ -219,10 +221,10 @@ save holds no such signature."
                  ;; where the fourth number begins: past three runs of digits after the bracket
                  (last (and close (let ((i (1+ open)))
                                     (loop repeat 3
-                                          do (setf i (position-if #'digit-p octets :start i :end close))
+                                          do (setf i (position-if #'octet-digit-p octets :start i :end close))
                                              (unless i (return nil))
-                                             (setf i (position-if-not #'digit-p octets :start i :end close)))
-                                    (and i (position-if #'digit-p octets :start i :end close))))))
+                                             (setf i (position-if-not #'octet-digit-p octets :start i :end close)))
+                                    (and i (position-if #'octet-digit-p octets :start i :end close))))))
             (when last
               (unless copy (setf copy (subseq octets 0 end)))
               (fill copy 48 :start (1+ (second range)) :end (1- (third range)))

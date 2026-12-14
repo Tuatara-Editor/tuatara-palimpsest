@@ -1,6 +1,6 @@
 ;;;; palimpsest.lisp --- The palimpsest package: a PDF's saves taken apart, and the signs of its editing found.
 ;;;; Copyright (C) 2026 Michael A Jones.  GPL-3.0-or-later; see LICENSE.
-;;;; Needs: Tuatara 0.90.52
+;;;; Needs: Tuatara 0.90.65
 ;;;;
 ;;;; One line in the init file loads it: (load-package "palimpsest").
 
@@ -18,7 +18,7 @@ octets alone."))
    :install "install ImageMagick or GraphicsMagick")
  '("pdftoppm" "reads fax (CCITT) and JBIG2 pictures" :install "install poppler-utils (poppler)"))
 
-(dolist (file '("groups" "pdf" "shut-in" "content" "covers" "findings" "metadata" "producers" "structure"
+(dolist (file '("numbers" "groups" "pdf" "shut-in" "content" "covers" "findings" "metadata" "producers" "structure"
                 "page-checks" "objects" "signatures" "widths" "pixels" "marks" "unlike" "copies" "pieces" "turned"
                 "local" "resolution" "methods" "jpeg" "credentials" "generated" "copied" "layers" "chat" "figures"
                 "reference" "picture" "dates" "header" "report" "draw" "shapes" "repeats" "checks" "install"))

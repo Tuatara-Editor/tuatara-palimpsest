@@ -137,9 +137,9 @@ of their size on their page come last, each with its line and its place in it:
 on its scanned page. Those pages follow the pages of shapes in the same PDF,
 with the characters that match nothing framed there with the same label.
 Characters not judged, because too few pixels are left once the ink the scanner
-clipped is set aside, are framed dotted as
-~C-c d~ frames them and labelled =not judged: clipped=, with the key line,
-both where they are set and on the scanned page.
+clipped is set aside, are framed dotted, as ~C-c d~ frames them, and labelled
+=not judged: clipped=, with the key line, both where they are set and on the
+scanned page.
 
 The view is the revision whose part of the report the cursor is in, else the
 latest, with one save more, made in the background and written to the report's

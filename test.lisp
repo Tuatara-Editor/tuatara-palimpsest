@@ -147,15 +147,8 @@ to REPEATS times 258 octets."
 ;;; Saves, cross-references and objects
 
 (define-test (palimpsest palimpsest-defines-no-core-names)
-  ;; SHA256-HEX-P is Tuatara's (small letters only): the package defines none of its own, and its own check of
-  ;; the sums that come back from the work shut in still takes either case
-  (false (eq (find-package "PALIMPSEST") (symbol-package (find-symbol "SHA256-HEX-P" "PALIMPSEST"))))
-  (let ((lower (make-string 64 :initial-element #\a)) (upper (make-string 64 :initial-element #\A)))
-    (true (palimpsest::hex-sum-p lower))
-    (true (palimpsest::hex-sum-p upper))
-    (false (palimpsest::hex-sum-p (subseq lower 1)))
-    (false (palimpsest::hex-sum-p (make-string 64 :initial-element #\g)))
-    (false (palimpsest::hex-sum-p nil))))
+  ;; SHA256-HEX-P is Tuatara's: the package defines none of its own
+  (false (eq (find-package "PALIMPSEST") (symbol-package (find-symbol "SHA256-HEX-P" "PALIMPSEST")))))
 
 (define-test (palimpsest palimpsest-saves-found)
   (multiple-value-bind (pdf accounts findings) (pal-read (pal-edited))
@@ -957,6 +950,38 @@ and with INFO the document information written again."
                           (list (cons 30 range)))))
     (false (pal-finding (nth-value 2 (pal-read moved)) nil "cannot be read"))))
 
+;; A /ByteRange written as a writer may and palimpsest does not read is worth a look, never strong; its numbers
+;; given by reference are followed
+(define-test (palimpsest palimpsest-signature-range-unread-not-strong)
+  (flet ((ranged (make)
+           ;; the signed invoice with its /ByteRange written anew by MAKE from its four numbers, padded to its
+           ;; length, and the objects MAKE gives as its second value saved after it
+           (let* ((text (map 'string #'code-char (pal-signed)))
+                  (at (+ (search "/ByteRange [" text) 12))
+                  (end (position #\] text :start at))
+                  (numbers (loop for start = at then (1+ stop)
+                                 for stop = (position #\Space text :start start :end end)
+                                 collect (parse-integer text :start start :end (or stop end))
+                                 while stop))
+                  (range (multiple-value-list (apply make numbers)))
+                  (octets (pal-octets (subseq text 0 (1- at)) (first range)
+                                      (make-string (- end at -2 (length (first range))) :initial-element #\Space)
+                                      (subseq text (1+ end)))))
+             (if (second range) (pal-save octets (second range)) octets))))
+    (dolist (make (list (lambda (a b c d) (format nil "[~d ~d ~d ~d 0 0]" a b c d))
+                        (lambda (a b c d) (format nil "[~d ~d.0 ~d ~d]" a b c d))
+                        (lambda (a b c d) (declare (ignore d)) (format nil "[~d ~d ~d]" a b c))))
+      (let ((findings (nth-value 2 (pal-read (ranged make)))))
+        (false (pal-finding findings :strong "") "~s" (mapcar #'palimpsest::finding-words findings))
+        (true (pal-finding findings :look "cannot be read here") "~s" (mapcar #'palimpsest::finding-words findings))
+        ;; a range of three pairs passes every check unmade, and the finding says so
+        (true (pal-finding findings :look "none of the signature's checks is made, so it vouches for nothing")
+              "~s" (mapcar #'palimpsest::finding-words findings))))
+    ;; a number given by reference is followed and the range read
+    (let ((moved (ranged (lambda (a b c d)
+                           (values (format nil "[~d ~d ~d 30 0 R]" a b c) (list (cons 30 (format nil "~d" d))))))))
+      (false (pal-finding (nth-value 2 (pal-read moved)) nil "cannot be read")))))
+
 (define-test (palimpsest palimpsest-bad-values-cost-one-operator)
   ;; a font whose /W names a number, a Lab colour of 60 digits, a sampled function whose /Domain holds one
   ;; number: each costs its font's widths or its operator, said, and every page check still finishes
@@ -975,6 +1000,18 @@ and with INFO the document information written again."
                                                       ("/BitsPerSample" . 8))
                                          0.5))
   (true (palimpsest::colour-in nil nil '(:lab) (list (expt 10 60) 0 0) nil)))
+
+(define-test (palimpsest palimpsest-cid-widths-bounded-in-all)
+  ;; ranges of /W that name the same codes over and over cost 65,536 widths in all, not as many per range
+  (let ((font (palimpsest::make-font)))
+    (palimpsest::read-cid-widths nil nil (list (cons "/W" (list 0 65534 500 0 65534 600 0 65534 700))) font)
+    (is = 500 (gethash 1 (palimpsest::font-widths font)))
+    (is = 600 (gethash 0 (palimpsest::font-widths font)))
+    (is = 65535 (hash-table-count (palimpsest::font-widths font))))
+  ;; an honest /W of ranges and lists is read whole
+  (let ((font (palimpsest::make-font)))
+    (palimpsest::read-cid-widths nil nil (list (cons "/W" (list 1 (list 250 300) 10 20 400))) font)
+    (is equal '(250 300 400 400) (mapcar (lambda (c) (gethash c (palimpsest::font-widths font))) '(1 2 10 20)))))
 
 (define-test (palimpsest palimpsest-deep-nesting-bounded)
   ;; q nested past 256 deep is counted, not kept, so that as many Q bring the state back to where it began
@@ -1324,7 +1361,7 @@ FONTS beside it (each a base font name)."
       (is equal '((:removed "Total: 100") (:added "Total: 900"))
           (palimpsest::page-change-text (first (palimpsest::account-changes (second accounts)))))
       (true (<= (getf (palimpsest::pdf-cache pdf) :marks-kept 0) 2))
-      (true (<= (hash-table-count (getf (palimpsest::pdf-cache pdf) :marks)) 1))
+      (true (<= (hash-table-count (first (getf (palimpsest::pdf-cache pdf) :marks))) 1))
       (false (find-if (lambda (n) (search "operators in all" n)) (palimpsest::pdf-notes pdf)))))
   ;; one budget of operators for every save's pages together: past it nothing more is read, and that is noted
   (let ((palimpsest::*most-operators-in-all* 12))
@@ -1339,6 +1376,25 @@ FONTS beside it (each a base font name)."
 (defun pal-shown-text (shown)
   "The text of SHOWN, a report or list made to be shown (SHOWN-TEXT), as a string."
   (tuatara:octets-string (first shown)))
+
+(defun pal-reported (octets name &key shut-in (then #'identity) beside)
+  "OCTETS written as NAME in a directory of the test's own and examined as M-x palimpsest examines it, shut in
+with SHUT-IN, else in the tests' process: what THEN gives of the editor's ANALYSIS, called while the file is
+there. BESIDE, each (NAME . OCTETS), are written beside it and given as its known-genuine files."
+  (with-test-directory (dir)
+    (flet ((file (name octets)
+             (let ((path (namestring (ensure-directories-exist (merge-pathnames (format nil "evidence/~a" name) dir)))))
+               (with-open-file (out path :direction :output :element-type '(unsigned-byte 8))
+                 (write-sequence octets out))
+               path)))
+      (let* ((path (file name octets))
+             (directory (tuatara.defaults::new-private-directory
+                         (tuatara.defaults::private-cache-directory "palimpsest/")))
+             (references (loop for (name . octets) in beside collect (file name octets)))
+             (job (palimpsest::make-palimpsest-job nil path directory references))
+             (palimpsest::*palimpsest-shut-in* shut-in))
+        (palimpsest::examine job)
+        (funcall then (palimpsest::palimpsest-job-analysis job))))))
 
 (define-test (palimpsest palimpsest-report-made-as-octets)
   ;; the report's text is made as octets where the file is examined, so that the editor shows it without encoding it
@@ -1368,25 +1424,6 @@ FONTS beside it (each a base font name)."
                                                      (palimpsest::examinable-p path))
                    (is eq examined kind "~a" name)
                    (is = 1 reads "~a read ~d times" name reads)))))))
-
-(defun pal-reported (octets name &key shut-in (then #'identity) beside)
-  "OCTETS written as NAME in a directory of the test's own and examined as M-x palimpsest examines it, shut in
-with SHUT-IN, else in the tests' process: what THEN gives of the editor's ANALYSIS, called while the file is
-there. BESIDE, each (NAME . OCTETS), are written beside it and given as its known-genuine files."
-  (with-test-directory (dir)
-    (flet ((file (name octets)
-             (let ((path (namestring (ensure-directories-exist (merge-pathnames (format nil "evidence/~a" name) dir)))))
-               (with-open-file (out path :direction :output :element-type '(unsigned-byte 8))
-                 (write-sequence octets out))
-               path)))
-      (let* ((path (file name octets))
-             (directory (tuatara.defaults::new-private-directory
-                         (tuatara.defaults::private-cache-directory "palimpsest/")))
-             (references (loop for (name . octets) in beside collect (file name octets)))
-             (job (palimpsest::make-palimpsest-job nil path directory references))
-             (palimpsest::*palimpsest-shut-in* shut-in))
-        (palimpsest::examine job)
-        (funcall then (palimpsest::palimpsest-job-analysis job))))))
 
 (defun pal-jpeg-page ()
   "A one-page PDF whose page is one JPEG picture, a scanned page palimpsest turns into pixels in the sandbox."
@@ -1474,9 +1511,9 @@ there. BESIDE, each (NAME . OCTETS), are written beside it and given as its know
          (let* ((analysis (pal-reported octets "bomb.pdf" :shut-in t))
                 (text (pal-shown-text (palimpsest::analysis-shown analysis))))
            (pal-has (palimpsest::analysis-stopped analysis)
-                "The check of bomb.pdf stopped: it needed more than 1,024 MB of memory")
+                "The check of bomb.pdf stopped: it needed more than 1.0 GiB of memory")
            (pal-has text "Stopped")
-           (pal-has text "it needed more than 1,024 MB of memory")
+           (pal-has text "it needed more than 1.0 GiB of memory")
            (pal-has text "Not examined"))
       (sb-int:unencapsulate 'palimpsest::shut-in-memory 'small))
     ;; the editor is still here and examines the next file
@@ -1695,6 +1732,100 @@ there. BESIDE, each (NAME . OCTETS), are written beside it and given as its know
                     (is = 0 (tuatara.buffer:buffer-point buffer)))
           (when buffer (tuatara.buffer:kill-buffer buffer)))))))
 
+(define-test (palimpsest wrapped-lines-fill-as-before)
+  ;; the lines are those the hand-made filling gave, words up to as many characters as the width holds, for text
+  ;; of single spaces; a run of spaces, as a file's name quoted may hold, is kept: the lines joined by single
+  ;; spaces give the text back, and only a word wider than the width stands alone on a wider line
+  (flet ((before (text size width)
+           (let ((most (floor width (palimpsest::text-width " " size))) (lines '()) (words '()) (used 0))
+             (flet ((line () (format nil "~{~a~^ ~}" (reverse words))))
+               (dolist (word (uiop:split-string text :separator " ") (nreverse (if words (cons (line) lines) lines)))
+                 (cond ((null words) (setf words (list word) used (length word)))
+                       ((<= (+ used 1 (length word)) most) (push word words) (incf used (1+ (length word))))
+                       (t (push (line) lines) (setf words (list word) used (length word)))))))))
+    (let ((state (sb-ext:seed-random-state 7)))
+      (dotimes (round 300)
+        (let* ((runs (zerop (mod round 2)))
+               (text (string-right-trim
+                      (if runs "" " ")
+                      (with-output-to-string (out)
+                        (dotimes (k (random 30 state))
+                          (write-string (make-string (1+ (random 14 state)) :initial-element #\a) out)
+                          (write-string (make-string (if runs (1+ (random 3 state)) 1) :initial-element #\Space)
+                                        out)))))
+               (size (+ 6 (random 6 state)))
+               (width (+ 20 (random 300 state)))
+               (most (floor width (palimpsest::text-width " " size)))
+               (lines (palimpsest::wrapped-lines text size width)))
+          (if runs
+              (progn
+                (is string= text (format nil "~{~a~^ ~}" lines) "~s at ~d in ~d" text size width)
+                (true (every (lambda (line) (or (<= (length line) most) (not (find #\Space (string-trim " " line)))))
+                             lines)
+                      "~s at ~d in ~d" text size width))
+              (is equal (before text size width) lines "~s at ~d in ~d" text size width)))))))
+
+(define-test (palimpsest wrapped-lines-count-columns-not-characters)
+  ;; a letter with five combining marks takes one column, so five of them still fit a line of ten columns
+  (let* ((word (format nil "a~{~c~}" (make-list 5 :initial-element (code-char #x301))))
+         (text (format nil "~{~a~^ ~}" (make-list 5 :initial-element word)))
+         (width (* 10 (palimpsest::text-width " " 10))))
+    (is equal (list text) (palimpsest::wrapped-lines text 10 width))))
+
+(define-test (palimpsest signed-ranges-sum-without-a-copy)
+  ;; the two parts a /ByteRange covers sum as their join does, none lying outside the octets giving none
+  (let* ((octets (coerce (loop for i below 300 collect (mod (* i 7) 256)) '(simple-array (unsigned-byte 8) (*))))
+         (ranges (palimpsest::signed-ranges octets '(0 100 200 100) 0))
+         (joined (concatenate '(simple-array (unsigned-byte 8) (*)) (subseq octets 0 100) (subseq octets 200 300))))
+    (is equal '((0 . 100) (200 . 300)) ranges)
+    (is string= (tuatara:octets-sha256 joined) (tuatara:octets-sha256 octets :ranges ranges))
+    (is string= (tuatara:octets-md5 joined) (tuatara:octets-md5 octets :ranges ranges))
+    (false (palimpsest::signed-ranges octets '(0 100 250 100) 0))
+    (false (fboundp 'palimpsest::signed-octets))
+    (false (boundp 'palimpsest::*pdf-string-read-most*))))
+
+(define-test (palimpsest palimpsest-remote-file-named-there)
+  ;; a file on another machine is examined through its copy here, which core reads; the report names the file there
+  (with-test-directory (dir)
+    (let ((copy (namestring (merge-pathnames "invoice.pdf.2" dir)))
+          (there "/ssh:box:/case/invoice.pdf")
+          (asked nil)
+          (held :unset)
+          (f (tuatara.frontend.fake:make-fake-frontend :width 140 :height 40))
+          (start (get-internal-real-time)))
+      (with-open-file (out copy :direction :output :element-type '(unsigned-byte 8)) (write-sequence (pal-edited) out))
+      (sb-int:encapsulate 'tuatara:remote-copy-origin 'palimpsest-remote
+                          (lambda (function path) (if (string= path copy) there (funcall function path))))
+      (sb-int:encapsulate 'tuatara:local-copies-later 'palimpsest-remote
+                          (lambda (function name then &rest options)
+                            (declare (ignore function options))
+                            (setf asked name)
+                            (setf held (funcall then (list copy) 0))
+                            nil))
+      (unwind-protect
+           (progn
+             (let ((scratch (tuatara.buffer:find-buffer "*scratch*")))
+               (when scratch (tuatara.buffer:kill-buffer scratch)))
+             (tuatara.buffer:make-buffer "*scratch*" :text "")
+             (tuatara.frontend.fake:fake-queue-event f (lambda () (palimpsest::examine-named there)))
+             (labels ((check ()
+                        (when (and (some #'palimpsest::palimpsest-job-p tuatara.runtime:*jobs*)
+                                   (< (- (get-internal-real-time) start) (* 30 internal-time-units-per-second)))
+                          (sleep 0.02)
+                          (tuatara.frontend.fake:fake-queue-event f #'check))))
+               (tuatara.frontend.fake:fake-queue-event f #'check))
+             (let* ((editor (tuatara.command:run-editor f :setup #'tuatara.defaults:install-defaults
+                                                          :buffer (tuatara.buffer:find-buffer "*scratch*")))
+                    (buffer (session-buffer editor)))
+               (is string= there asked)
+               ;; the copy is held until the report's job is taken in
+               (true (palimpsest::palimpsest-job-p held))
+               (is string= "*Palimpsest: invoice.pdf*" (tuatara.buffer:buffer-name buffer))
+               (pal-has (session-text editor) there)
+               (tuatara.buffer:kill-buffer buffer)))
+        (sb-int:unencapsulate 'tuatara:local-copies-later 'palimpsest-remote)
+        (sb-int:unencapsulate 'tuatara:remote-copy-origin 'palimpsest-remote)))))
+
 (define-test (palimpsest palimpsest-command)
   (with-test-directory (dir)
     (let ((path (namestring (merge-pathnames "invoice.pdf" dir)))
@@ -1785,10 +1916,9 @@ there. BESIDE, each (NAME . OCTETS), are written beside it and given as its know
               (is equalp (subseq octets 0 first-end) (tuatara.io:file-octets target))
               (pal-has (uiop:read-file-string (concatenate 'string out "invoice-revision-1.log"))
                        "Palimpsest log of revision 1")
-              (pal-has (palimpsest::target-refusal analysis target) "there already")
+              (pal-has (palimpsest::target-refusal target) "there already")
               ;; beside the PDF examined it may be, the PDF itself untouched
-              (false (palimpsest::target-refusal analysis
-                                                 (namestring (merge-pathnames "evidence/invoice-revision-1.pdf" dir))))
+              (false (palimpsest::target-refusal (namestring (merge-pathnames "evidence/invoice-revision-1.pdf" dir))))
               (is equalp octets (tuatara.io:file-octets path))
               ;; the version written holds one save: nothing before it
               (let ((again (palimpsest::make-palimpsest-job nil target again-directory)))
@@ -2543,26 +2673,26 @@ BT /F1 12 Tf 72 680 Td (Total: 900) Tj ET"))
                ;; the editor's report keeps none of the PDF read
                (false (palimpsest::analysis-pdf analysis))
                ;; beside the PDF, and in a directory within its own
-               (false (palimpsest::directory-refusal analysis work))
-               (false (palimpsest::target-refusal analysis (concatenate 'string work "invoice-revision-report.txt")))
+               (false (palimpsest::directory-refusal work))
+               (false (palimpsest::target-refusal (concatenate 'string work "invoice-revision-report.txt")))
                (false (palimpsest::save-refusal analysis (concatenate 'string work "reports/")))
                (let ((saved (palimpsest::save-copies analysis work)))
                  (true (member "invoice-revision-report.txt" saved :key #'first :test #'string=))
                  (true (probe-file (concatenate 'string work "invoice-revision-report.txt")))
                  ;; never over a file: saved there again, refused
                  (pal-has (palimpsest::save-refusal analysis work) "there already")
-                 (pal-has (palimpsest::target-refusal analysis (concatenate 'string work "invoice-revision-report.txt"))
+                 (pal-has (palimpsest::target-refusal (concatenate 'string work "invoice-revision-report.txt"))
                           "there already"))
                ;; the PDF's directory set as evidence: refused, there, within it, and through a link to it
                (setf tuatara-user:*evidence-directories* (list work))
                (dolist (place (list work (concatenate 'string work "reports/") (concatenate 'string to-work "/")))
                  (pal-has (palimpsest::save-refusal analysis place) "is an evidence directory")
-                 (pal-has (palimpsest::directory-refusal analysis place) "is an evidence directory"))
-               (pal-has (palimpsest::target-refusal analysis (concatenate 'string to-work "/invoice-note.txt"))
+                 (pal-has (palimpsest::directory-refusal place) "is an evidence directory"))
+               (pal-has (palimpsest::target-refusal (concatenate 'string to-work "/invoice-note.txt"))
                         "is an evidence directory")
                (pal-has (palimpsest::save-refusal analysis (concatenate 'string to-cache "/"))
                         "within palimpsest's own directory in the cache")
-               (pal-has (palimpsest::target-refusal analysis (concatenate 'string to-cache "/invoice-revision-1.pdf"))
+               (pal-has (palimpsest::target-refusal (concatenate 'string to-cache "/invoice-revision-1.pdf"))
                         "within palimpsest's own directory in the cache")
                (is string= (concatenate 'string (palimpsest::abbreviated-path work) "invoice-revision-report.txt")
                    (palimpsest::offered-path analysis "invoice-revision-report.txt"))))
@@ -2584,14 +2714,14 @@ BT /F1 12 Tf 72 680 Td (Total: 900) Tj ET"))
            (let ((job (palimpsest::make-palimpsest-job nil path directory)))
              (palimpsest::examine job)
              (let ((analysis (palimpsest::palimpsest-job-analysis job)))
-               (false (palimpsest::directory-refusal analysis evidence))
+               (false (palimpsest::directory-refusal evidence))
                (setf tuatara-user:*evidence-directories* (list evidence))
                (pal-has (palimpsest::save-refusal analysis evidence) "is an evidence directory")
                (pal-has (palimpsest::save-refusal analysis
                                                   (concatenate 'string evidence "reports/")) "is an evidence directory")
-               (pal-has (palimpsest::target-refusal analysis (concatenate 'string evidence "invoice-revision-1.pdf"))
+               (pal-has (palimpsest::target-refusal (concatenate 'string evidence "invoice-revision-1.pdf"))
                         "is an evidence directory")
-               (false (palimpsest::directory-refusal analysis (namestring (merge-pathnames "case/work/" dir))))))
+               (false (palimpsest::directory-refusal (namestring (merge-pathnames "case/work/" dir))))))
         (setf tuatara-user:*evidence-directories* old)
         (tuatara.io:delete-tree directory)))))
 
@@ -5049,7 +5179,7 @@ heavy heading: its strokes' cores all of grey 0. GREY."
         (true marks)
         (pal-has (palimpsest::overlay-operators pdf revision (palimpsest::scan-picture-page (first scans))
                                                 :scans scans :copies copies :bare (mapcar #'list marks))
-                 "q 0.6 0.6 0.6 RG 0.1 w ")))))
+                 (format nil "q 0.6 0.6 0.6 RG 0.1 w~%"))))))
 
 ;; signs framed by their strength: red whole for strong, blue dashed for worth a look, with the key
 (define-test (palimpsest palimpsest-frames-by-strength)
@@ -8296,15 +8426,22 @@ blurred by a Gaussian of BLUR pixels, as a form or graph paper rendered and smoo
                                 (subseq *pal-honest-lines* 2)))
     (declare (ignore groups))
     (is equal '((3 4) (3 5) (3 6) (3 7) (3 8)) (pal-places alone)))
-  ;; a line set bold and one set in italic: groups of their own, none alone, none with the upright letters
+  ;; a line set bold and one set in italic: groups of their own, none alone; the bold none with other letters,
+  ;; of the italic only e and n with the upright, which slant too little to be told within a pixel of the scan
   (let ((lines (append *pal-honest-lines*
                        '((("salt" :bold) ("and" :bold) ("sand" :bold) ("tea" :bold) ("seat" :bold) ("last" :bold)))
-                       '((("mint" :italic) ("mine" :italic) ("time" :italic) ("emit" :italic))))))
+                       '((("mint" :italic) ("mine" :italic) ("time" :italic) ("emit" :italic)))))
+        (joining (loop for c across "mintminetimeemit" for position from 1 when (find c "en") collect position)))
     (multiple-value-bind (groups alone) (pal-shape-groups lines)
       (is equal '() (pal-places alone))
       (true (every (lambda (group)
                      (let ((lines (remove-duplicates (mapcar #'palimpsest::shape-line group))))
-                       (or (every (lambda (l) (<= l 7)) lines) (equal lines '(8)) (equal lines '(9)))))
+                       (or (equal lines '(8)) (equal lines '(9))
+                           (and (not (member 8 lines))
+                                (every (lambda (s)
+                                         (or (/= 9 (palimpsest::shape-line s))
+                                             (member (palimpsest::shape-position s) joining)))
+                                       group)))))
                    groups)
             "~s" (mapcar #'pal-places groups))
       (true (find-if (lambda (group) (every (lambda (s) (= 8 (palimpsest::shape-line s))) group)) groups))
@@ -8598,12 +8735,11 @@ and laid over the one at TO-WORD of TO-LINE, pixel for pixel. PAGE."
 (define-test (palimpsest palimpsest-write-refusal-names-every-file-there)
   ;; a revision and its log both there already: both named, nothing written over
   (with-test-directory (dir)
-    (let* ((evidence (namestring (ensure-directories-exist (merge-pathnames "evidence/test.pdf" dir))))
-           (analysis (palimpsest::make-analysis :name "test.pdf" :path evidence))
-           (target (namestring (merge-pathnames "test-revision-1.pdf" dir))))
+    (ensure-directories-exist (merge-pathnames "evidence/test.pdf" dir))
+    (let ((target (namestring (merge-pathnames "test-revision-1.pdf" dir))))
       (with-open-file (out target :direction :output) (write-string "x" out))
       (with-open-file (out (palimpsest::log-beside target) :direction :output) (write-string "x" out))
-      (pal-has (palimpsest::target-refusal analysis target (palimpsest::log-beside target))
+      (pal-has (palimpsest::target-refusal target (palimpsest::log-beside target))
                "test-revision-1.pdf, test-revision-1.log are there already"))))
 
 (define-test (palimpsest palimpsest-text-written-again-counted)
@@ -10898,11 +11034,10 @@ process: the file in evidence/ of the test directory DIR, the report's directory
                                         :cancel (list t)))
         (false (probe-file stopped)))
       ;; where they may be written
-      (let* ((evidence (namestring (ensure-directories-exist (merge-pathnames "evidence/scan.pdf" dir))))
-             (analysis (palimpsest::make-analysis :pdf scan :name "scan.pdf" :path evidence)))
-        (false (palimpsest::target-refusal analysis (namestring (merge-pathnames "evidence/scan-shapes.pdf" dir))))
-        (pal-has (palimpsest::target-refusal analysis shapes) "there already")
-        (false (palimpsest::target-refusal analysis (namestring (merge-pathnames "elsewhere.pdf" dir))))))))
+      (ensure-directories-exist (merge-pathnames "evidence/scan.pdf" dir))
+      (false (palimpsest::target-refusal (namestring (merge-pathnames "evidence/scan-shapes.pdf" dir))))
+      (pal-has (palimpsest::target-refusal shapes) "there already")
+      (false (palimpsest::target-refusal (namestring (merge-pathnames "elsewhere.pdf" dir)))))))
 
 (defun pal-examined (octets name)
   "The analysis of the file NAME holding OCTETS (PAL-EXAMINED-IN), in a test directory since gone."
@@ -12179,6 +12314,28 @@ the seconds it took."
       (is eq :character (backing '() (word '(:character 3.0 0 "a character set ~a"))))
       (false (backing '() (word '(:offset 3.0 0 "a ~a baseline")))))))
 
+(define-test (palimpsest palimpsest-character-far-off-backs-nothing)
+  ;; a character a pixel or two off its line backs a region lacking a save's traces and counts as a way its word
+  ;; sits; one 20 pixels off, as another line's letter or a superscript misread lies, backs neither
+  (let* ((region (palimpsest::make-trace-region :kind :lattice :x0 400 :y0 300 :x1 480 :y1 332))
+         (word (palimpsest::make-word-box :x0 410 :y0 304 :x1 470 :y1 326)))
+    (flet ((backing (off)
+             (palimpsest::trace-backing
+              region (list region)
+              (palimpsest::make-scan-picture :page (palimpsest::make-page :index 0)
+                                             :mark (palimpsest::make-mark :object 7)
+                                             :odd (list (list word (list :character off 0 "a character set ~a"))))
+              '()))
+           (both-p (off)
+             (palimpsest::looks-and-sits-unlike-p
+              (list '(:edges 0.1 0.4 "sharper" nil) (list :character off 0 "a character set ~a" nil nil nil)))))
+      (is eq :character (backing 1.5))
+      (is eq :character (backing -5))
+      (false (backing 20.0))
+      (false (backing -5.5))
+      (true (both-p 1.9))
+      (false (both-p 20.0)))))
+
 (define-test (palimpsest palimpsest-local-traces-edges)
   ;; a grid said to begin past a narrow picture's edge leaves no tile, and no error
   (is equal '() (palimpsest::jpeg-traces nil nil nil
@@ -13347,7 +13504,7 @@ points. An object named again draws the picture it was given first."
         (put "d.pdf" (pal-scanned-pages (list (pal-signature-laid (pal-signed-page :seed 8) signed 295 335 300 340))))
         (put "e.pdf" (pal-picture-pages 1 (list (list 20 0 72 100 120 60 (pal-signature-picture 3)))))
         (put "notes.txt" (pal-octets "not a PDF"))
-        (let ((paths (palimpsest::directory-pdfs (namestring dir))))
+        (let ((paths (tuatara.defaults::local-copies nil (namestring dir) #'palimpsest::pdf-name-p nil nil)))
           (is equal '("a.pdf" "b.PDF" "c.pdf" "d.pdf" "e.pdf") (mapcar #'file-namestring paths))
           (multiple-value-bind (files pictures pairs) (pal-compared-files paths)
             (is = 5 (length files))
@@ -13364,9 +13521,9 @@ points. An object named again draws the picture it was given first."
               (pal-has text "In 2 files")))
           ;; as the command does it, each PDF read shut in, one to a Tuatara: the same list as in this process
           (flet ((listed (shut-in)
-                   (let ((job (palimpsest::make-palimpsest-compare-job nil (namestring dir)))
+                   (let ((job (palimpsest::make-palimpsest-compare-job nil (namestring dir) paths 0))
                          (palimpsest::*palimpsest-shut-in* shut-in))
-                     (palimpsest::compare-work job (namestring dir))
+                     (palimpsest::compare-work job)
                      (list (palimpsest::palimpsest-compare-job-found job)
                            (pal-shown-text (palimpsest::palimpsest-compare-job-shown job))
                            (length (third (palimpsest::palimpsest-compare-job-shown job)))))))
@@ -13450,7 +13607,7 @@ points. An object named again draws the picture it was given first."
             (false (search "more found were not" text)))
           ;; the PDFs found past the most compared are counted
           (pal-has (palimpsest::pieces-text (palimpsest::compared-pieces (namestring dir) files pictures pairs 0 7))
-                   (format nil "Only the first ~d PDFs were compared (*compared-files-most*); 7 more found were not"
+                   (format nil "Only the first ~d PDFs were compared; 7 more found were not"
                            (length files))))
         (let ((palimpsest::*compared-marks-pixels-most* 1000))
           (let ((files (pal-compared-files (list a b))))
@@ -14050,9 +14207,9 @@ writer leaves them."
       (let ((found (findings name)))
         (true (pal-finding found :strong "permissions (/P 1) do not allow") "~a ~s" name
               (mapcar #'palimpsest::finding-words found))))
-    (true (palimpsest::hidden-flags-p 2.0d0))
-    (false (palimpsest::hidden-flags-p 2.5d0))
-    (false (palimpsest::hidden-flags-p 4))
+    (true (palimpsest::hidden-flags-p (palimpsest::annotation-flags nil nil '(("/F" . 2.0d0)))))
+    (false (palimpsest::hidden-flags-p (palimpsest::annotation-flags nil nil '(("/F" . 2.5d0)))))
+    (false (palimpsest::hidden-flags-p (palimpsest::annotation-flags nil nil '(("/F" . 4)))))
     ;; but given its first with its /Rect moved otherwise, or its text changed: strong
     (dolist (name '("certified-p1-note-first-ap-rect.pdf" "certified-p1-note-first-ap-contents.pdf"))
       (let ((found (findings name)))
@@ -14256,7 +14413,9 @@ colours keeps them."
         (put dir "a.pdf")
         (put dir "b.pdf")
         (sb-posix:symlink (put outside "elsewhere.pdf") (namestring (merge-pathnames "c.pdf" dir)))
-        (is equal '("a.pdf" "b.pdf") (mapcar #'file-namestring (palimpsest::directory-pdfs (namestring dir))))))))
+        (is equal '("a.pdf" "b.pdf")
+            (mapcar #'file-namestring
+                    (tuatara.defaults::local-copies nil (namestring dir) #'palimpsest::pdf-name-p nil nil)))))))
 
 (define-test (palimpsest palimpsest-help-words-as-shown)
   ;; the list of files compared names its command without a stray backslash; drawing the objects says how
@@ -14485,7 +14644,10 @@ the comment under its first line the octets COMMENT."
             (true (notany #'sb-ext:weak-pointer-value held))
             (is = 2 (length read))))
         (is equal (subseq paths 0 2)
-            (subseq (palimpsest::genuine-references (namestring dir)) 0 2))
+            (subseq (palimpsest::genuine-references
+                     (namestring dir)
+                     (tuatara.defaults::local-copies nil (namestring dir) #'palimpsest::pdf-name-p nil nil))
+                    0 2))
         ;; examined beside them as the work shut in examines it: the finding and the files named in the report
         (let* ((report (namestring (ensure-directories-exist (merge-pathnames "report/" dir))))
                (analysis (palimpsest::examine-file (file "questioned.pdf" questioned) report :references paths))
@@ -14517,15 +14679,19 @@ the comment under its first line the octets COMMENT."
       (sb-int:encapsulate 'palimpsest::reference-pdf-p 'counted
                           (lambda (function &rest arguments) (incf opened) (apply function arguments)))
       (unwind-protect
-           (multiple-value-bind (paths more) (palimpsest::genuine-references (namestring dir))
-             (is = palimpsest::*references-most* (length paths))
-             (is = (- 50 palimpsest::*references-most*) more)
-             (is = 0 opened)
-             ;; a file given alone is looked at
-             (multiple-value-bind (paths why) (palimpsest::genuine-references (namestring (first paths)))
-               (false paths)
-               (pal-has why "is not a PDF")
-               (is = 1 opened)))
+           (multiple-value-bind (listed more)
+               (tuatara.defaults::local-copies nil (namestring dir) #'palimpsest::pdf-name-p
+                                               palimpsest::*references-most* nil)
+             (let ((paths (palimpsest::genuine-references (namestring dir) listed)))
+               (is = palimpsest::*references-most* (length paths))
+               (is = (- 50 palimpsest::*references-most*) more)
+               (is = 0 opened)
+               ;; a file given alone is looked at
+               (multiple-value-bind (paths why)
+                   (palimpsest::genuine-references (first paths) (list (first paths)))
+                 (false paths)
+                 (pal-has why "is not a PDF")
+                 (is = 1 opened))))
         (sb-int:unencapsulate 'palimpsest::reference-pdf-p 'counted)))))
 
 ;;; Figures that no longer agree
@@ -15332,6 +15498,20 @@ font object of its own, and the file names PRODUCER."
       (true (plusp (second found)) "~s" found)
       (is = across (third (fourth found))))))
 
+(define-test (palimpsest palimpsest-thin-thumbnail-searched)
+  ;; a thumbnail 320 pixels across and 16 down, less tall than a tenth of its width: its cells fit within it, and
+  ;; a change is found
+  (let* ((across 320) (down 16)
+         (picture (make-array (* across down) :element-type '(unsigned-byte 8)))
+         (thumbnail (make-array (* across down) :element-type '(unsigned-byte 8))))
+    (dotimes (y down)
+      (dotimes (x across)
+        (let ((g (+ 60 (mod (+ (* 7 x) (* 13 y) (* x y)) 120))))
+          (setf (aref picture (+ (* y across) x)) g
+                (aref thumbnail (+ (* y across) x)) (if (<= 100 x 130) (min 255 (+ g 90)) g)))))
+    (let ((found (palimpsest::thumbnail-likeness thumbnail across down picture across down)))
+      (true (plusp (second found)) "~s" found))))
+
 (define-test (palimpsest palimpsest-greys-counted-one-way)
   ;; the paper's middle grey and the ink's core read from a page's counts of grey levels, as a walk of the counts
   ;; finds them
@@ -15349,7 +15529,7 @@ font object of its own, and the file names PRODUCER."
     (true (palimpsest::same-name-unlike-widths pdf (palimpsest::last-revision pdf)))
     (let ((palimpsest::*same-name-uses-most* 1))
       (false (palimpsest::same-name-unlike-widths pdf (palimpsest::last-revision pdf))))
-    (true (find-if (lambda (note) (search "(*same-name-uses-most*)" note)) (palimpsest::pdf-notes pdf)))))
+    (true (find-if (lambda (note) (search "were set beside one another" note)) (palimpsest::pdf-notes pdf)))))
 
 (define-test (palimpsest palimpsest-outline-clips-read-once-a-height)
   ;; a square's outline under a clip: the clip's spans worked out once for each height its corners share, two
@@ -15513,7 +15693,7 @@ font object of its own, and the file names PRODUCER."
                                        '(10 :stream "" "font program"))))
          (pdf (palimpsest::read-pdf octets :name "test.pdf")))
     (true (palimpsest::same-name-unlike-widths pdf (palimpsest::last-revision pdf)))
-    (false (find-if (lambda (note) (search "(*same-name-uses-most*)" note)) (palimpsest::pdf-notes pdf)))))
+    (false (find-if (lambda (note) (search "were set beside one another" note)) (palimpsest::pdf-notes pdf)))))
 
 (define-test (palimpsest palimpsest-palette-read-once-a-page)
   ;; a page setting an /Indexed space of a string palette 5,000 times: the palette read again from its object
@@ -15578,3 +15758,152 @@ font object of its own, and the file names PRODUCER."
     (true pictures)
     (dolist (decoder tuatara.defaults::*image-decoders*)
       (true (member (first (getf decoder :program)) (getf pictures :programs) :test #'equal)))))
+
+(define-test (palimpsest palimpsest-xmp-credentials-held-in-the-pdf)
+  ;; XMP pointing to content credentials within the file is said to point to missing ones only when the PDF
+  ;; holds none
+  (let ((pdf (palimpsest::read-pdf (pal-original) :name "test.pdf")))
+    (flet ((said (stores)
+             (pal-with-functions ((palimpsest::pdf-credential-stores
+                                   (lambda (pdf revision) (declare (ignore pdf revision)) stores))
+                                  (palimpsest::xmp-of
+                                   (lambda (pdf revision)
+                                     (declare (ignore pdf revision))
+                                     (values (list (cons "dcterms:provenance"
+                                                         "self#jumbf=/c2pa/kea:urn:uuid:1/c2pa.claim"))
+                                             nil 6))))
+               (palimpsest::check-made-by-generator pdf (palimpsest::last-revision pdf)))))
+      (true (pal-finding (said '()) nil "which it does not hold"))
+      (false (pal-finding (said (list (list nil 5))) nil "which it does not hold")))))
+
+(define-test (palimpsest palimpsest-escaped-key-placed-at-its-slash)
+  ;; a key written with #xx escapes is quoted from its own /, not from where its decoded length would put it
+  (let* ((pdf (palimpsest::read-pdf (pal-save (pal-original) '((6 . "<< /Author (Kea) /Pro#64ucer (Kea Writer) >>")))
+                                    :name "test.pdf")))
+    (multiple-value-bind (octets at) (palimpsest::dictionary-entry-place pdf (palimpsest::last-revision pdf) 6
+                                                                         "/Producer")
+      (is string= "/Pro#64ucer" (map 'string #'code-char (subseq octets at (+ at 11)))))))
+
+(define-test (palimpsest palimpsest-print-to-pdf-names-no-office)
+  ;; a name found only inside another's text, as Microsoft within Windows' "Microsoft: Print To PDF", is not named
+  ;; beside it
+  (is equal '("Microsoft Print to PDF") (mapcar #'second (palimpsest::tools-in "Microsoft: Print To PDF")))
+  (is equal '("Microsoft Office") (mapcar #'second (palimpsest::tools-in "Microsoft® Word for Microsoft 365"))))
+
+(define-test (palimpsest palimpsest-annotation-flags-read-one-way)
+  ;; an annotation's /F written as a real with no fraction or by reference hides it as the integer does
+  (dolist (flags '("2.0" "9 0 R"))
+    (let ((findings (nth-value 2 (pal-read
+                                  (pal-save #() (list '(1 . "<< /Type /Catalog /Pages 2 0 R >>")
+                                                      '(2 . "<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
+                                                      '(3 . #.(concatenate 'string
+                                                                           "<< /Type /Page /Parent 2 0 R "
+                                                                           "/MediaBox [0 0 612 792] /Annots [7 0 R] "
+                                                                           ">>"))
+                                                      '(6 . "<< /Producer (Kea Writer 1.0) >>")
+                                                      (cons 7 (format nil "<< /Type /Annot /Subtype /Square ~
+                                                                           /Rect [0 0 9 9] /F ~a >>" flags))
+                                                      '(9 . "2")))))))
+      (true (pal-finding findings :look "hidden from view") "~a ~s" flags
+            (mapcar #'palimpsest::finding-words findings))))
+  ;; a widget with its no-view flag set shows nothing, as one with its hidden flag
+  (true (palimpsest::unseen-widget-p nil nil '(("/Rect" 0 0 10 10) ("/F" . 32))))
+  (true (palimpsest::unseen-widget-p nil nil '(("/Rect" 0 0 10 10) ("/F" . 2))))
+  (false (palimpsest::unseen-widget-p nil nil '(("/Rect" 0 0 10 10) ("/F" . 4)))))
+
+(define-test (palimpsest palimpsest-check-named-within-a-sentence)
+  ;; a label is made small within a sentence unless its first word is a short form
+  (is string= "a JPEG saved twice" (palimpsest::check-name (palimpsest::find-check :saved-twice)))
+  (is string= "JPEG headers and thumbnails" (palimpsest::check-name (palimpsest::find-check :jpeg-headers)))
+  (is string= "an image generator's pattern" (palimpsest::check-name (palimpsest::find-check :generator-grid))))
+
+(define-test (palimpsest palimpsest-stream-prefix-read-in-steps)
+  ;; the start of a stream is decoded from its first octets, and from more when those give too little
+  (let* ((pdf (palimpsest::read-pdf
+               (pal-save #() (list '(1 . "<< /Type /Catalog /Pages 2 0 R >>")
+                                   '(2 . "<< /Type /Pages /Kids [] /Count 0 >>")
+                                   (list 7 :stream "/Filter /ASCIIHexDecode"
+                                         (concatenate 'string (make-string 30000 :initial-element #\Space) "4B6561>"))
+                                   (list 8 :stream "" (make-string 100000 :initial-element #\a))))
+               :name "test.pdf"))
+         (revision (palimpsest::last-revision pdf)))
+    (is equalp #(75 101 97) (palimpsest::stream-prefix pdf (palimpsest::revision-object pdf revision 7) 64))
+    (is = 64 (length (palimpsest::stream-prefix pdf (palimpsest::revision-object pdf revision 8) 64)))))
+
+(define-test (palimpsest palimpsest-page-tree-left-once-pages-spent)
+  ;; past the most pages that may be read, the rest of the tree is left unread and that is noted once
+  (let* ((pdf (palimpsest::read-pdf
+               (pal-save #() (append (list '(1 . "<< /Type /Catalog /Pages 2 0 R >>")
+                                           (cons 2 (format nil "<< /Type /Pages /Kids [~{~d 0 R~^ ~}] /Count 200 >>"
+                                                           (loop for n from 10 below 210 collect n))))
+                                     (loop for n from 10 below 210
+                                           collect (cons n "<< /Type /Page /Parent 2 0 R >>"))))
+               :name "test.pdf"))
+         (revision (palimpsest::last-revision pdf))
+         (followed 0)
+         (deref (fdefinition 'palimpsest::deref)))
+    (let ((palimpsest::*palimpsest-most-objects* 2))
+      (pal-with-functions ((palimpsest::deref (lambda (pdf revision value)
+                                                (incf followed)
+                                                (funcall deref pdf revision value))))
+        (is = 2 (length (palimpsest::pages-of pdf revision)))))
+    (true (< followed 40) "~d followed" followed)
+    (is = 1 (count-if (lambda (note) (search "page tree holds more than" note)) (palimpsest::pdf-notes pdf)))))
+
+(define-test (palimpsest palimpsest-device-colour-held-to-its-range)
+  ;; a device colour's operands past 0 to 1 are drawn as the nearest end, as readers draw them
+  (is equal '(1 1 1) (palimpsest::colour-of '(5)))
+  (is equal '(0.5 1 1) (palimpsest::colour-of '(0.5 5 5)))
+  (is equal '(0 0 0) (palimpsest::colour-of '(-2 -2 -2)))
+  (true (every (lambda (c) (<= 0 c 1)) (palimpsest::colour-of '(2 0 0 0)))))
+
+(define-test (palimpsest palimpsest-shape-distance-grows-every-way)
+  ;; ink in a shape's first column grows left too: the distance of two shapes is what setting their pixels
+  ;; together one by one gives
+  (is equalp #(7 7 7) (palimpsest::grown-rows #(1) 1))
+  (flet ((shape (rows across)
+           (palimpsest::make-shape :rows rows :grown (palimpsest::grown-rows rows 1) :across across :reach 1
+                                   :ink (loop for r across rows sum (logcount r))))
+         (pixels (rows)
+           (loop for j below (length rows)
+                 append (loop for i below 60 when (logbitp i (aref rows j)) collect (cons i j))))
+         (near-p (p set)
+           (some (lambda (q) (and (<= (abs (- (car p) (car q))) 1) (<= (abs (- (cdr p) (cdr q))) 1))) set)))
+    (let ((*random-state* (sb-ext:seed-random-state 7)) (differ 0) (tried 0))
+      (dotimes (n 3000)
+        (let* ((wa (+ 4 (random 3))) (wb (+ 4 (random 3)))
+               (ra (coerce (loop repeat 8 collect (random (ash 1 wa))) 'vector))
+               (rb (map 'vector (lambda (r) (ldb (byte wb 0) (if (zerop (random 12)) (logxor r (ash 1 (random wb))) r)))
+                        ra))
+               (a (shape ra wa)) (b (shape rb wb)))
+          (when (and (plusp (palimpsest::shape-ink a)) (plusp (palimpsest::shape-ink b))
+                     (>= (* 10 (min (palimpsest::shape-ink a) (palimpsest::shape-ink b)))
+                         (* 7 (max (palimpsest::shape-ink a) (palimpsest::shape-ink b)))))
+            (let ((pa (pixels ra)) (pb (pixels rb)) (best 2.0)
+                  (ox (floor (- wb wa) 2)) (oy (floor (- (length rb) (length ra)) 2)))
+              (loop for dy from -1 to 1
+                    do (loop for dx from -1 to 1
+                             do (let* ((qa (mapcar (lambda (p) (cons (+ (car p) ox dx) (+ (cdr p) oy dy))) pa))
+                                       (either (length (union qa pb :test #'equal)))
+                                       (only (- either (length (intersection qa pb :test #'equal))))
+                                       (away (+ (count-if-not (lambda (p) (near-p p pb)) qa)
+                                                (count-if-not (lambda (p) (near-p p qa)) pb))))
+                                  (setf best (min best (max (/ (/ only either) palimpsest::*shape-unlike*)
+                                                            (/ (/ away either) palimpsest::*shape-strays*)))))))
+              (when (< best 2)
+                (incf tried)
+                (when (> (abs (- best (palimpsest::shape-distance a b))) 1e-4)
+                  (incf differ)))))))
+      (true (plusp tried))
+      (is = 0 differ))))
+
+(define-test (palimpsest palimpsest-glyph-foot-between-row-middles)
+  ;; a foot is read between the middles of the rows about it, whichever row it passes in
+  (flet ((foot (last-rows)
+           ;; a box 3 by 4 at row 10, ink in its last row and in LAST-ROWS rows under it
+           (let ((pixels (make-array (* 7 8) :element-type '(unsigned-byte 8) :initial-element 255)))
+             (loop for j from 5 below (+ 6 last-rows) do (fill pixels 0 :start (+ (* j 7) 2) :end (+ (* j 7) 5)))
+             (palimpsest::glyph-foot (palimpsest::make-glyph :x0 0 :y0 10 :x1 3 :y1 14 :width 7 :pixels pixels)
+                                     255 0))))
+    (is = 14.0 (foot 0))
+    (is = 14.5 (foot 1))))

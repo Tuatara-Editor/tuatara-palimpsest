@@ -317,9 +317,7 @@ typically are, lets the picture be judged by their likeness:
   "How unlike, at most, in grey levels, two prints of a character may be to be
 counted alike on a scanned picture too uneven to be judged at *ALIKE-WITHIN*
 \(:UNEVEN, UNJUDGED-REASONS). A phone's photograph sharpens and lights each print
-apart: on the honest pages measured too uneven at 30, prints lay 29 to 66
-from their nearest of their shape in the middle, 40 to 58 on phone scans,
-and a character copied from another line 7 from its source.")
+apart. See doc/measures.org.")
 
 (defun alike-characters (glyphs peers &key (most 400) (beside (constantly t)) (within *alike-within*))
   "How alike characters of the same shape typically are among GLYPHS: of the
@@ -521,9 +519,9 @@ darkest grey its page's characters reach, that grey; else -1, none."
 their own (GRAIN-LEVELS), in a table; NIL when the page cannot tell: when
 it has fewer than a hundred characters with a core to measure, or more than
 one in twenty of them without grain."
-  (let ((measured 0) (out (make-hash-table :test 'eq)) (counts (make-array 256 :element-type 'fixnum)))
+  (let ((measured 0) (out (make-hash-table :test 'eq)))
     (dolist (g on-page)
-      (when (glyph-core-spread g counts)
+      (when (glyph-spread g)
         (incf measured)
         (when (glyph-bare g) (setf (gethash g out) t))))
     (and (>= measured 100) (<= (hash-table-count out) (* 1/20 measured)) out)))
@@ -961,7 +959,7 @@ on the grid are told so by SAME-STRIPS."
 ;;; Characters copied among the scanned pictures
 ;;;
 ;;; How alike characters of the same shape typically are is measured on each
-;;; picture apart, and only pictures where they differ by 4 grey levels or more
+;;; picture apart, and only pictures where they differ by *JUDGED-ALIKE-LEAST* or more
 ;;; are judged: on a picture drawn rather than scanned, or smoothed, every e is
 ;;; the same. A picture whose blank paper strays by less than half a grey level
 ;;; and whose characters' cores by a grey level or less was drawn by a program,
@@ -1119,15 +1117,10 @@ one of the two, in groups of their own (COPY-GROUPS)."
   "Join in JOINS the characters of the same pixels (EXACT-COPIES), however
 far apart: worth a look on a JPEG's grid, on a page STEPPED, on one whose
 prints are too alike to judge, or on one too UNEVEN to judge
-\(UNEVEN-PICTURES), however many pixels of ink they share. On
-honest pages made faint or stepped (a JPEG kept without loss, posterised to
-4 to 16 levels, 1-bit made grey and saved as a JPEG, JPEG 2000), 925 pairs
-the same shared up to 48 pixels of ink, and on the grid of pages kept as a
-JPEG up to 22; copies laid on the grid and saved as a JPEG of quality 50 to
-95 shared 20 to 97, 26 in the middle, and 9 of 219 more than 48. No size
-keeps the honest pairs out and the copies in. Two values: how many strips
-were left out, and a table of those within two pages of their copy, set
-beside no other."
+\(UNEVEN-PICTURES), however many pixels of ink they share: no count of pixels
+keeps honest pairs out and copies in there (doc/measures.org). Two values:
+how many strips were left out, and a table of those within two pages of
+their copy, set beside no other."
   (let ((settled (make-hash-table :test 'eq)))
     (multiple-value-bind (groups pairs left) (exact-copies (copy-joins-glyphs joins) :grids grids)
       (declare (ignore groups))
@@ -1671,15 +1664,15 @@ of them at the least, and groups the same pixel for pixel. See
 doc/measures.org.")
 
 (defparameter *alike-groups-least* 10
-  "At how many moves, at the least, a picture's groups of characters the same
-pixel for pixel must lie for it to be one that repeats its prints
+  "How many moves a picture's groups of characters the same pixel for pixel
+must lie at, more than this, for it to be one that repeats its prints
 \(PICTURES-MADE-ALIKE), when they also hold *ALIKE-GROUPS-SHARE* of its
 characters. See doc/measures.org.")
 
 (defparameter *alike-groups-share* 1/20
   "The share of a picture's judged characters that must lie in groups the
 same pixel for pixel for the picture to be one that repeats its prints
-\(PICTURES-MADE-ALIKE), when the groups number more than
+\(PICTURES-MADE-ALIKE), when those moves number more than
 *ALIKE-GROUPS-LEAST*.")
 
 (defparameter *doubled-share-least* 1/12
@@ -1854,8 +1847,7 @@ which are no copies, those of the words and lines of BARE left out. BARE is the
 words and lines without grain of their own on pages with it (BARE-WORDS).
 NOT-JUDGED is the characters too few of whose pixels are left beside any other
 once the ink the scanner clipped is set aside. PICTURES is the pictures
-\(PICTURE-LIKENESS), each ((PICTURE . PAGE) ALIKE CHARACTERS SAMPLED NEAR
-MIDDLE), and LEFT how many strips EXACT-COPIES left out. DCT lists the pictures
+\(PICTURE-LIKENESS), each a LIKENESS-ENTRY, and LEFT how many strips EXACT-COPIES left out. DCT lists the pictures
 kept as JPEGs, ONCE-JPEG those kept without loss but once saved as JPEGs
 \(JPEG-HISTORY), each (PICTURE COLUMN ROW), the corner of its grid, DRAWN those
 whose blank paper strays by less than half a grey level, RULED those drawn on a
@@ -1876,7 +1868,7 @@ when the group was laid on the pages by software."
          ;; a piece of a table's border, too short to be taken out as a rule, is no character
          (glyphs (remove-if (lambda (g) (> (glyph-box-height g) tall)) glyphs))
          (pictures (read-pictures glyphs drawn ruled))
-         (judged-alike (remove nil (mapcar (lambda (p) (and (second p) (>= (second p) 4) (second p))) pictures)))
+         (judged-alike (remove nil (mapcar (lambda (p) (and (judged-alike-p (second p)) (second p))) pictures)))
          (alike (if judged-alike
                     (reduce #'min judged-alike)
                     (let ((all (remove nil (mapcar #'second pictures)))) (and all (reduce #'min all)))))
@@ -2056,12 +2048,11 @@ faint to be letters (WORD-BOX-FAINT)."
     (loop for on-page being the hash-values of pages
           do (let ((bare (bare-glyphs on-page)))
                (when (and bare (plusp (hash-table-count bare)))
-                 (let ((words (make-hash-table :test 'eq)) (lines (make-hash-table))
-                       (counts (make-array 256 :element-type 'fixnum)))
+                 (let ((words (make-hash-table :test 'eq)) (lines (make-hash-table)))
                    (dolist (g on-page) (push g (gethash (glyph-word g) words)))
                    (flet ((without (members)
                             ;; every character measured is without grain; how many are
-                            (let ((measured (remove-if-not (lambda (g) (glyph-core-spread g counts)) members)))
+                            (let ((measured (remove-if-not #'glyph-spread members)))
                               (and (every (lambda (g) (gethash g bare)) measured) (length measured)))))
                      (loop for word being the hash-keys of words using (hash-value members)
                            do (push (list word (without members) (length members)) (gethash (word-box-y0 word) lines)))
@@ -2150,7 +2141,7 @@ and its characters' cores (GLYPH-TYPICAL) by a grey level or less."
 copied among them (COPIED-GLYPHS) and the regions of each whose JPEG traces are
 unlike the rest of it (JPEG-PIECES, of the words' characters, not the marks
 standing alone), as a SCAN-READING. Each SCAN-PICTURE is told whether it was
-JUDGED. That means the likeness of its characters is 4 grey levels or more, and
+JUDGED. That means the likeness of its characters is *JUDGED-ALIKE-LEAST* or more, and
 it was not drawn by a program (its blank paper straying by less than half a grey
 level and its characters' cores by a grey level or less, DRAWN). The words of
 one not judged are worth a look at most, as its copies are not told. Its JPEG
@@ -2202,7 +2193,7 @@ characters' pixels let go but for those named, for the drawing
                  (drawn (and (not (black-and-white-p scan))
                              (cond ((drawn-flat-p scan) :flat) ((drawn-ruled-p scan) :ruled)))))
             (setf (scan-picture-drawn scan) drawn
-                  (scan-picture-judged scan) (and entry (second entry) (>= (second entry) 4) (not drawn))
+                  (scan-picture-judged scan) (and entry (judged-alike-p (second entry)) (not drawn))
                   (scan-picture-rendered scan) (rendered-page-p scan))))
         (dolist (scan scans)
           (let ((twin (scan-picture-twin scan)))
@@ -2264,7 +2255,7 @@ not, which the finding says."
          (media (page-media page))
          (page-area (* (- (third media) (first media)) (- (fourth media) (second media)))))
     (when (and glyphs (scan-picture-paper scan) (< (scan-picture-paper scan) *rendered-paper-most*)
-               (plusp page-area) (>= (area m) (* 0.85 page-area)))
+               (plusp page-area) (>= (mark-area m) (* 0.85 page-area)))
       (let ((half-tones 0) (pixels 0))
         (dolist (g glyphs)
           (loop for p across (glyph-pixels g)
@@ -2458,11 +2449,6 @@ those are (WORDS-BESIDE-WORDS)."
 unlike it both in how they look and where they sit, of the others, and of
 those off their line by the baseline alone (BASELINE-ONLY-P); format
 controls of nothing.")
-
-(defparameter *baseline-alone-most* 5
-  "How far, in pixels, a word off its line by its baseline alone may lie and
-stay worth a look (BASELINE-ONLY-P); a word further off is noted for the
-record, as headings and superscripts are. See doc/measures.org.")
 
 (defun baseline-only-p (ways)
   "True when the WAYS ((KEY OWN USUAL WORDS)...) a word is unlike the rest
@@ -3014,7 +3000,7 @@ when PLACE gives :FIELD for one of its characters."
   "Every reason a scanned picture, SCAN (or NIL), was not judged: :unread
 alone when no words were read from it, :black-and-white alone when it is
 black and white (BLACK-AND-WHITE-P), else those of :drawn, :faint (its
-characters ALIKE to less than 4 grey levels), :uneven (of SAMPLED characters
+characters ALIKE to less than *JUDGED-ALIKE-LEAST*), :uneven (of SAMPLED characters
 set beside others only NEAR had one of their shape within 30 grey levels),
 :ruled, :joined (its lines run together, MEASURED characters read), or :few
 when none holds and too few were sampled."

@@ -211,12 +211,11 @@ leave in their index."
                                                as some programs do."
                                           (revision-name revision) (length wrong)))
                               :rule (concatenate 'string "Each entry of a cross-reference section gives the offset "
-                                                         "where its object's NUMBER GENERATION obj begins. An "
-                                                         "entry whose object is written nowhere in the file is an "
-                                                         "empty slot, which some programs leave in the index of "
-                                                         "their first save; an entry that misses an object written "
-                                                         "elsewhere in the file, or in a later save, is an edit or a "
-                                                         "repair.")
+                                                         "where its object's NUMBER GENERATION obj begins. An entry "
+                                                         "whose object is written nowhere in the file is an empty "
+                                                         "slot, which some programs leave in the index of their first "
+                                                         "save; an entry that misses an object written elsewhere in "
+                                                         "the file, or in a later save, is an edit or a repair.")
                               :revision (revision-index revision) :objects (mapcar #'first wrong)
                               :evidence (loop for (number entry object real) in wrong repeat 20
                                               append (cons (format nil "Object ~d ~d is listed at ~a, where ~:[no ~
@@ -277,8 +276,8 @@ leave in their index."
                               (push (found :look (format nil "Object ~d was freed and used again in ~a without its ~
                                                               generation number going up, as the format asks."
                                                          number (revision-name revision))
-                                           :rule (concatenate 'string "An object number freed and used again must take "
-                                                                      "a higher generation number.")
+                                           :rule (concatenate 'string "An object number freed and used again must "
+                                                                      "take a higher generation number.")
                                            :revision (revision-index revision) :objects (list number)
                                            :evidence (object-evidence pdf revision number) :method :structure-by-hand)
                                     out))
@@ -331,11 +330,8 @@ them."
                               entries)))
                      (loop for r across (pdf-revisions pdf) do (list-entries (revision-entries r)))
                      ;; every section read lists what it lists, though a save's own may take another's place
-                     (let ((sections (getf (pdf-cache pdf) :sections)))
-                       (when sections
-                         (maphash
-                           (lambda (at read) (declare (ignore at)) (when (first read) (list-entries (first read))))
-                           sections))))
+                     (maphash (lambda (at read) (declare (ignore at)) (when (first read) (list-entries (first read))))
+                              (kept-for-pdf (pdf :sections) (make-hash-table))))
                    h))
          (unlisted (unless (some (lambda (r) (eq (revision-xref-kind r) :none)) (pdf-revisions pdf))
                      (remove-if (lambda (o) (or (gethash (cons (pdf-indirect-get o :number) (pdf-indirect-get o :at))
@@ -457,10 +453,10 @@ earlier (COPY-ADDED-TO-P)."
                                                bookmarks around it, as pdftk writes those of files it joins~]."
                                           (revision-name revision) (length twice) added)
                                   :rule (concatenate 'string "One save writes each object once. An item of the "
-                                                             "outline whose later copy keeps every key of the "
-                                                             "earlier and adds only /Next, /Prev, /First, /Last, "
-                                                             "/Count or /Parent hides nothing: pdftk writes the "
-                                                             "bookmarks of files it joins so.")
+                                                             "outline whose later copy keeps every key of the earlier "
+                                                             "and adds only /Next, /Prev, /First, /Last, /Count or "
+                                                             "/Parent hides nothing: pdftk writes the bookmarks of "
+                                                             "files it joins so.")
                                   :revision (revision-index revision) :objects (mapcar #'first (reverse twice))
                                   :evidence (loop for (n a b) in (reverse twice) repeat 20
                                                   collect (format nil "object ~d at ~a and again at ~a"
@@ -768,14 +764,15 @@ after it, and what strings and comments hold."
                (setf from nil))
              (literal-end (at)
                ;; past the ) closing the string whose ( is at AT, its own brackets and escapes kept
-               (let ((depth 0))
-                 (loop for k from at below end
-                       for c = (aref octets k)
-                       do (case c
+               (let ((depth 0) (k at))
+                 (declare (type fixnum depth k))
+                 (loop while (< k end)
+                       do (case (aref octets k)
                             (92 (incf k))
                             (40 (incf depth))
-                            (41 (when (zerop (decf depth)) (return (1+ k)))))
-                       finally (return end))))
+                            (41 (when (zerop (decf depth)) (return-from literal-end (1+ k)))))
+                          (incf k))
+                 end))
              (after (at mark)
                ;; past the first octet MARK from AT, or the end
                (let ((k (position mark octets :start at :end end))) (if k (1+ k) end)))
@@ -852,8 +849,8 @@ pad with, is not mixed. Strong, as after the last %%EOF (CHECK-ENDS)."
                                   hidden within the file."
                              (- end start) (white-kind-names white) (white-run-place pdf start) (rest runs)
                              (length runs))
-                     :rule (format nil "Writers part a PDF's words with a few octets of white space, or pad with ~
-                                        one kind; none writes long runs mixing its kinds.")
+                     :rule (concatenate 'string "Writers part a PDF's words with a few octets of white space, or pad "
+                                                "with one kind; none writes long runs mixing its kinds.")
                      :revision (let ((revision (revision-of-offset pdf start)))
                                  (revision-index (or revision (last-revision pdf))))
                      :details (loop for (from to counts) in runs repeat 20

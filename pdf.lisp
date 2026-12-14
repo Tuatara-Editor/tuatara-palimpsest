@@ -66,7 +66,7 @@ stream shared by many revisions is decoded once.")
 
 ;;; Octets
 
-(defun digit-p (c)
+(defun octet-digit-p (c)
   "True when octet C is a decimal digit."
   (<= 48 c 57))
 
@@ -254,11 +254,17 @@ blocks or waves of its own: a JPEG (JPEG-FILTER-P) or a JPEG 2000
 many as it has; NIL when it has none, is encrypted or cannot be decoded.
 Only so much is decoded, and it is neither kept nor counted against
 *PALIMPSEST-MOST-DECODED*: what a caller needs to tell a stream by how it
-begins."
+begins. The stream's octets are taken a little past what COUNT octets
+decoded need at first, sixteen times more each time that is not enough, so
+a large stream is not copied whole to tell it."
   (when (and (pdf-indirect-get object :stream-start) (not (pdf-encrypted pdf)))
-    (multiple-value-bind (data why)
-        (pdf-stream-octets (pdf-indirect-get object :value) (raw-stream pdf object) :limit count :prefix t)
-      (and data (null why) (subseq data 0 (min count (length data)))))))
+    (let ((size (- (pdf-indirect-get object :stream-end) (pdf-indirect-get object :stream-start))))
+      (loop for most = (+ 4096 (* 4 count)) then (* most 16)
+            do (multiple-value-bind (data why)
+                   (pdf-stream-octets (pdf-indirect-get object :value) (raw-stream pdf object most)
+                                      :limit count :prefix t)
+                 (when (or (>= most size) (and data (null why) (>= (length data) count)))
+                   (return (and data (null why) (subseq data 0 (min count (length data)))))))))))
 
 (defun stream-data (pdf object &key (limit *palimpsest-largest-stream*))
   "The decoded octets of OBJECT's stream (a PDF-INDIRECT), as two values: the
@@ -422,11 +428,11 @@ NIL when none does."
 
 (defun found-object (pdf number limit)
   "The last object NUMBER written in PDF's body before the offset LIMIT, as scanning found it; NIL for none."
-  (let ((index (or (getf (pdf-cache pdf) :by-number)
-                   (let ((table (make-hash-table)))
-                     (loop for object across (pdf-found pdf)
-                           do (push object (gethash (pdf-indirect-get object :number) table)))
-                     (setf (getf (pdf-cache pdf) :by-number) table)))))
+  (let ((index (kept-for-pdf (pdf :by-number)
+                 (let ((table (make-hash-table)))
+                   (loop for object across (pdf-found pdf)
+                         do (push object (gethash (pdf-indirect-get object :number) table)))
+                   table))))
     ;; each number's objects, the last written first
     (find-if (lambda (object) (< (pdf-indirect-get object :at) limit)) (gethash number index))))
 
@@ -555,8 +561,7 @@ what does not make sense in it; NIL when there is none at AT, nor near it.
 Read once for each place, its entries shared by every save naming it; once
 the PDF's sections have given *MOST-ENTRIES* entries in all, no more is
 read, and that is said."
-  (let ((sections (or (getf (pdf-cache pdf) :sections)
-                      (setf (getf (pdf-cache pdf) :sections) (make-hash-table)))))
+  (let ((sections (kept-for-pdf (pdf :sections) (make-hash-table))))
     (values-list
      (or (gethash at sections)
          (setf (gethash at sections)
@@ -604,8 +609,8 @@ read, and that is said."
               do (dolist (place (list (- at delta) (+ at delta)))
                    (when (and (< -1 place (length octets))
                               (or (octets-at-p octets "xref" place)
-                                  (and (digit-p (aref octets place))
-                                       (or (zerop place) (not (digit-p (aref octets (1- place))))))))
+                                  (and (octet-digit-p (aref octets place))
+                                       (or (zerop place) (not (octet-digit-p (aref octets (1- place))))))))
                      (try place))))))))
 
 ;;; Revisions
@@ -969,8 +974,14 @@ PDF read from within another, counted against the same limits."
   (let ((revisions (pdf-revisions pdf))) (aref revisions (1- (length revisions)))))
 
 (defun revision-of-offset (pdf at)
-  "The revision of PDF whose octets hold the offset AT, or NIL."
-  (find-if (lambda (r) (and (<= (revision-start r) at) (< at (revision-end r)))) (pdf-revisions pdf)))
+  "The revision of PDF whose octets hold the offset AT, or NIL. The
+revisions lie one after another in the file, so they are searched by
+halves: O(log r) for r revisions."
+  (let* ((revisions (pdf-revisions pdf))
+         (after (bisect (middle 0 (length revisions)) (<= (revision-start (aref revisions middle)) at))))
+    (when (plusp after)
+      (let ((revision (aref revisions (1- after))))
+        (and (< at (revision-end revision)) revision)))))
 
 (defun written-in (pdf revision number)
   "The revision in which the object NUMBER, as REVISION has it, was written:

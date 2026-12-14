@@ -184,8 +184,8 @@ the SHA-256.
 
 #+table: commands palimpsest-write-report
 
-Both refuse the same places as ~C-c s~: never beside the PDF examined, never
-in the cache directory, nothing written over. A directory named in
+Both refuse the same places as ~C-c s~: the package's own directory in the
+cache, and a name already taken, nothing written over. A directory named in
 =*evidence-directories*= is refused as well, saying which directory and which
 entry made it evidence. When you are asked where to save, give the case's own
 work directory, beside the evidence directory and not inside it.

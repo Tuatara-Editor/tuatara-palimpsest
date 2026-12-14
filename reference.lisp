@@ -56,9 +56,8 @@ every reference has; :AMONG, each of a list of values found in some
 reference; :FIELDS, as :AMONG and no value that every reference has left
 out; :EDGES, the edges of runs of text, each run beginning or ending where
 a run of a reference does. NAME is the habit in words. The habits of class
-:BUILD and mode :SAME are the strict ones: no honest file measured stood
-apart from the others of its program in one, as doc/measures.org says under
-Reference comparison.")
+:BUILD and mode :SAME are the strict ones (doc/measures.org, Reference
+comparison).")
 
 (defun habit-entry (key)
   "The entry of *HABITS* for KEY."
@@ -485,11 +484,10 @@ without references."
                                           (habit-departure key ours habits))
                      when departure collect (list name (first departure) (second departure)))))
         (let* ((metadata (departures :metadata '(:same :fields) theirs))
+               (same-build (departures :build '(:same) theirs))
                (program (program-finding ours theirs references
-                                         (append (departures :build '(:same) theirs)
-                                                 (departures :build '(:among) theirs)
-                                                 metadata)
-                                         (departures :build '(:same) theirs))))
+                                         (append same-build (departures :build '(:among) theirs) metadata)
+                                         same-build)))
           (cond (program (push program out))
                 (t (let ((strict (departures :build '(:same) (or same-habits theirs)))
                          (soft (departures :build '(:among) (or same-habits theirs))))
@@ -504,7 +502,7 @@ without references."
                                                       every file again does so honestly, and so does an editor.~
                                                       ~:[~; What its pages hold beyond theirs may be a part the ~
                                                       other documents lack, a picture or a ruled line.~]"
-                                                 (length references)
+                                                 (length (if same-habits same references))
                                                  (loop for (name they it) in (append strict soft)
                                                        collect (format nil "~a (theirs: ~a; this file's: ~a)"
                                                                        name they it))
@@ -584,23 +582,19 @@ would agree with itself in everything."
                         ((and sum (equal (octets-sha256 octets) sum))
                          (push (list name "the file examined itself") left))
                         (t (push (reference-habits (read-pdf octets :path path :name name)) read))))
-              (error (condition)
+              ((or error storage-condition) (condition)
                 (push (list name (shorten-string (princ-to-string condition) 120 :one-line t)) left))))))))
 
-(defun genuine-references (path)
-  "The known-genuine files PATH, a native name, stands for, as two values:
-the PDFs of a directory (DIRECTORY-PDFS), or the file itself, at most
-*REFERENCES-MOST* of them, and how many more PATH holds. NIL and why, in
-words, when there is none to take. Only a file given alone is opened here,
-to see that it is a PDF by its first octets; the PDFs of a directory are
-read by the job, which says of each that is none."
-  (let* ((directory (eq :directory (ignore-errors (path-kind path))))
-         (paths (if directory (directory-pdfs path) (list path))))
-    (cond ((null paths) (values nil (format nil "No PDF in ~a" (abbreviated-path path))))
-          ((and (not directory) (not (reference-pdf-p path)))
-           (values nil (format nil "~a is not a PDF, by its first octets" (abbreviated-path path))))
-          (t (values (subseq paths 0 (min (length paths) *references-most*))
-                     (max 0 (- (length paths) *references-most*)))))))
+(defun genuine-references (given paths)
+  "The known-genuine files to take from PATHS, the files here GIVEN, a file
+or a directory, stands for (LOCAL-COPIES-LATER): PATHS, or NIL and why, in
+words, when there is none to take. Only a file alone is opened here, to see
+that it is a PDF by its first octets; the PDFs of a directory are read by
+the job, which says of each that is none."
+  (cond ((null paths) (values nil (format nil "No PDF in ~a" (escape-controls given))))
+        ((and (null (rest paths)) (not (reference-pdf-p (first paths))))
+         (values nil (format nil "~a is not a PDF, by its first octets" (report-place (first paths)))))
+        (t paths)))
 
 (defun reference-pdf-p (path)
   "True when the file at PATH is a PDF by its first octets; NIL too when it cannot be read."
@@ -627,16 +621,23 @@ genuine files are only read, shut in as the examined file is."
     (cond ((or (null analysis) (null path)) (message "The report is not ready yet"))
           ((picture-refused-p analysis "set beside genuine files"))
           ((analysis-busy-p analysis))
-          (t (let ((given (and (not (prefix-argument))
-                               (read-file-path "Known-genuine PDF, or a directory of them: " :note nil))))
-               (multiple-value-bind (references more) (and given (genuine-references (native (expand-path given))))
-                 (cond ((and (not (prefix-argument)) (null given)))
-                       ((and given (null references)) (message "~a" more))
-                       (t (if references
-                              (message "Examining ~a beside ~:d known-genuine file~:p~@[ (~:d more left out)~]"
-                                       (analysis-name analysis) (length references) (and (plusp more) more))
-                              (message "Examining ~a alone again" (analysis-name analysis)))
-                          (start-analysis-job analysis
-                                              (make-palimpsest-job buffer path (buffer-private-directory buffer)
-                                                                   references)
-                                              #'examine "tuatara palimpsest")))))))))
+          (t (flet ((examine (references more)
+                      (if references
+                          (message "Examining ~a beside ~:d known-genuine file~:p~@[ (~:d more left out)~]"
+                                   (analysis-name analysis) (length references) (and (plusp more) more))
+                          (message "Examining ~a alone again" (analysis-name analysis)))
+                      (start-analysis-job analysis
+                                          (make-palimpsest-job buffer path (buffer-private-directory buffer)
+                                                               references)
+                                          #'examine "tuatara palimpsest")))
+               (if (prefix-argument)
+                   (examine nil 0)
+                   (let ((given (read-file-path "Known-genuine PDF, or a directory of them: " :note nil)))
+                     (when given
+                       (local-copies-later given
+                                           (lambda (paths more)
+                                             (multiple-value-bind (references why) (genuine-references given paths)
+                                               (cond ((null references) (message "~a" why))
+                                                     ((analysis-busy-p analysis))
+                                                     (t (examine references more)))))
+                                           :take #'pdf-name-p :most *references-most*)))))))))
