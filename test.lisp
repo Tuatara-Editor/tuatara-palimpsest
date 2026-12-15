@@ -10695,6 +10695,16 @@ segments REFERRED (fewer than five), on page 1, and LENGTH octets of data."
       (is equal "hex" (first place))
       (true (< (search "In hex: " text) (second place)))
       (is = (search "In hex: " text :from-end t) (second place))))
+  ;; a file name with key marks in it is never read for them where the object is shown
+  (let* ((mark (string (code-char #xFDD0)))
+         (name (format nil "a~ab.pdf" mark))
+         (octets (pal-save (pal-original) (list (list 9 :stream "/Fake 1" (pal-octets 0 1 2 3 255 254)))))
+         (pdf (palimpsest::read-pdf octets :name name))
+         (analysis (palimpsest::make-analysis :pdf pdf :name name)))
+    (multiple-value-bind (text place) (palimpsest::object-text analysis (palimpsest::last-revision pdf) 9)
+      (false (find (code-char #xFDD0) text))
+      (true (search "a<FDD0>b.pdf" text))
+      (is equal "hex" (first place))))
   ;; the work shut in may write a revision of the largest file it may read
   (let ((limit nil))
     (sb-int:encapsulate 'tuatara:sandbox-call 'pal-file-limit

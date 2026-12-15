@@ -1252,7 +1252,8 @@ shown."
          (place nil))
     (values
      (with-output-to-string (s)
-      (format s "Object ~d of ~a, as ~a has it~%~%" number (analysis-name analysis) (revision-name revision))
+      (format s "Object ~d of ~a, as ~a has it~%~%" number (escape-key-marks (analysis-name analysis))
+                (revision-name revision))
       (if (null object)
           (format s "It is not in this revision.~%")
           (progn
@@ -1287,7 +1288,8 @@ shown."
                   (let ((end (min (length data) *palimpsest-largest-shown*)))
                     (if (or hex (binary-head-p data end))
                         (progn (setf place (list "hex" (file-position s)))
-                               (format s "In hex: ~a~%" (object-stream-name analysis (revision-index revision) number)))
+                               (format s "In hex: ~a~%"
+                                       (escape-key-marks (object-stream-name analysis (revision-index revision) number))))
                         (progn (setf place (list "text" (file-position s)))
                                (format s "~a~%" (octets-latin-1 data :end end))))
                     (when (< end (length data))
@@ -1411,7 +1413,9 @@ decoded as far as shown when TEXT names it shown in hex, AT a place in it
 shown as text. PLACE, where in TEXT its stream is as OBJECT-TEXT gives it,
 places the link and the cursor; never the text, which quotes the file."
   (let* ((name (object-stream-name analysis revision number))
-         (hex-at (let ((at (and (equal (first place) "hex") (second place))) (line (format nil "In hex: ~a" name)))
+         (shown-name (escape-key-marks name))
+         (hex-at (let ((at (and (equal (first place) "hex") (second place)))
+                       (line (format nil "In hex: ~a" shown-name)))
                    (and at (<= (+ at (length line)) (length text))
                         (string= line text :start2 at :end2 (+ at (length line)))
                         at)))
@@ -1420,8 +1424,8 @@ places the link and the cursor; never the text, which quotes the file."
                               (1+ revision))))
     (let ((window (show-help-pieces (if hex-at
                                         (list (subseq text 0 (+ hex-at 8))
-                                              (list name :link show-stream)
-                                              (subseq text (+ hex-at 8 (length name))))
+                                              (list shown-name :link show-stream)
+                                              (subseq text (+ hex-at 8 (length shown-name))))
                                         (list text))
                                     :name buffer-name)))
       (if hex-at
