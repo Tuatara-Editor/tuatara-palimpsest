@@ -14704,6 +14704,40 @@ the comment under its first line the octets COMMENT."
                  (is = 1 opened))))
         (sb-int:unencapsulate 'palimpsest::reference-pdf-p 'counted)))))
 
+;; PDFs marked as masters in a rimu list are offered as the genuine files, the one examined and other files not
+(define-test (palimpsest palimpsest-genuine-files-marked-as-masters)
+  (with-test-directory (dir)
+    (dolist (name '("a.pdf" "b.pdf" "c.jpg" "questioned.pdf"))
+      (alexandria:write-string-into-file "x" (merge-pathnames name dir)))
+    (flet ((file (name) (namestring (merge-pathnames name dir))))
+      (unwind-protect
+           (let ((tuatara-user:*rimu-preview* nil) (asked '()) (answer t))
+             (run-keys (format nil "C-x d C-a C-k ~a C-j ~{g f ~a RET C-c *~^ ~}" (rimu-typed (namestring dir))
+                               (mapcar #'rimu-typed '("a.pdf" "b.pdf" "c.jpg" "questioned.pdf"))))
+             (is equal (list (file "a.pdf") (file "b.pdf"))
+                 (palimpsest::genuine-masters (file "questioned.pdf") (tuatara.buffer:make-buffer "*report*")))
+             (sb-int:encapsulate 'tuatara.command:y-or-n-p* 'answered
+                                 (lambda (function prompt &rest arguments)
+                                   (declare (ignore function arguments))
+                                   (push prompt asked)
+                                   answer))
+             (sb-int:encapsulate 'tuatara:read-file-path 'answered
+                                 (lambda (function &rest arguments)
+                                   (declare (ignore function arguments))
+                                   "/asked/for.pdf"))
+             (is equal '("/m.pdf") (palimpsest::genuine-given '("/m.pdf")))
+             (is equal '("/m.pdf" "/n.pdf") (palimpsest::genuine-given '("/m.pdf" "/n.pdf")))
+             (is equal '("Beside the 2 PDFs marked as masters?" "Beside the PDF marked as master?") asked)
+             (setf answer nil)
+             (is equal "/asked/for.pdf" (palimpsest::genuine-given '("/m.pdf")))
+             (setf asked '())
+             (is equal "/asked/for.pdf" (palimpsest::genuine-given '()))
+             (false asked))
+        (sb-int:unencapsulate 'tuatara.command:y-or-n-p* 'answered)
+        (sb-int:unencapsulate 'tuatara:read-file-path 'answered)
+        (mapc #'tuatara.buffer:kill-buffer
+              (remove-if-not #'tuatara.defaults::rimu-list-p (copy-list tuatara.buffer:*buffers*)))))))
+
 ;;; Figures that no longer agree
 
 (define-test (palimpsest palimpsest-weekday-beside-a-date)

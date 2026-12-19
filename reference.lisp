@@ -600,11 +600,32 @@ the job, which says of each that is none."
   "True when the file at PATH is a PDF by its first octets; NIL too when it cannot be read."
   (ignore-errors (pdf-file-p path)))
 
+(defun genuine-masters (path buffer)
+  "The PDFs marked as masters in any rimu list (\\<rimu-mode>\\[rimu-mark-master]),
+by their names, but for the one at PATH, the file examined, whose report is
+BUFFER."
+  (remove-if-not (lambda (master) (and (pdf-name-p master) (not (equal master path))))
+                 (values (rimu-paths-marked-apart *rimu-master-mark* :files-only t :buffer buffer))))
+
+(defun genuine-given (masters)
+  "The known-genuine files to set a file beside: MASTERS, PDFs marked as
+masters, when there are any and they are agreed to; else a file or a directory
+asked for, or NIL when none is named."
+  (if (and masters
+           (y-or-n-p* (format nil "Beside the ~:[PDF~;~:*~:d PDFs~] marked as master~:*~:[~;s~]?"
+                              (and (rest masters) (length masters)))
+                      :details (format nil "~{~a~%~}n asks for a file or a directory instead."
+                                       (mapcar #'escape-controls masters))))
+      masters
+      (read-file-path "Known-genuine PDF, or a directory of them: " :note nil)))
+
 (define-command palimpsest-compare-genuine (:cursors :once)
   "Examine the report's PDF again beside known-genuine files of the same
 issuer: other documents the same bank, employer or billing system wrote, which
 you know to be genuine. A file asked for, or a directory, whose PDFs are taken,
-the first *REFERENCES-MOST* of them. What the issuer's system keeps the same
+the first *REFERENCES-MOST* of them. With PDFs marked as masters in a rimu list
+\(\\<rimu-mode>\\[rimu-mark-master]) those are offered first, from any directories.
+What the issuer's system keeps the same
 from one document to the next is read from them, and the report gains a check,
 Beside known-genuine files, with a finding for each habit in which the examined
 file stands apart from every one of them: what they do, and what it does
@@ -632,10 +653,13 @@ genuine files are only read, shut in as the examined file is."
                                           #'examine "tuatara palimpsest")))
                (if (prefix-argument)
                    (examine nil 0)
-                   (let ((given (read-file-path "Known-genuine PDF, or a directory of them: " :note nil)))
+                   (let* ((given (genuine-given (genuine-masters path buffer)))
+                          (several (and (consp given) (> (length given) *references-most*))))
                      (when given
-                       (local-copies-later given
+                       (local-copies-later (if several (subseq given 0 *references-most*) given)
                                            (lambda (paths more)
+                                             (when several
+                                               (setf more (- (length given) *references-most*)))
                                              (multiple-value-bind (references why) (genuine-references given paths)
                                                (cond ((null references) (message "~a" why))
                                                      ((analysis-busy-p analysis))

@@ -109,7 +109,10 @@ payslip, an invoice a colleague received.
 file, or a directory, whose PDFs are all taken, the first 12 by name. The file
 of the report is examined again, shut in as before, with the genuine files
 beside it, read only; a file or directory on another machine is read into copies
-here first, in the background. The report's summary then lists them under
+here first, in the background. When PDFs are marked as masters in a rimu list
+(~C-c *~), from any directories, =Beside the 3 PDFs marked as masters?= comes
+first, with their names: ~y~ takes them, ~n~ asks for a file or directory as
+above. The report's summary then lists them under
 =Set beside=, and =* Checks= has a row =Beside known-genuine files=. Run
 ~C-c g~ again to set the file beside other documents; with ~C-u~ it is examined
 alone again. A file that is no PDF, and the examined file itself, are left out,

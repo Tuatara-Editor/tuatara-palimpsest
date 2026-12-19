@@ -26,7 +26,7 @@ background.
 
 ## What it needs
 
-- Tuatara 0.90.66 or later.
+- Tuatara 0.90.71 or later.
 - bubblewrap, ImageMagick (or GraphicsMagick) and poppler, to read scanned
   pages and to draw pages. Nothing else reads PDFs.
 
