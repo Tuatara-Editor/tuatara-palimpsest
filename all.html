@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>palimpsest Manual</strong>
-<small>for Tuatara 0.90.66 and later</small>
+<small>for Tuatara 0.90.71 and later</small>
 <p class="tools"><a href="index.html">By chapter</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -22,7 +22,7 @@
 <main>
 <article>
 <h1>palimpsest Manual</h1>
-<p class="lead">for Tuatara 0.90.66 and later, every chapter on one page</p>
+<p class="lead">for Tuatara 0.90.71 and later, every chapter on one page</p>
 <p>This manual is written with modal editing on, first and foremost. Where a command also has a key that works with modal editing off, it is given as well, as the non-modal key.</p>
 <section class="chapter" id="01-what-palimpsest-is">
 <h1 id="01-what-palimpsest-is--what-palimpsest-is">What palimpsest is</h1>
@@ -875,7 +875,10 @@ payslip, an invoice a colleague received.</p>
 file, or a directory, whose PDFs are all taken, the first 12 by name. The file
 of the report is examined again, shut in as before, with the genuine files
 beside it, read only; a file or directory on another machine is read into copies
-here first, in the background. The report's summary then lists them under
+here first, in the background. When PDFs are marked as masters in a rimu list
+(<kbd>C-c *</kbd>), from any directories, <code>Beside the 3 PDFs marked as masters?</code> comes
+first, with their names: <kbd>y</kbd> takes them, <kbd>n</kbd> asks for a file or directory as
+above. The report's summary then lists them under
 <code>Set beside</code>, and <code>* Checks</code> has a row <code>Beside known-genuine files</code>. Run
 <kbd>C-c g</kbd> again to set the file beside other documents; with <kbd>C-u</kbd> it is examined
 alone again. A file that is no PDF, and the examined file itself, are left out,
