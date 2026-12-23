@@ -100,26 +100,35 @@ how many more (0 black, 1 white).")
   "A function of X0 Y0 X1 Y1 LABEL COLOUR and :DASHED writing to OUT the
 operators of a frame on PAGE round that box, in COLOUR (red green blue).
 LABEL is on white above its top left (inside it when that would be off the
-page), moved right past any label it wrote there already. DASHED is true
-for dashes, or the dash pattern itself. A frame at the page's edge is drawn
-just inside it. Labels are set LABEL-SIZE points tall."
-  (let ((labels-placed '()))
+page), moved right past any label it wrote there already, and left out when
+that puts it past the page's right edge. DASHED is true for dashes, or the dash
+pattern itself. A frame at the page's edge is drawn just inside it. Labels are
+set LABEL-SIZE points tall. A label is set only against those near its own
+height, as many as the page is wide, however many frames are drawn."
+  (let ((labels-placed (make-hash-table)))
     (lambda (x0 y0 x1 y1 label colour &key dashed)
       (destructuring-bind (px0 py0 px1 py1) (or (page-crop page) (page-media page))
         (setf x0 (max x0 (+ px0 1)) y0 (max y0 (+ py0 1)) x1 (min x1 (- px1 1)) y1 (min y1 (- py1 1))))
       (destructuring-bind (r g b) colour
         (format out "q ~,3f ~,3f ~,3f RG 0.6 w ~a d ~,2f ~,2f ~,2f ~,2f re S Q~%"
                 r g b (cond ((stringp dashed) dashed) (dashed "[2 1] 0") (t "[] 0")) x0 y0 (- x1 x0) (- y1 y0))
-        (let* ((tall (+ label-size 1)) (width (+ 2 (* label-size 0.56 (length label)))) (x x0)
-               (y (if (> (+ y1 tall 1) (fourth (or (page-crop page) (page-media page)))) (- y1 tall 1) (+ y1 0.5))))
-          (loop while (some (lambda (placed) (destructuring-bind (px py pw) placed
-                                               (and (< (abs (- py y)) tall) (< x (+ px pw)) (< px (+ x width)))))
-                            labels-placed)
-                do (incf x 3))
-          (push (list x y width) labels-placed)
-          (format out "q 1 1 1 rg ~,2f ~,2f ~,2f ~d re f ~,3f ~,3f ~,3f rg BT /PalimpsestLabel ~d Tf ~,2f ~,2f Td ~a ~
-                       Tj ET Q~%"
-                  x y width tall r g b label-size (+ x 1) (+ y (/ label-size 4)) (pdf-literal-text label)))))))
+        (destructuring-bind (px0 py0 px1 py1) (or (page-crop page) (page-media page))
+          (declare (ignore px0 py0))
+          (let* ((tall (+ label-size 1)) (width (+ 2 (* label-size 0.56 (length label)))) (x x0)
+                 (y (if (> (+ y1 tall 1) py1) (- y1 tall 1) (+ y1 0.5)))
+                 (band (floor y tall))
+                 (near (sort (loop for b from (1- band) to (1+ band)
+                                   append (remove-if-not (lambda (placed) (< (abs (- (second placed) y)) tall))
+                                                         (gethash b labels-placed)))
+                             #'< :key #'first)))
+            ;; from the left, past each label it would lie on; one further left is passed already
+            (loop for (px nil pw) in near
+                  when (and (< x (+ px pw)) (< px (+ x width))) do (setf x (+ px pw)))
+            (when (or (= x x0) (< x px1))
+              (push (list x y width) (gethash band labels-placed))
+              (format out "q 1 1 1 rg ~,2f ~,2f ~,2f ~d re f ~,3f ~,3f ~,3f rg BT /PalimpsestLabel ~d Tf ~,2f ~,2f ~
+                           Td ~a Tj ET Q~%"
+                      x y width tall r g b label-size (+ x 1) (+ y (/ label-size 4)) (pdf-literal-text label)))))))))
 
 (defparameter *strength-standards*
   '((:strong "#e60000" :whole) (:look "#1a4ce6" :dashed) (:not-judged "#007326" :dotted))
@@ -351,7 +360,7 @@ number and subtype."
   (dolist (value (page-annots page))
     (let* ((annot (deref pdf revision value))
            (subtype (and (pdf-dictionary-p annot) (pdf-get annot "/Subtype")))
-           (box (and (pdf-dictionary-p annot) (box-of (deref pdf revision (pdf-get annot "/Rect"))))))
+           (box (and (pdf-dictionary-p annot) (box-of pdf revision (pdf-get annot "/Rect")))))
       (when (and box (name-text subtype) (not (string= subtype "/Popup")))
         (destructuring-bind (x0 y0 x1 y1) box
           (funcall frame x0 y0 x1 y1
@@ -431,6 +440,47 @@ producer."
           (pdf-text-string (format nil "~a, ~a, ~a" (analysis-name analysis) (revision-name revision) what))
           (pdf-literal-text "palimpsest, a package of Tuatara")))
 
+(defun entry-source (pdf revision octets at key)
+  "Where the dictionary that KEY gives in the dictionary written in OCTETS from
+AT is itself written in REVISION of PDF, as two values, the octets holding it
+and where it begins in them: there, or in the object KEY refers to. NIL when the
+dictionary at AT cannot be read, or has no KEY."
+  (let ((found nil) (value nil))
+    (map-pdf-dictionary (lambda (name held after next)
+                          (declare (ignore next))
+                          (when (and (not found) (string= name key)) (setf found after value held)))
+                        octets at)
+    (cond ((null found) nil)
+          ((pdf-ref-p value) (object-source pdf revision (second value)))
+          (t (values octets found)))))
+
+(defun resources-source (pdf revision page)
+  "Where the resources of PAGE of REVISION of PDF are written, as two values as
+ENTRY-SOURCE gives them: the page's own, or those of the nearest node above it
+in the page tree that has any. NIL when they cannot be found."
+  (loop with number = (page-number page)
+        repeat 64
+        while number
+        do (multiple-value-bind (octets at) (object-source pdf revision number)
+             (unless octets (return nil))
+             (multiple-value-bind (held from) (entry-source pdf revision octets at "/Resources")
+               (when held (return (values held from))))
+             (let ((parent (pdf-get (deref pdf revision (list :ref number 0)) "/Parent")))
+               (setf number (and (pdf-ref-p parent) (second parent)))))))
+
+(defun labelled-resources-text (pdf revision page font)
+  "The resources of PAGE of REVISION of PDF as the file writes them, with the
+font object FONT added to their fonts as /PalimpsestLabel: every other string,
+name and number kept as it is written. NIL when they cannot be read so."
+  (multiple-value-bind (octets at) (resources-source pdf revision page)
+    (when octets
+      (let ((label (list (cons "/PalimpsestLabel" (format nil "~d 0 R" font)))))
+        (multiple-value-bind (held from) (entry-source pdf revision octets at "/Font")
+          (dictionary-text-with octets at
+                                (list (cons "/Font" (or (and held (dictionary-text-with held from label))
+                                                        (pdf-value-text (list (cons "/PalimpsestLabel"
+                                                                                    (list :ref font 0)))))))))))))
+
 (defun overlaid-page-text (pdf revision page font open-state close-state overlay)
   "PAGE's dictionary as the file writes it, with the content
 stream OVERLAY drawn over its own drawing, that kept apart between the
@@ -448,7 +498,8 @@ its resources as /PalimpsestLabel."
          (new-resources (acons "/Font" (append (remove "/PalimpsestLabel" fonts :key #'car :test #'string=)
                                                (list (cons "/PalimpsestLabel" (list :ref font 0))))
                                (remove "/Font" resources :key #'car :test #'string=))))
-    (let ((changes (list (cons "/Resources" (pdf-value-text new-resources))
+    (let ((changes (list (cons "/Resources" (or (labelled-resources-text pdf revision page font)
+                                                (pdf-value-text new-resources)))
                          (cons "/Contents" (pdf-value-text (append (list (list :ref open-state 0)) contents
                                                                    (list (list :ref close-state 0)
                                                                          (list :ref overlay 0))))))))
@@ -486,7 +537,10 @@ end after them when they lack one. The PDF itself is copied once."
 
 (defun save-put (save data)
   "Write DATA after what SAVE holds: text, an octet a character (Latin-1, as
-PDF-OBJECT-AT reads it; a character past it as ?), or octets."
+PDF-OBJECT-AT reads it; a character past it as ?), octets, or a list of such."
+  (when (listp data)
+    (dolist (piece data) (save-put save piece))
+    (return-from save-put))
   (let* ((n (length data)) (fill (copy-save-fill save)) (octets (copy-save-octets save)))
     (when (> (+ fill n) (length octets))
       (let ((larger (make-array (max (+ fill n) (* 2 (length octets))) :element-type '(unsigned-byte 8))))
@@ -499,7 +553,8 @@ PDF-OBJECT-AT reads it; a character past it as ?), or octets."
     (setf (copy-save-fill save) (+ fill n))))
 
 (defun save-object (save number body &key (generation 0))
-  "Write to SAVE the object NUMBER of GENERATION, its BODY text as a PDF writes it."
+  "Write to SAVE the object NUMBER of GENERATION, its BODY as a PDF writes it,
+text, octets or a list of such (SAVE-PUT)."
   (push (list* number generation (copy-save-fill save)) (copy-save-entries save))
   (save-put save (format nil "~d ~d obj~%" number generation))
   (save-put save body)
@@ -539,6 +594,18 @@ naming INFO its document information and the revision's own root and
 identifier; and write it to TARGET, a new file. A revision with no
 cross-reference section of its own has its objects, as they were found,
 listed in the table too, so that a reader finds them. Returns TARGET."
+  (copy-save-ended pdf save revision size info)
+  (ensure-directories target)
+  (write-new-file target (copy-save-octets save) :end (copy-save-fill save))
+  target)
+
+(defun copy-save-ended (pdf save revision size info)
+  "End SAVE, a copy of REVISION of PDF, with a cross-reference table for the
+objects added and a trailer going back to the revision's, of SIZE objects,
+naming INFO its document information and the revision's own root and
+identifier. A revision with no cross-reference section of its own has its
+objects, as they were found, listed in the table too, so that a reader
+finds them."
   (let ((xref (- (copy-save-fill save) (copy-save-base save)))
         (entries (copy-list (copy-save-entries save))))
     (when (eq (revision-xref-kind revision) :none)
@@ -552,10 +619,7 @@ listed in the table too, so that a reader finds them. Returns TARGET."
         (save-put save (format nil "~d 1~%~10,'0d ~5,'0d n~c~c" number (- offset (copy-save-base save)) generation
                                #\Return #\Newline))))
     (save-put save (format nil "trailer~%<< /Size ~d ~{~a~^ ~} >>~%startxref~%~d~%%%EOF~%"
-                           size (copy-trailer-entries pdf revision info (copy-save-base save)) xref))
-    (ensure-directories target)
-    (write-new-file target (copy-save-octets save) :end (copy-save-fill save))
-    target))
+                           size (copy-trailer-entries pdf revision info (copy-save-base save)) xref))))
 
 ;;; Objects written again as they were, a few values changed
 
@@ -626,7 +690,7 @@ before."
                               /BitsPerComponent 8 /Filter /FlateDecode"
                          width height (if colours "/DeviceRGB" "/DeviceGray")))))
 
-(defun marked-copy (analysis revision target &key (cancel (list nil)))
+(defun marked-copy (analysis revision target)
   "Write to TARGET the revision REVISION of ANALYSIS's PDF with one save more
 laying the drawing of OVERLAY-OPERATORS over each of its pages (for a picture
 file's, only the signs found on its scanned page); the page's own drawing kept
@@ -657,7 +721,6 @@ encrypted too)."
       (save-stream save open-state "q")
       (save-stream save close-state "Q")
       (dolist (page (pages-of pdf revision))
-        (when (car cancel) (return-from marked-copy nil))
         (job-check-stop)
         (when (page-number page)
           (let ((overlay next))

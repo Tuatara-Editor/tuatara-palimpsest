@@ -376,15 +376,17 @@ with a letter or naming what is not money (*AMOUNT-NOT-MONEY*) gives NIL."
             (and (word-p "net") :net))))))
 
 (defun remove-rates (label)
-  "LABEL with each rate in it (25 %, 12%, 6,00 %) taken out."
-  (let ((out label))
-    (loop for at = (position #\% out)
-          while at
-          do (let* ((start (or (position-if-not (lambda (c) (or (figure-digit-p c) (find c " ,."))) out
-                                                :end at :from-end t)
-                               -1)))
-               (setf out (concatenate 'string (subseq out 0 (1+ start)) " " (subseq out (1+ at))))))
-    out))
+  "LABEL with each rate in it (25 %, 12%, 6,00 %) taken out, a space in its
+place. One pass over LABEL, however many rates it holds."
+  (let ((kept (make-array (length label) :element-type 'character :fill-pointer 0)))
+    (loop for c across label
+          do (cond ((char/= c #\%) (vector-push c kept))
+                   (t (loop while (and (plusp (length kept))
+                                       (let ((last (char kept (1- (length kept)))))
+                                         (or (figure-digit-p last) (find last " ,."))))
+                            do (vector-pop kept))
+                      (vector-push #\Space kept))))
+    (coerce kept 'simple-string)))
 
 (defun page-amounts (lines)
   "The amounts LINES, a page's lines as written, end in, each (ROLE VALUE
@@ -520,12 +522,14 @@ UNBALANCED-SUMS.")
 (defun plain-number (word)
   "WORD, a number written with a decimal point or comma and thousands a
 comma or point apart (3, 2.5, 118.00, 1,250.00, 1.250,00), a currency sign
-before it or after, as two values: its value in hundredths, and true when it
-is written with two decimals, as an amount is; NIL for anything else."
+before it or after and a minus before or after the sign (-£45.00, £-45.00), as
+two values: its value in hundredths, and true when it is written with two
+decimals, as an amount is; NIL for anything else. Thousands a space apart are
+put together by NUMBER-WORDS."
   (let* ((word (string-trim "£$€" word))
          (n (length word))
          (minus (and (plusp n) (find (char word 0) "-−")))
-         (digits (if minus (subseq word 1) word))
+         (digits (if minus (string-left-trim "£$€" (subseq word 1)) word))
          (n (length digits)))
     (when (and (plusp n) (figure-digit-p (char digits 0)) (figure-digit-p (char digits (1- n)))
                (every (lambda (c) (or (figure-digit-p c) (find c ".,"))) digits))
@@ -543,11 +547,65 @@ is written with two decimals, as an amount is; NIL for anything else."
                            (* 100 (parse-integer (remove-if-not #'figure-digit-p digits))))))
             (values (if minus (- value) value) (and mark (= decimals 2)))))))))
 
-(defun line-numbers (text)
+(defun thousands-head (text words last)
+  "Where the amount ending in the word LAST of WORDS, the words of TEXT, (WORD
+START END) each, begins among them when it is written with its thousands a space apart
+\(1 500,00): the index of its first group, LAST itself for one written without.
+Its groups stand one plain space apart, three figures in each but the first,
+which holds one to three, none of them a leading nought, and may bear a minus or
+a currency sign."
+  (flet ((word (k) (first (aref words k)))
+         (figures-p (text) (every #'figure-digit-p text))
+         (beside-p (k)
+           (let ((end (third (aref words k))))
+             (and (char= (char text end) #\Space) (= (1+ end) (second (aref words (1+ k))))))))
+    (let ((tail (string-right-trim "£$€" (word last))) (first last))
+      (when (and (= (length tail) 6) (find (char tail 3) ".,") (figures-p (remove (char tail 3) tail :count 1)))
+        (loop while (and (plusp first) (beside-p (1- first)))
+              do (let* ((group (word (1- first))) (bare (string-left-trim "-−£$€" group)))
+                   (cond ((not (and (<= 1 (length bare) 3) (figures-p bare))) (return))
+                         ((and (= (length bare) 3) (= (length group) 3)) (decf first))
+                         (t (decf first) (return)))))
+        ;; no amount begins with a nought: 2 050 500,00 does not begin at 050
+        (loop while (and (< first last) (char= (char (string-left-trim "-−£$€" (word first)) 0) #\0))
+              do (incf first)))
+      first)))
+
+(defun number-words (text &optional quantity-first)
+  "The words of TEXT, a line as FIGURE-LINE makes it, in order, as a vector of
+\(WORD START END), START and END where it stands in TEXT: what is between
+spaces and tabs, an amount written with its thousands a space apart (1 500,00)
+one word without them (THOUSANDS-HEAD). With QUANTITY-FIRST, the first number of
+TEXT is a word of its own where it may be a quantity before an amount: 2 750,00
+read as 2 and 750,00."
+  (let ((words (make-array 16 :adjustable t :fill-pointer 0)) (out '()) (counted nil))
+    (loop with start = 0
+          for end = (or (position-if (lambda (c) (member c '(#\Space #\Tab))) text :start start) (length text))
+          do (when (< start end) (vector-push-extend (list (subseq text start end) start end) words))
+             (setf start (1+ end))
+          while (< end (length text)))
+    (when quantity-first
+      (setf counted (position-if (lambda (word) (plain-number (first word))) words)))
+    (loop with k = (1- (length words))
+          while (>= k 0)
+          do (let ((head (thousands-head text words k)))
+               (when (and counted (= head counted) (< head k) (every #'figure-digit-p (first (aref words head)))
+                          (char/= (char (first (aref words (1+ head))) 0) #\0))
+                 (incf head))
+               (push (if (= head k)
+                         (aref words k)
+                         (list (format nil "~{~a~}" (loop for j from head to k collect (first (aref words j))))
+                               (second (aref words head)) (third (aref words k))))
+                     out)
+               (setf k (1- head))))
+    (coerce out 'vector)))
+
+(defun line-numbers (text &optional quantity-first)
   "The numbers TEXT, a line as FIGURE-LINE makes it, ends in, from the left,
 each (VALUE AMOUNT-P) as PLAIN-NUMBER reads it, and as a second value the
-line's label, what stands before them, in lower case."
-  (let* ((words (remove "" (uiop:split-string (substitute #\Space #\Tab text) :separator " ") :test #'string=))
+line's label, what stands before them, in lower case. QUANTITY-FIRST is as
+NUMBER-WORDS takes it."
+  (let* ((words (map 'list #'first (number-words text quantity-first)))
          (numbers '()))
     (loop for word in (reverse words)
           do (multiple-value-bind (value amount) (plain-number word)
@@ -592,12 +650,11 @@ and pay. Only the first such total of a column is named."
                   (when (and items (null out)
                              (every (lambda (item) (< 0 (second item) value)) items)
                              (not (and before (agree (second before) value)))
-                             (notany (lambda (count)
-                                       (let ((sum (reduce #'+ (subseq items 0 count) :key #'second)))
-                                         (or (agree sum value)
+                             (loop for (nil item) in items
+                                   sum item into sum
+                                   never (or (agree sum value)
                                              (and before (or (agree (+ (second before) sum) value)
                                                              (agree (- (second before) sum) value))))))
-                                     (loop for count from 1 to (length items) collect count)))
                     (cond ((>= (length items) 3)
                            (push (list index all (reverse (mapcar #'first items))) out))
                           ((and before (one-digit-apart-p (+ (second before) all) value))
@@ -610,11 +667,21 @@ and pay. Only the first such total of a column is named."
   "The totals among TEXTS, a page's lines as FIGURE-LINE makes them, that the
 amounts above them do not add up to (UNSUMMED-ROWS), each (TOTAL-LINE SUM
 ITEM-LINES): the column read is the amount each line ends in, a line
-labelled a total (SUM-LABEL-P) being one."
-  (unsummed-rows (loop for text in texts for index from 0
-                       collect (multiple-value-bind (numbers label) (line-numbers text)
-                                 (let ((last (car (last numbers))))
-                                   (and last (second last) (list index (first last) (sum-label-p label))))))))
+labelled a total (SUM-LABEL-P) being one. Where lines may be read two ways,
+2 750,00 as one amount or as two at 750,00, totals are named only when neither
+reading adds up."
+  (flet ((rows (quantity-first)
+           (loop for text in texts for index from 0
+                 collect (multiple-value-bind (numbers label) (line-numbers text)
+                           (let* ((total-p (sum-label-p label))
+                                  (last (car (last (if (and quantity-first (not total-p))
+                                                       (line-numbers text t)
+                                                       numbers)))))
+                             (and last (second last) (list index (first last) total-p)))))))
+    (let* ((rows (rows nil)) (found (unsummed-rows rows)))
+      (when found
+        (let ((others (rows t)))
+          (and (or (equal rows others) (unsummed-rows others)) found))))))
 
 (defun unmultiplied-rows (texts)
   "The rows among TEXTS, a page's lines as FIGURE-LINE makes them, whose
@@ -622,18 +689,22 @@ amount is not their quantity times their price, each (LINE PRODUCT): the
 index of the line and what quantity and price make, in hundredths. A row
 ends in a quantity, a price and an amount; a page is judged when three of
 its rows or more multiply out (within *SUM-SLACK*) and fewer than half as
-many do not."
+many do not. A row that may be read two ways, 3 500,00 as one price or as three
+at 500,00, multiplies out when either does."
   (let ((fit 0) (out '()))
-    (loop for text in texts for index from 0
-          do (let ((numbers (line-numbers text)))
-               (when (>= (length numbers) 3)
-                 (destructuring-bind ((quantity quantity-p) (price price-p) (amount amount-p)) (last numbers 3)
-                   (declare (ignore quantity-p))
-                   (when (and price-p amount-p (plusp quantity) (plusp price) (plusp amount))
-                     (let ((product (round (* quantity price) 100)))
-                       (if (<= (abs (- product amount)) *sum-slack*)
-                           (incf fit)
-                           (push (list index product) out))))))))
+    (flet ((product (numbers)
+             ;; what the last three of NUMBERS make, and true when it is the amount stated; NIL for no such row
+             (when (>= (length numbers) 3)
+               (destructuring-bind ((quantity quantity-p) (price price-p) (amount amount-p)) (last numbers 3)
+                 (declare (ignore quantity-p))
+                 (when (and price-p amount-p (plusp quantity) (plusp price) (plusp amount))
+                   (let ((product (round (* quantity price) 100)))
+                     (values product (<= (abs (- product amount)) *sum-slack*))))))))
+      (loop for text in texts for index from 0
+            do (multiple-value-bind (product fits) (product (line-numbers text))
+                 (multiple-value-bind (other other-fits) (if fits nil (product (line-numbers text t)))
+                   (cond ((or fits other-fits) (incf fit))
+                         ((or product other) (push (list index (or product other)) out)))))))
     (and (>= fit 3) out (< (* 2 (length out)) fit) (nreverse out))))
 
 ;;; Amounts with their labels
@@ -663,12 +734,12 @@ so given, the empty string when the cell ends in an amount."
   (let ((label '()) (out '()))
     (flet ((words-so-far ()
              (string-downcase (string-trim " :.-" (format nil "~{~a~^ ~}" (reverse label))))))
-      (dolist (word (uiop:split-string words :separator " "))
-        (multiple-value-bind (value amount-p) (plain-number word)
-          (cond ((and value amount-p)
-                 (push (list (words-so-far) value) out)
-                 (setf label '()))
-                ((plusp (length word)) (push word label)))))
+      (loop for (word) across (number-words words)
+            do (multiple-value-bind (value amount-p) (plain-number word)
+                 (cond ((and value amount-p)
+                        (push (list (words-so-far) value) out)
+                        (setf label '()))
+                       (t (push word label)))))
       (values (nreverse out) (words-so-far)))))
 
 (defun labelled-amounts (cells)
@@ -694,14 +765,10 @@ written, in the words findings give places in, to follow the run's own
 place: \", the figure at x 139, y 804\". Without VALUE, the last amount
 the run holds. The empty string when the run begins with the amount, so
 that its own place is the amount's, or holds none."
-  (let* ((text (mark-text mark))
-         (at (loop with found = nil
-                   for start = 0 then (1+ end)
-                   for end = (or (position #\Space text :start (min start (length text))) (length text))
-                   do (when (< start end)
-                        (multiple-value-bind (read amount-p) (plain-number (subseq text start end))
-                          (when (and read amount-p (or (null value) (= read value))) (setf found start))))
-                   when (>= end (length text)) return found)))
+  (let ((at nil))
+    (loop for (word start) across (number-words (figure-spaces (mark-text mark)))
+          do (multiple-value-bind (read amount-p) (plain-number word)
+               (when (and read amount-p (or (null value) (= read value))) (setf at start))))
     (if (and at (plusp at) (mark-frame mark))
         (format nil ", the figure at x ~d, y ~d" (round (mark-character-x mark at)) (round (mark-y0 mark)))
         "")))
@@ -1202,9 +1269,15 @@ from page to page (CHECK-DOCUMENT-FIGURES).")
   "The amounts written with two decimals (PLAIN-NUMBER) among the words of
 TEXT, a line of running text, in hundredths: a full stop, comma or bracket
 after a word is not part of it."
-  (loop for word in (uiop:split-string (substitute #\Space #\Tab text) :separator " ")
-        for (value amount-p) = (multiple-value-list (plain-number (string-trim "().,;:" word)))
-        when (and value amount-p) collect value))
+  (let ((bare (copy-seq text)))
+    ;; the marks that begin a word or end it are no part of its number
+    (loop for (nil start end) across (number-words text)
+          do (loop for at from start below end while (find (char text at) "().,;:") do (setf (char bare at) #\Tab))
+             (loop for at from (1- end) downto start
+                   while (find (char bare at) "().,;:") do (setf (char bare at) #\Tab)))
+    (loop for (word) across (number-words bare)
+          for (value amount-p) = (multiple-value-list (plain-number word))
+          when (and value amount-p) collect value)))
 
 (defun document-figures (pdf revision)
   "The figures of REVISION's first *DOCUMENT-FIGURE-PAGES* pages, one entry a
@@ -1371,21 +1444,31 @@ text recognition."
 ;;; Places worth changing
 
 (defparameter *field-words* '("namn" "name" "konto" "account" "kontonummer" "referens" "reference" "betalare"
-                              "mottagare" "payee" "underskrift" "signature" "signed" "belopp" "amount")
+                              "mottagare" "payee" "underskrift" "signature" "signed" "belopp" "amount"
+                              "names" "namnet" "accounts" "kontot" "references" "referensen" "signatures"
+                              "underskriften" "amounts" "beloppet" "beloppen" "dates" "datumet" "momsen" "totals"
+                              "summan")
   "Words that name a field a forger would change and that the labels of
 *AMOUNT-ROLES*, *CHECK-NUMBER-LABELS* and *OWN-DATE-LABELS* leave out:
-names, accounts, references, signatures and amounts, lower case.")
+names, accounts, references, signatures and amounts, lower case, and the forms
+of those labels a sentence gives them.")
+
+(defparameter *field-word-ends* '("namn" "konto" "nummer" "referens" "underskrift" "belopp" "datum" "moms" "summa")
+  "Swedish words that name a field also as the end of a longer one, as
+fakturabelopp, kontonummer and förfallodatum do, lower case.")
 
 (defun field-label-p (lower)
   "True when LOWER, a line in lower case, holds the label of a field worth
 changing: of a total, net or VAT (*AMOUNT-ROLES*), a number with a check
 digit (*CHECK-NUMBER-LABELS*), the document's own date (*OWN-DATE-LABELS*)
-or a name, account, reference, signature or amount (*FIELD-WORDS*)."
-  (flet ((holds (word) (search word lower)))
-    (or (some (lambda (group) (some #'holds (rest group))) *amount-roles*)
-        (some (lambda (group) (some #'holds (rest group))) *check-number-labels*)
-        (some #'holds *own-date-labels*)
-        (some #'holds *field-words*))))
+or a name, account, reference, signature or amount (*FIELD-WORDS*), as whole
+words (LABEL-SAYS-P), or ends a word in one of *FIELD-WORD-ENDS*."
+  (or (some (lambda (group) (label-says-p lower (rest group))) *amount-roles*)
+      (some (lambda (group) (label-says-p lower (rest group))) *check-number-labels*)
+      (label-says-p lower *own-date-labels*)
+      (label-says-p lower *field-words*)
+      (some (lambda (word) (some (lambda (end) (uiop:string-suffix-p word end)) *field-word-ends*))
+            (uiop:split-string lower :separator '(#\Space #\Tab #\. #\, #\: #\; #\( #\) #\/ #\- #\?)))))
 
 (defun place-worth-changing (text)
   "What the line TEXT, where a sign lies, is to a forger: :FIELD when a

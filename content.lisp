@@ -26,7 +26,12 @@ read, and the report says so.")
 past them those kept longest are let go, and read again when needed.")
 
 (defparameter *deepest-form* 8
-  "How deep form XObjects drawn within form XObjects are followed.")
+  "How deep form XObjects drawn within form XObjects are followed: a page
+drawing one deeper has that said among what could not be read.")
+
+(defparameter *longest-shown-string* 1048576
+  "The most octets of one string a page shows that are read: the rest of a
+longer one is passed over, and that is said among what could not be read.")
 
 (defparameter *curve-flatness* 0.1
   "How near, in points, the straight pieces a curve of a filled shape's
@@ -59,22 +64,71 @@ first, whose /Resources, /MediaBox, /CropBox and /Rotate it inherits."
 
 (setf (documentation 'page-p 'function) "True when OBJECT is a PAGE.")
 
-(defun box-of (value)
-  "VALUE, a rectangle as a PDF writes it, as (x0 y0 x1 y1), lowest first; NIL when it is none."
-  (when (and (listp value) (= (length value) 4) (every #'realp value))
-    (destructuring-bind (a b c d) value
-      (list (min a c) (min b d) (max a c) (max b d)))))
+(defun numbers-of (pdf revision value)
+  "The numbers of the array VALUE, as a list, VALUE and each of its items
+followed in REVISION of PDF when they are references; NIL when it is no
+array, or one of its items is no number."
+  (let ((numbers (mapcar (lambda (item) (deref pdf revision item)) (pdf-array-items (deref pdf revision value)))))
+    (and (every #'realp numbers) numbers)))
+
+(defun box-of (pdf revision value)
+  "VALUE, a rectangle as a PDF writes it, as (x0 y0 x1 y1), lowest first, read
+in REVISION of PDF (NUMBERS-OF); NIL when it is none."
+  (let ((numbers (numbers-of pdf revision value)))
+    (when (= (length numbers) 4)
+      (destructuring-bind (a b c d) numbers
+        (list (min a c) (min b d) (max a c) (max b d))))))
 
 (defun catalogue (pdf revision)
   "REVISION's document catalogue, the dictionary its trailer's /Root names, or NIL."
   (let ((root (dref pdf revision (revision-trailer revision) "/Root")))
     (and (pdf-dictionary-p root) root)))
 
-(defun page-font-entries (pdf revision page)
-  "The fonts PAGE of REVISION names among its resources, each (NAME . VALUE);
-NIL when it names none."
-  (let ((fonts (dref pdf revision (page-resources page) "/Font")))
-    (and (pdf-dictionary-p fonts) fonts)))
+(defun resource-entries (pdf revision resources kind)
+  "What the dictionary RESOURCES names of KIND (\"/Font\", \"/XObject\") in
+REVISION of PDF, each (NAME . VALUE); NIL when it names none."
+  (let ((entries (dref pdf revision resources kind)))
+    (and (pdf-dictionary-p entries) entries)))
+
+(defun form-font-entries (pdf revision resources)
+  "The fonts the forms RESOURCES names, and the forms those name in turn, no
+deeper than they are drawn (*DEEPEST-FORM*), name among resources of their own:
+each once, (NAME . VALUE). Worked out once for each RESOURCES, as pages may
+share them."
+  (let ((kept (kept-for-pdf (pdf :form-fonts revision) (make-hash-table :test 'eq))))
+    (multiple-value-bind (fonts there) (gethash resources kept)
+      (if there
+          fonts
+          (let ((out '()) (met (make-hash-table)) (forms (make-hash-table)))
+            (labels ((walk (resources depth)
+                       (loop for (nil . value) in (resource-entries pdf revision resources "/XObject")
+                             for number = (pdf-ref-p value)
+                             for dict = (and number (not (gethash number forms)) (deref pdf revision value))
+                             when (name-p (dref pdf revision dict "/Subtype") "/Form")
+                               do (setf (gethash number forms) t)
+                                  (let ((own (dref pdf revision dict "/Resources")))
+                                    (loop for (name . font) in (resource-entries pdf revision own "/Font")
+                                          for key = (or (pdf-ref-p font) font)
+                                          unless (gethash key met)
+                                            do (setf (gethash key met) t)
+                                               (push (cons name font) out))
+                                    (when (< depth *deepest-form*) (walk own (1+ depth)))))))
+              (walk resources 1))
+            (setf (gethash resources kept) (nreverse out)))))))
+
+(defun page-font-entries (pdf revision page &key (forms t))
+  "The fonts PAGE of REVISION names among its resources, and those of the
+forms it names (FORM-FONT-ENTRIES), each once, (NAME . VALUE); NIL when there
+are none. With FORMS NIL, the page's own alone; with :WHEN-NONE, the forms'
+only where the page names none itself, as one whose whole content was placed as
+a form: a picture placed on a page brings the fonts of the program that made it,
+which say nothing of the page's own."
+  (let ((own (resource-entries pdf revision (page-resources page) "/Font")))
+    (if (or (null forms) (and own (eq forms :when-none)))
+        own
+        (append own
+                (remove-if (lambda (entry) (member (cdr entry) own :key #'cdr :test #'equal))
+                           (form-font-entries pdf revision (page-resources page)))))))
 
 (defun pages-of (pdf revision)
   "REVISION's pages, in order (a list of PAGE), read from its page tree once:
@@ -107,7 +161,7 @@ deeper than 64, is passed over and noted."
                                 (kids (dref pdf revision node "/Kids")))
                             ;; a node of kids, even of none, is no page
                             (if (and (assoc "/Kids" node :test #'equal) (listp kids)
-                                     (not (name-p (pdf-get node "/Type") "/Page")))
+                                     (not (name-p (dref pdf revision node "/Type") "/Page")))
                                 (dolist (kid kids)
                                   (when full
                                     (return))
@@ -122,8 +176,9 @@ deeper than 64, is passed over and noted."
                                                    :index (1- count)
                                                    :dict node
                                                    :ancestors chain
-                                                   :media (or (box-of (inherited-value "/MediaBox")) (list 0 0 612 792))
-                                                   :crop (box-of (inherited-value "/CropBox"))
+                                                   :media (or (box-of pdf revision (inherited-value "/MediaBox"))
+                                                              (list 0 0 612 792))
+                                                   :crop (box-of pdf revision (inherited-value "/CropBox"))
                                                    :rotate (let ((r (inherited-value "/Rotate")))
                                                              (if (integerp r) (mod r 360) 0))
                                                    :resources (let ((r (inherited-value "/Resources")))
@@ -240,14 +295,12 @@ content, fonts, pictures and annotations, its form's fields, its metadata."
               (when (page-number page) (role (list :ref (page-number page) 0) (format nil "page ~d" p)))
               (dolist (c (page-contents page)) (role (list :ref c 0) (format nil "page ~d's content" p)))
               (let ((resources (page-resources page)))
-                (loop for (name . value) in (let ((f (dref pdf revision resources "/Font")))
-                                              (and (pdf-dictionary-p f) f))
+                (loop for (name . value) in (resource-entries pdf revision resources "/Font")
                       do (let ((font (deref pdf revision value)))
                            (role value (format nil "the font ~a~@[ (~a)~] of page ~d" (subseq name 1)
                                                (name-text (pdf-get font "/BaseFont"))
                                                p))))
-                (loop for (name . value) in (let ((x (dref pdf revision resources "/XObject")))
-                                              (and (pdf-dictionary-p x) x))
+                (loop for (name . value) in (resource-entries pdf revision resources "/XObject")
                       do (let ((x (deref pdf revision value)))
                            (role value
                                  (format nil
@@ -456,10 +509,19 @@ more than 16, is passed over."
            data :limit 200000))))
     (values map width)))
 
+(defun two-octet-encoding-p (encoding)
+  "True when ENCODING, what a font of two-octet codes (Type0) gives as its
+/Encoding, is the name of one whose every code takes two octets: the codes as
+they are (/Identity-H, /Identity-V), or one of the UCS-2 and UTF-16 ones."
+  (and (stringp encoding) (or (uiop:string-suffix-p encoding "-H") (uiop:string-suffix-p encoding "-V"))
+       (some (lambda (part) (search part encoding)) '("/Identity-" "UCS2" "UTF16"))
+       t))
+
 (defun read-to-unicode (pdf revision dict font)
   "Set FONT's UNICODE from the /ToUnicode map of its dictionary DICT in
 REVISION of PDF, when it has one that can be read; a map of one-octet codes
-makes a font of two-octet codes read one octet at a time."
+makes a font of two-octet codes read one octet at a time, unless its own
+/Encoding says each takes two (TWO-OCTET-ENCODING-P)."
   (let ((to-unicode (pdf-get dict "/ToUnicode")))
     (when (pdf-ref-p to-unicode)
       (let ((stream (revision-object pdf revision (second to-unicode))))
@@ -469,7 +531,8 @@ makes a font of two-octet codes read one octet at a time."
               (multiple-value-bind (map width) (ignore-errors (unicode-map data))
                 (when map
                   (setf (font-unicode font) map)
-                  (when (and width (font-two-octet font) (= width 1))
+                  (when (and width (font-two-octet font) (= width 1)
+                             (not (two-octet-encoding-p (dref pdf revision dict "/Encoding"))))
                     (setf (font-two-octet font) nil)))))))))))
 
 (defun read-cid-widths (pdf revision descendant font)
@@ -477,31 +540,32 @@ makes a font of two-octet codes read one octet at a time."
 the font of two-octet codes it draws with, in REVISION of PDF: at most 65,536
 widths in all, however the ranges of /W overlap; the rest are not read."
   (let ((w (dref pdf revision descendant "/W")) (left 65536))
-    (setf (font-default-width font) (let ((d (pdf-get descendant "/DW"))) (if (realp d) d 1000)))
+    (setf (font-default-width font) (let ((d (dref pdf revision descendant "/DW"))) (if (realp d) d 1000)))
     (loop while (and (consp w) (plusp left))
-          do (let ((first (pop w)) (next (pop w)))
+          do (let ((first (deref pdf revision (pop w))) (next (deref pdf revision (pop w))))
                (cond ((and (integerp first) (listp next))
-                      (let ((widths (deref pdf revision next)))
-                        (when (and (listp widths) (not (pdf-dictionary-p widths)))
-                          (loop for c from first for width in widths
-                                while (plusp left)
-                                when (realp width) do (setf (gethash c (font-widths font)) width) (decf left)))))
-                     ((and (integerp first) (integerp next) (realp (first w)))
-                      (let ((width (pop w)))
+                      (unless (pdf-dictionary-p next)
+                        (loop for c from first for item in next
+                              while (plusp left)
+                              do (let ((width (deref pdf revision item)))
+                                   (when (realp width) (setf (gethash c (font-widths font)) width) (decf left))))))
+                     ((and (integerp first) (integerp next) (realp (deref pdf revision (first w))))
+                      (let ((width (deref pdf revision (pop w))))
                         (loop for c from first to next
                               while (plusp left)
                               do (setf (gethash c (font-widths font)) width) (decf left))))
                      (t (return)))))))
 
-(defun symbolic-font-p (descriptor)
-  "True when the font DESCRIPTOR says its font is symbolic (its /Flags hold 4
-and not 32): its codes then name its own glyphs, whatever encoding it gives."
-  (let ((flags (and (pdf-dictionary-p descriptor) (pdf-get descriptor "/Flags"))))
+(defun symbolic-font-p (pdf revision descriptor)
+  "True when the font DESCRIPTOR says its font is symbolic (its /Flags, read in
+REVISION of PDF, hold 4 and not 32): its codes then name its own glyphs,
+whatever encoding it gives."
+  (let ((flags (and (pdf-dictionary-p descriptor) (dref pdf revision descriptor "/Flags"))))
     (and (integerp flags) (logtest flags 4) (not (logtest flags 32)))))
 
 (defun font-program (pdf revision font)
   "The octets of FONT's file kept in REVISION of PDF (FONT-FILE), decoded, at
-most 16 MB; NIL for a font not kept in the file or one that cannot be read."
+most 16 MiB; NIL for a font not kept in the file or one that cannot be read."
   (let* ((ref (font-file font))
          (object (and ref (revision-object pdf revision (second ref)))))
     (and object (decoded-data pdf object :limit (* 16 1024 1024)))))
@@ -539,7 +603,7 @@ the glyphs it draws, in REVISION of PDF: its DESCRIPTOR does not mark it
 symbolic, and it is no TrueType font kept in the file without a cmap from
 Unicode (UNICODE-CMAP-P). Such a font is drawn by its codes alone, whatever
 encoding it names, so a subset that numbers its glyphs afresh is honest."
-  (and (not (symbolic-font-p descriptor))
+  (and (not (symbolic-font-p pdf revision descriptor))
        (or (not (equal (font-subtype font) "TrueType"))
            (null (font-file font))
            (unicode-cmap-p (font-program pdf revision font)))))
@@ -578,11 +642,11 @@ and DESCRIPTOR in REVISION of PDF, for a font of one-octet codes: its
 /Encoding and its /Differences, its /FirstChar and /Widths, the
 /MissingWidth of its descriptor, and the /FontMatrix of a Type 3 font."
   (let ((encoding (dref pdf revision dict "/Encoding"))
-        (first (pdf-get dict "/FirstChar"))
+        (first (dref pdf revision dict "/FirstChar"))
         (widths (dref pdf revision dict "/Widths")))
     (setf (font-table font)
           (let* ((base (cond ((stringp encoding) encoding)
-                             ((pdf-dictionary-p encoding) (pdf-get encoding "/BaseEncoding"))))
+                             ((pdf-dictionary-p encoding) (dref pdf revision encoding "/BaseEncoding"))))
                  (table (base-encoding base))
                  (names (make-array 256 :initial-element nil)))
             (when (and (member base '("/WinAnsiEncoding" "/MacRomanEncoding") :test #'equal)
@@ -590,23 +654,24 @@ and DESCRIPTOR in REVISION of PDF, for a font of one-octet codes: its
               (loop for code from 48 below 123 do (setf (aref names code) (subseq base 1))))
             (when (pdf-dictionary-p encoding)
               (let ((code 0))
-                (dolist (item (pdf-array-items (dref pdf revision encoding "/Differences")))
-                  (cond ((integerp item) (setf code item))
-                        ((and (name-text item) (< -1 code 256))
-                         (setf (aref table code) (let ((c (glyph-character (name-text item)))) (and c (char c 0)))
-                               (aref names code) (name-text item))
-                         (incf code))))))
+                (dolist (value (pdf-array-items (dref pdf revision encoding "/Differences")))
+                  (let ((item (deref pdf revision value)))
+                    (cond ((integerp item) (setf code item))
+                          ((and (name-text item) (< -1 code 256))
+                           (setf (aref table code) (let ((c (glyph-character (name-text item)))) (and c (char c 0)))
+                                 (aref names code) (name-text item))
+                           (incf code)))))))
             (setf (font-misnamed font) (misnamed-codes font table names))
             table))
     (when (and (integerp first) (listp widths))
-      (loop for c from first for width in widths repeat 256
-            when (realp width) do (setf (gethash c (font-widths font)) width)))
-    (let ((missing (pdf-get descriptor "/MissingWidth")))
+      (loop for c from first for item in widths repeat 256
+            do (let ((width (deref pdf revision item)))
+                 (when (realp width) (setf (gethash c (font-widths font)) width)))))
+    (let ((missing (dref pdf revision descriptor "/MissingWidth")))
       (when (realp missing) (setf (font-default-width font) missing)))
-    (when (name-p (pdf-get dict "/Subtype") "/Type3")
-      (let ((matrix (pdf-get dict "/FontMatrix")))
-        (when (and (listp matrix) (realp (first matrix)))
-          (setf (font-scale font) (* 1000 (first matrix))))))))
+    (when (name-p (dref pdf revision dict "/Subtype") "/Type3")
+      (let ((matrix (numbers-of pdf revision (pdf-get dict "/FontMatrix"))))
+        (when matrix (setf (font-scale font) (* 1000 (first matrix))))))))
 
 (defun read-font (pdf revision value object)
   "The FONT the font VALUE (a reference or a dictionary) is, in REVISION, read
@@ -614,8 +679,8 @@ from its dictionary; OBJECT is the indirect object it refers to, or NIL. A
 font whose map, widths or encoding cannot be read is given without them,
 which is noted in PDF (NOTE)."
   (let* ((dict (if object (pdf-indirect-get object :value) (deref pdf revision value)))
-         (subtype (pdf-get dict "/Subtype"))
-         (base-name (let ((b (pdf-get dict "/BaseFont")))
+         (subtype (dref pdf revision dict "/Subtype"))
+         (base-name (let ((b (dref pdf revision dict "/BaseFont")))
                       (if (stringp b) (subseq b (min 1 (length b))) "")))
          (plus (position #\+ base-name))
          (descendant (and (name-p subtype "/Type0")
@@ -728,7 +793,9 @@ TEXT beyond what its font's width and the spacing give, in thousandths of the
 size, to the right above 0; a space TEXT holds for such a move between words has
 the move as its own. NIL when nothing was moved on. DRAWN, for a run of text in
 a font some of whose codes draw one figure or letter and copy as another
-\(FONT-MISNAMED), the text its glyphs draw; else NIL."
+\(FONT-MISNAMED), the text its glyphs draw; else NIL. SHOWN, for a run of text,
+where the operator showing it begins and where it ends, each (NUMBER . PLACE):
+the object number of a stream and the place in its decoded octets."
   kind text x0 y0 x1 y1 font (size 0) (mode 0) colour (alpha 1) (stream 0) (order 0)
   (shows 1)
   (singles 0)
@@ -746,7 +813,7 @@ a font some of whose codes draw one figure or letter and copy as another
   colour-at
   mcid
   block
-  outline clips frame stops stroke (stroke-alpha 1) stroke-width matrix strips refused nudges drawn)
+  outline clips frame stops stroke (stroke-alpha 1) stroke-width matrix strips refused nudges drawn shown)
 
 (setf (documentation 'mark-p 'function) "True when OBJECT is a MARK.")
 
@@ -810,7 +877,7 @@ FILL-AT and STROKE-AT, where the operators setting the colours are, each
 
 (defun matrix-times (m n)
   "The matrix M times the matrix N, each (a b c d e f) as a PDF writes them,
-each entry COORDINATE-BOUNDED."
+each entry bounded (COORDINATE-BOUNDED)."
   (destructuring-bind (a b c d e f) m
     (destructuring-bind (a2 b2 c2 d2 e2 f2) n
       (list (coordinate-bounded (+ (* a a2) (* b c2))) (coordinate-bounded (+ (* a b2) (* b d2)))
@@ -819,13 +886,14 @@ each entry COORDINATE-BOUNDED."
 
 (defun translated (m dx dy)
   "The matrix M, (a b c d e f) as a PDF writes it, moved by DX DY in its own
-units: (1 0 0 1 DX DY) times M, its new entries BOUNDED, its first four the
-same, so that text moved on along its line makes no more than it must."
+units: (1 0 0 1 DX DY) times M, its new entries bounded
+\(COORDINATE-BOUNDED), its first four the same, so that text moved on along its
+line makes no more than it must."
   (destructuring-bind (a b c d e f) m
     (list a b c d (coordinate-bounded (+ (* dx a) (* dy c) e)) (coordinate-bounded (+ (* dx b) (* dy d) f)))))
 
 (defun apply-matrix (m x y)
-  "The point X Y moved by the matrix M, as two values, each BOUNDED."
+  "The point X Y moved by the matrix M, as two values, each bounded (COORDINATE-BOUNDED)."
   (destructuring-bind (a b c d e f) m
     (values (coordinate-bounded (+ (* a x) (* c y) e)) (coordinate-bounded (+ (* b x) (* d y) f)))))
 
@@ -907,15 +975,13 @@ when not known."
                (cond ((name-p kind "/ICCBased")
                       (let* ((object (and (pdf-ref-p (second items))
                                           (revision-object pdf revision (pdf-ref-p (second items)))))
-                             (n (pdf-get (and object (pdf-indirect-get object :value)) "/N")))
+                             (n (dref pdf revision (and object (pdf-indirect-get object :value)) "/N")))
                         (and (member n '(1 3 4)) (list :device n))))
                      ((name-p kind "/CalGray") (list :device 1))
                      ((name-p kind "/CalRGB") (list :device 3))
                      ((name-p kind "/Lab") (let ((d (deref pdf revision (second items))))
-                                             (list :lab (mapcar (lambda (v) (deref pdf revision v))
-                                                                (pdf-array-items (pdf-get d "/WhitePoint")))
-                                                   (mapcar (lambda (v) (deref pdf revision v))
-                                                           (pdf-array-items (pdf-get d "/Range"))))))
+                                             (list :lab (numbers-of pdf revision (pdf-get d "/WhitePoint"))
+                                                   (numbers-of pdf revision (pdf-get d "/Range")))))
                      ((name-p kind "/Separation") (list :separation (deref pdf revision (second items))
                                                         (inner (third items))
                                                         (deref pdf revision (fourth items))))
@@ -940,16 +1006,10 @@ when not known."
                      (t (and (stringp kind) (= (length items) 1) (inner kind)))))))
           (t nil))))
 
-(defun function-numbers (pdf revision f key)
-  "The numbers of the array KEY names in F, a function's dictionary, each
-reference followed in REVISION; NIL when one is not a number."
-  (let ((v (mapcar (lambda (v) (deref pdf revision v)) (pdf-array-items (deref pdf revision (pdf-get f key))))))
-    (and (every #'realp v) v)))
-
 (defun domain-clamped (pdf revision f x)
   "X taken within the /Domain of F, a function's dictionary, 0 to 1 when it
 gives none."
-  (destructuring-bind (&optional (low 0) (high 1) &rest more) (function-numbers pdf revision f "/Domain")
+  (destructuring-bind (&optional (low 0) (high 1) &rest more) (numbers-of pdf revision (pdf-get f "/Domain"))
     (declare (ignore more))
     (max low (min high x))))
 
@@ -965,10 +1025,10 @@ work out is NIL."
   (let ((f (deref pdf revision function)) (x (first inputs)))
     (cond ((not (realp x)) nil)
           ((and (pdf-dictionary-p f) (eql (deref pdf revision (pdf-get f "/FunctionType")) 2))
-           (let ((c0 (or (mapcar (lambda (v) (deref pdf revision v)) (pdf-array-items (pdf-get f "/C0"))) (list 0)))
-                 (c1 (or (mapcar (lambda (v) (deref pdf revision v)) (pdf-array-items (pdf-get f "/C1"))) (list 1)))
-                 (n (deref pdf revision (pdf-get f "/N"))))
-             (when (and (realp n) (every #'realp c0) (every #'realp c1) (= (length c0) (length c1)))
+           (let ((c0 (if (pdf-get f "/C0") (numbers-of pdf revision (pdf-get f "/C0")) (list 0)))
+                 (c1 (if (pdf-get f "/C1") (numbers-of pdf revision (pdf-get f "/C1")) (list 1)))
+                 (n (dref pdf revision f "/N")))
+             (when (and (realp n) c0 (= (length c0) (length c1)))
                (handler-case
                    (let* ((x (domain-clamped pdf revision f x))
                           (p (if (and (<= x 0) (<= n 0)) 0d0 (expt (float (max 0 x) 1d0) (float n 1d0)))))
@@ -984,7 +1044,7 @@ work out is NIL."
 together, /Bounds between them, /Encode giving each its inputs) gives for
 X, as a list of numbers, DEPTH deep among functions stitched; NIL when it
 cannot be worked out."
-  (flet ((numbers (key) (function-numbers pdf revision f key)))
+  (flet ((numbers (key) (numbers-of pdf revision (pdf-get f key))))
     (let* ((domain (numbers "/Domain")) (bounds (numbers "/Bounds")) (encode (numbers "/Encode"))
            (functions (pdf-array-items (deref pdf revision (pdf-get f "/Functions")))))
       (when (and (= (length domain) 2) functions (= (length bounds) (1- (length functions)))
@@ -1004,7 +1064,7 @@ of one input gives for X, as a list of numbers: the sample nearest where X
 falls, of 8 or 16 bits, decoded; NIL when it is not of that kind, its
 samples would take more than *PALIMPSEST-LARGEST-STREAM* octets, or they
 cannot be read."
-  (flet ((numbers (key) (function-numbers pdf revision f key)))
+  (flet ((numbers (key) (numbers-of pdf revision (pdf-get f key))))
     (let* ((size (numbers "/Size")) (range (numbers "/Range")) (domain (or (numbers "/Domain") (list 0 1)))
            (bits (deref pdf revision (pdf-get f "/BitsPerSample")))
            (outputs (floor (length range) 2))
@@ -1036,9 +1096,8 @@ between them, each a little to either side, as numbers."
   (let ((f (deref pdf revision function)))
     (append (list from to)
             (when (and (pdf-dictionary-p f) (eql (deref pdf revision (pdf-get f "/FunctionType")) 3))
-              (loop for b in (mapcar (lambda (v) (deref pdf revision v))
-                                     (pdf-array-items (deref pdf revision (pdf-get f "/Bounds"))))
-                    when (and (realp b) (< (min from to) b (max from to)))
+              (loop for b in (numbers-of pdf revision (pdf-get f "/Bounds"))
+                    when (< (min from to) b (max from to))
                       append (let ((step (/ (abs (- to from)) 1000))) (list (- b step) (+ b step))))))))
 
 (defun shading-colour (pdf revision shading lookup)
@@ -1046,7 +1105,7 @@ between them, each a little to either side, as numbers."
 to 1, for a shading whose function (or functions, one a component) is of
 the kinds TINT-FUNCTION-OUTPUT works out. It takes the colours at the ends
 of its /Domain and, for functions stitched together, at the ends of each,
-worked out. The result is white when all are white or nearly (WHITE-P*),
+worked out. The result is white when all are white or nearly (NEARLY-WHITE-P),
 else the darkest of those not white. It is NIL when any is not known.
 LOOKUP gives the page's resources, as for COLOUR-SPACE."
   (let* ((shading (deref pdf revision shading))
@@ -1056,9 +1115,8 @@ LOOKUP gives the page's resources, as for COLOUR-SPACE."
          ;; each as written, so that a function kept as a stream is found by its object
          (functions (cond ((pdf-dictionary-p function) (list written))
                           ((consp function) (pdf-array-items function))))
-         (domain (let ((d (mapcar (lambda (v) (deref pdf revision v))
-                                  (pdf-array-items (deref pdf revision (pdf-get shading "/Domain"))))))
-                   (if (and (= (length d) 2) (every #'realp d)) d (list 0 1)))))
+         (domain (let ((d (numbers-of pdf revision (pdf-get shading "/Domain"))))
+                   (if (= (length d) 2) d (list 0 1)))))
     (when functions
       (flet ((at (x)
                (let ((outputs (loop for f in functions
@@ -1070,7 +1128,7 @@ LOOKUP gives the page's resources, as for COLOUR-SPACE."
                                      (loop for f in functions
                                            append (function-breaks pdf revision f (first domain) (second domain)))))))
           (when (every #'identity colours)
-            (let ((shown (remove-if #'white-p* colours)))
+            (let ((shown (remove-if #'nearly-white-p colours)))
               (if shown
                   (reduce (lambda (a b) (if (< (reduce #'+ a) (reduce #'+ b)) a b)) shown)
                   (list 1 1 1)))))))))
@@ -1132,29 +1190,29 @@ clipped to, and within each of CLIPS (outlines clipped to, OUTLINE-OF) that
 is one convex subpath. For an axial shading (type 2) it lies between the
 lines across its axis at its two ends, past an end only where /Extend says
 so. For a radial one (type 3) extended at neither end, it lies within the
-box round its two circles. NIL when it paints nothing there, or how far it
-reaches is not worked out here (another kind, or a radial one extended).
-CTM places the shading's space on the page."
+box round its two circles. Either lies within the shading's own /BBox, when
+it gives one. NIL when it paints nothing there, or how far it reaches is not
+worked out here (another kind, or a radial one extended). CTM places the
+shading's space on the page."
   (let* ((shading (deref pdf revision shading))
          (type (deref pdf revision (pdf-get shading "/ShadingType")))
-         (coords (mapcar (lambda (v) (deref pdf revision v))
-                         (pdf-array-items (deref pdf revision (pdf-get shading "/Coords")))))
+         (coords (numbers-of pdf revision (pdf-get shading "/Coords")))
+         (bounds (box-of pdf revision (pdf-get shading "/BBox")))
          (extend (mapcar (lambda (v) (deref pdf revision v))
                          (pdf-array-items (deref pdf revision (pdf-get shading "/Extend")))))
          (polygon (destructuring-bind (x0 y0 x1 y1) box (list (cons x0 y0) (cons x1 y0) (cons x1 y1) (cons x0 y1)))))
-    (unless (every #'realp coords) (return-from shading-region nil))
     (flet ((page (x y) (multiple-value-bind (px py) (apply-matrix ctm x y) (cons px py))))
       (case type
-        (2 (when (= (length coords) 4)
-             (destructuring-bind (ax ay bx by) coords
-               (let* ((a (page ax ay)) (b (page bx by))
-                      (dx (- (car b) (car a))) (dy (- (cdr b) (cdr a))))
-                 (when (zerop (+ (* dx dx) (* dy dy))) (return-from shading-region nil))
-                 ;; before its start only when extended there, past its end likewise
-                 (unless (pdf-true-p (first extend))
-                   (setf polygon (clip-polygon polygon dx dy (- (+ (* dx (car a)) (* dy (cdr a)))))))
-                 (unless (pdf-true-p (second extend))
-                   (setf polygon (clip-polygon polygon (- dx) (- dy) (+ (* dx (car b)) (* dy (cdr b))))))))))
+        (2 (unless (= (length coords) 4) (return-from shading-region nil))
+         (destructuring-bind (ax ay bx by) coords
+           (let* ((a (page ax ay)) (b (page bx by))
+                  (dx (- (car b) (car a))) (dy (- (cdr b) (cdr a))))
+             (when (zerop (+ (* dx dx) (* dy dy))) (return-from shading-region nil))
+             ;; before its start only when extended there, past its end likewise
+             (unless (pdf-true-p (first extend))
+               (setf polygon (clip-polygon polygon dx dy (- (+ (* dx (car a)) (* dy (cdr a)))))))
+             (unless (pdf-true-p (second extend))
+               (setf polygon (clip-polygon polygon (- dx) (- dy) (+ (* dx (car b)) (* dy (cdr b)))))))))
         (3 (if (and (= (length coords) 6) (notany #'pdf-true-p extend))
                (destructuring-bind (ax ay ar bx by br) coords
                  (let* ((corners (loop for (x y r) in (list (list ax ay ar) (list bx by br))
@@ -1167,7 +1225,10 @@ CTM places the shading's space on the page."
                    (setf polygon (clip-polygon polygon 0 1 (- y0)))
                    (setf polygon (clip-polygon polygon 0 -1 y1))))
                (return-from shading-region nil)))
-        (t (return-from shading-region nil))))
+        (t (return-from shading-region nil)))
+      (when bounds
+        (destructuring-bind (x0 y0 x1 y1) bounds
+          (setf polygon (convex-overlap polygon (list (page x0 y0) (page x1 y0) (page x1 y1) (page x0 y1)))))))
     ;; within each convex outline clipped to
     (dolist (clip clips)
       (let ((subpaths (rest clip)))
@@ -1209,12 +1270,12 @@ Read once for each pattern object, its octets counted among those decoded
 (defun pattern-object-colour (pdf revision object)
   "The one colour the pattern OBJECT paints (PATTERN-COLOUR), read."
   (let ((dict (pdf-indirect-get object :value)))
-    (when (and dict (eql (pdf-get dict "/PatternType") 1) (eql (pdf-get dict "/PaintType") 1))
+    (when (and dict (eql (dref pdf revision dict "/PatternType") 1) (eql (dref pdf revision dict "/PaintType") 1))
       (let ((data (let ((data (and (pdf-indirect-get object :stream-start) (decoded-data pdf object))))
                     (and data (spend-decoded pdf (length data)) data)))
-            (tile (mapcar (lambda (v) (deref pdf revision v)) (pdf-array-items (pdf-get dict "/BBox"))))
+            (tile (numbers-of pdf revision (pdf-get dict "/BBox")))
             (colour (list 0 0 0)) (colours '()) (whole nil) (rectangles '()) (other nil))
-        (when (and data (= (length tile) 4) (every #'realp tile))
+        (when (and data (= (length tile) 4))
           (map-pdf-content (lambda (operator operands from end)
                              (declare (ignore from end))
                              (cond ((member operator '("g" "rg" "k") :test #'string=)
@@ -1416,11 +1477,60 @@ are off as it opens, as a list, worked out once for each revision."
            (all (mapcar #'pdf-ref-p (pdf-array-items (dref pdf revision properties "/OCGs"))))
            (on (mapcar #'pdf-ref-p (pdf-array-items (dref pdf revision standard "/ON"))))
            (off (mapcar #'pdf-ref-p (pdf-array-items (dref pdf revision standard "/OFF")))))
-      (remove nil (if (name-p (pdf-get standard "/BaseState") "/OFF")
+      (remove nil (if (name-p (dref pdf revision standard "/BaseState") "/OFF")
                       (let ((shown (make-hash-table)))
                         (dolist (n on) (setf (gethash n shown) t))
                         (append off (remove-if (lambda (n) (gethash n shown)) all)))
                       off)))))
+
+(defparameter *unsure-zoom-least* 1/10
+  "The least magnification a reader may open a file at when the file does
+not say which (VIEW-HIDDEN-LAYERS): 10%.")
+
+(defparameter *unsure-zoom-most* 4
+  "The most magnification a reader may open a file at when the file does
+not say which (VIEW-HIDDEN-LAYERS): 400%.")
+
+(defun view-hidden-layers (pdf revision)
+  "The object numbers of REVISION's layers (optional content groups) a
+reader that applies /OCProperties /D /AS hides as the file is viewed: those
+an /AS entry of /Event /View names, under /Category /View, whose /Usage
+/View /ViewState is /OFF, and under /Category /Zoom, whose /Usage /Zoom
+/min is above or /max below the magnification the file opens at: its
+/OpenAction's /XYZ zoom when it gives one. Opened to fit the window, or
+at a zoom it does not say, a reader may show it anywhere between
+*UNSURE-ZOOM-LEAST* and *UNSURE-ZOOM-MOST*: only a layer off all through
+that is hidden, so that a frame a reader may see is drawn. As a list."
+  (let* ((root (catalogue pdf revision))
+         (properties (dref pdf revision root "/OCProperties"))
+         (standard (dref pdf revision properties "/D"))
+         (zooms (let* ((action (dref pdf revision root "/OpenAction"))
+                         (items (pdf-array-items (if (pdf-dictionary-p action)
+                                                     (dref pdf revision action "/D")
+                                                     action)))
+                         (zoom (and (name-p (deref pdf revision (second items)) "/XYZ")
+                                    (deref pdf revision (fifth items)))))
+                    (if (and (realp zoom) (plusp zoom))
+                        (cons zoom zoom)
+                        (cons *unsure-zoom-least* *unsure-zoom-most*))))
+         (off '()))
+    (dolist (entry (pdf-array-items (dref pdf revision standard "/AS")) off)
+      (let* ((entry (deref pdf revision entry))
+             (categories (and (pdf-dictionary-p entry) (name-p (dref pdf revision entry "/Event") "/View")
+                              (mapcar (lambda (c) (deref pdf revision c))
+                                      (pdf-array-items (dref pdf revision entry "/Category"))))))
+        (dolist (group (pdf-array-items (dref pdf revision entry "/OCGs")))
+          (let ((number (pdf-ref-p group))
+                (usage (dref pdf revision (deref pdf revision group) "/Usage")))
+            (when (and number
+                       (or (and (some (lambda (c) (name-p c "/View")) categories)
+                                (name-p (dref pdf revision (dref pdf revision usage "/View") "/ViewState") "/OFF"))
+                           (and (some (lambda (c) (name-p c "/Zoom")) categories)
+                                (let* ((zoom (dref pdf revision usage "/Zoom"))
+                                       (least (dref pdf revision zoom "/min")) (most (dref pdf revision zoom "/max")))
+                                  (or (and (realp least) (> least (cdr zooms)))
+                                      (and (realp most) (< most (car zooms))))))))
+              (pushnew number off))))))))
 
 (defun layer-off-p (pdf revision hidden value)
   "True when VALUE, an /OC entry or what marked content's /OC names, keeps
@@ -1432,13 +1542,13 @@ not all are, and /AnyOn, the standard, when all are."
     (if (and number (member number hidden))
         t
         (let ((dict (deref pdf revision value)))
-          (when (and (pdf-dictionary-p dict) (name-p (pdf-get dict "/Type") "/OCMD"))
+          (when (and (pdf-dictionary-p dict) (name-p (dref pdf revision dict "/Type") "/OCMD"))
             (let* ((groups (pdf-get dict "/OCGs"))
                    (numbers (remove nil (mapcar #'pdf-ref-p (if (pdf-dictionary-p (deref pdf revision groups))
                                                                 (list groups)
                                                                 (pdf-array-items (deref pdf revision groups))))))
                    (off (count-if (lambda (n) (member n hidden)) numbers))
-                   (policy (pdf-get dict "/P")))
+                   (policy (dref pdf revision dict "/P")))
               (and numbers
                    (cond ((name-p policy "/AllOn") (plusp off))
                          ((name-p policy "/AnyOff") (zerop off))
@@ -1536,7 +1646,9 @@ the operator is not counted. O(octets of the operator), nothing made."
                      ((and (vectorp operand) (not (stringp operand)))
                       (skip t)
                       (and (< i end) (member (aref data i) '(40 60))
-                           (or (zerop (length operand))
+                           (if (zerop (length operand))
+                               ;; () or <>, passed over; one written longer ends the walk
+                               (and (< (1+ i) end) (= (aref data (1+ i)) (if (= (aref data i) 40) 41 62)) (incf i 2))
                                (let ((class (string-spelling-class operand)) (after (spelled-anew-end data i operand)))
                                  (incf (aref counts (+ (* 2 class) (if after 0 1))))
                                  (and after (setf i after))))))
@@ -1547,14 +1659,16 @@ the operator is not counted. O(octets of the operator), nothing made."
 (defstruct (page-drawing (:constructor make-page-drawing (pdf revision page most left hidden)) (:copier nil)
                          (:predicate nil))
   "What PAGE-MARKS keeps while it reads PAGE of REVISION of PDF: the MARKS so
-far, in the order drawn, the PROBLEMS met, the latest first, how many marks
+far, in the order drawn, the STROKES (outlines drawn and not filled, as
+marks of kind :stroke kept apart from the MARKS), the PROBLEMS met, the latest first, how many marks
 \(ORDER) and OPERATORS so far, the MOST operators the page may draw and
 those LEFT of all pages' (*MOST-OPERATORS-IN-ALL*), the HIDDEN layers, and
 each resources dictionary's tables by kind (RESOURCE-TABLES), and how the
 strings its own content streams show are spelled (SPELLINGS, as
 COUNT-SPELLINGS counts them)."
   pdf revision page most left hidden
-  (marks (make-array 0 :adjustable t :fill-pointer 0)) (problems '()) (order 0) (operators 0)
+  (marks (make-array 0 :adjustable t :fill-pointer 0)) (strokes (make-array 0 :adjustable t :fill-pointer 0))
+  (problems '()) (order 0) (operators 0)
   (resource-tables (make-hash-table :test 'eq))
   (spellings (make-array 8 :initial-element 0)))
 
@@ -1635,13 +1749,21 @@ first; NIL when READING is not of joined streams."
   "The index of the content stream the octet AT of READING is in."
   (let ((s (content-segment reading at))) (if s (fourth s) (content-reading-stream reading))))
 
-(defun add-mark (reading mark from to &optional colour-at)
+(defun content-place (reading at)
+  "Where the octet AT of what READING reads is kept: (NUMBER . PLACE), the
+object number of the stream and the place in its decoded octets."
+  (let ((s (content-segment reading at)))
+    (if s (cons (third s) (- (min at (second s)) (first s))) (cons (content-reading-source reading) at))))
+
+(defun add-mark (reading mark from to &optional colour-at stroke)
   "Add MARK, drawn by READING's operators FROM to TO, to its drawing, with
 where it is drawn from, the marked content it is in, and COLOUR-AT, the
-stream and the place of the operator setting its colour (SOURCE FROM . TO)."
+stream and the place of the operator setting its colour (SOURCE FROM . TO).
+When STROKE, MARK is an outline drawn and not filled: it goes among the
+drawing's strokes, ordered half a step after the mark drawn before it."
   (let* ((drawing (content-reading-drawing reading)) (source (content-reading-source reading))
          (tag (first (content-reading-tags reading))) (s (content-segment reading from)))
-    (setf (mark-order mark) (incf (page-drawing-order drawing))
+    (setf (mark-order mark) (if stroke (+ (page-drawing-order drawing) 1/2) (incf (page-drawing-order drawing)))
           (mark-stream mark) (if s (fourth s) (content-reading-stream reading))
           (mark-source mark) (if s (third s) source)
           (mark-from mark) (if s (- from (first s)) from)
@@ -1655,13 +1777,30 @@ stream and the place of the operator setting its colour (SOURCE FROM . TO)."
           (mark-mcid mark) (fourth tag)
           (mark-block mark) (and (content-reading-stack reading) (content-reading-blocks reading)))
     (when (third tag) (setf (mark-actual mark) (third tag)))
-    (vector-push-extend mark (page-drawing-marks drawing))))
+    (vector-push-extend mark (if stroke (page-drawing-strokes drawing) (page-drawing-marks drawing)))))
 
 (defun path-point (reading x y)
   "Add the point X Y, in the units of READING's CTM, to the path it builds."
   (multiple-value-bind (px py) (apply-matrix (state-ctm (content-reading-state reading)) x y)
     (push (cons px py) (content-reading-path reading)))
   (incf (content-reading-points reading)))
+
+(defun note-unread (reading control &rest arguments)
+  "Note among the problems of the page READING draws that something of it was
+not read: CONTROL, a format string, and its ARGUMENTS, after the page's
+number; said once however often it is met."
+  (let ((drawing (content-reading-drawing reading)))
+    (pushnew (format nil "page ~d ~?" (1+ (page-index (page-drawing-page drawing))) control arguments)
+             (page-drawing-problems drawing) :test #'string=)))
+
+(defun unseen-by-clip-p (frame clip)
+  "True when text of FRAME (MARK-FRAME) lies wholly outside CLIP, the box
+clipped to, so that none of its ink is drawn: from a fifth of its height under
+its baseline, where its tails end, to three quarters of it above, where its
+capitals do. NIL for text that shows in part, and where CLIP is NIL."
+  (and clip
+       (let ((shown (box-intersection (frame-box frame 0 1 -0.2 0.75) clip)))
+         (or (>= (first shown) (third shown)) (>= (second shown) (fourth shown))))))
 
 (defun text-mark (reading words start pos shows singles wide)
   "A mark of the text WORDS READING shows from START (X Y MATRIX), POS
@@ -1676,15 +1815,14 @@ on after each (NUDGES), its font, size and colour."
         (let* ((size (state-size state)) (scale (state-scale state))
                (up (sqrt (+ (expt (third m) 2) (expt (fourth m) 2))))
                (across (sqrt (+ (expt (first m) 2) (expt (second m) 2))))
-               (height (* size up))
+               ;; a size below 0 turns the characters over, which the frame keeps: they are as tall
+               (height (abs (* size up)))
+               (frame (make-array 6 :element-type 'double-float))
                (mode (state-mode state)))
-          (make-mark :kind :text :text words :x0 (min x x1) :y0 (min y y1) :x1 (max x x1)
-                     :frame (let ((f (make-array 6 :element-type 'double-float)))
-                              (setf (aref f 0) (float x 1d0) (aref f 1) (float y 1d0)
-                                    (aref f 2) (float (- x1 x) 1d0) (aref f 3) (float (- y1 y) 1d0)
-                                    (aref f 4) (float (* size (third m)) 1d0)
-                                    (aref f 5) (float (* size (fourth m)) 1d0))
-                              f)
+          (setf (aref frame 0) (float x 1d0) (aref frame 1) (float y 1d0)
+                (aref frame 2) (float (- x1 x) 1d0) (aref frame 3) (float (- y1 y) 1d0)
+                (aref frame 4) (float (* size (third m)) 1d0) (aref frame 5) (float (* size (fourth m)) 1d0))
+          (make-mark :kind :text :text words :x0 (min x x1) :y0 (min y y1) :x1 (max x x1) :frame frame
                      :nudges (let ((nudges (content-reading-nudges reading)))
                                (and (= (length nudges) (length words)) (find 0f0 nudges :test-not #'=)
                                     (copy-seq nudges)))
@@ -1695,7 +1833,7 @@ on after each (NUDGES), its font, size and colour."
                      :y1 (+ (max y y1) height) :font (state-font state) :size height :mode mode
                      :colour (case mode ((0 2 4 6) (state-fill state)) ((1 5) (state-stroke state)))
                      :alpha (state-alpha state)
-                     :clipped (and (state-clip state) (not (inside-box-p (state-clip state) x y 1)) t)
+                     :clipped (unseen-by-clip-p frame (state-clip state))
                      :shows (max 1 shows) :singles singles :wide wide
                      :squeeze (if (plusp up) (* scale (/ across up)) 1)
                      :spacing (if (/= size 0) (/ (state-character-spacing state) size) 0)))))))
@@ -1730,6 +1868,9 @@ their text added (TEXT-MARK) when the font is known and shows any."
                  (when start (incf pos (* (/ (- item) 1000) size scale)))
                  (setf tm (translated tm (* (/ (- item) 1000) size scale) 0)))
                 ((typep item 'octets)
+                 (when (>= (length item) *longest-shown-string*)
+                   (note-unread reading "shows a string of more than ~:d octets: the rest of it was not read"
+                                *longest-shown-string*))
                  (let ((codes (font-codes font item)))
                    (incf shows)
                    (when (= (length codes) 1) (incf singles))
@@ -1762,6 +1903,7 @@ their text added (TEXT-MARK) when the font is known and shows any."
                               (when drawn
                                 (let ((seen (get-output-stream-string drawn)))
                                   (unless (string= seen words) (setf (mark-drawn m) seen))))
+                              (setf (mark-shown m) (cons (content-place reading from) (content-place reading to)))
                               m)
                     (min from (or (content-reading-anchor reading) from)) to
                     (case (state-mode state) ((1 5) (state-stroke-at state)) (t (state-fill-at state)))))))))
@@ -1774,7 +1916,9 @@ with no blend mode or soft mask."
 (defun paint-path (reading fill to &optional even-odd stroked)
   "End the path READING builds, drawn by its operators to TO: when FILL, a
 filled shape of it added, by the even-odd rule when EVEN-ODD, outlined too
-when STROKED; and when a clip waits, what is drawn after clipped to it."
+when STROKED; when STROKED alone, an opaque outline added among the
+drawing's strokes, a mark of kind :stroke whose box takes in half the
+line's width; and when a clip waits, what is drawn after clipped to it."
   (with-accessors ((path content-reading-path) (state content-reading-state)
                    (starts content-reading-starts) (curves content-reading-curves)
                    (clip-next content-reading-clip-next))
@@ -1796,6 +1940,23 @@ when STROKED; and when a clip waits, what is drawn after clipped to it."
                                                     (declare (ignore e f))
                                                     (* (state-line-width state) (sqrt (abs (- (* a d) (* b c))))))))
                     (or (content-reading-path-from reading) to) to (state-fill-at state)))))
+    (when (and stroked (not fill) path (>= (state-stroke-alpha state) 0.9) (not (state-blended state))
+               (not (state-masked state)))
+      (let* ((width (destructuring-bind (a b c d e f) (state-ctm state)
+                      (declare (ignore e f))
+                      (* (state-line-width state) (sqrt (abs (- (* a d) (* b c)))))))
+             (around (box-around path))
+             (box (box-intersection (list (- (first around) (/ width 2)) (- (second around) (/ width 2))
+                                          (+ (third around) (/ width 2)) (+ (fourth around) (/ width 2)))
+                                    (state-clip state))))
+        (when (and (< (first box) (third box)) (< (second box) (fourth box)))
+          (add-mark reading
+                    (make-mark :kind :stroke :x0 (first box) :y0 (second box) :x1 (third box) :y1 (fourth box)
+                               :colour (state-stroke state) :alpha (state-stroke-alpha state)
+                               :text (and (rectangle-p path) "rectangle") :clips (state-clips state)
+                               :stroke (state-stroke state) :stroke-alpha (state-stroke-alpha state)
+                               :stroke-width width)
+                    (or (content-reading-path-from reading) to) to nil t))))
     (when (and clip-next path)
       (setf (state-clip state) (box-intersection (state-clip state) (box-around path)))
       (let ((outline (outline-of path starts curves (eq clip-next :even-odd))))
@@ -1827,20 +1988,21 @@ in the unit square of its CTM."
               from to)))
 
 (defun operand-number (operands k)
-  "The Kth of OPERANDS, from 0, bounded (BOUNDED) when it is a number, else 0."
+  "The Kth of OPERANDS, from 0, bounded (COORDINATE-BOUNDED) when it is a number, else 0."
   (let ((v (nth k operands))) (if (realp v) (coordinate-bounded v) 0)))
 
 (defun graphics-state-operator (reading name)
   "Take into READING's graphics state the graphics state parameters named
 NAME among its resources (gs): opacity, line width, blend mode, soft mask."
   (let* ((drawing (content-reading-drawing reading)) (state (content-reading-state reading))
-         (gs (deref (page-drawing-pdf drawing) (page-drawing-revision drawing)
-                    (content-resource reading "/ExtGState" name)))
-         (alpha (pdf-get gs "/ca"))
-         (stroke-alpha (pdf-get gs "/CA"))
-         (width (pdf-get gs "/LW"))
-         (blend (let ((b (pdf-get gs "/BM"))) (if (consp b) (first (pdf-array-items b)) b)))
-         (mask (pdf-get gs "/SMask")))
+         (pdf (page-drawing-pdf drawing)) (revision (page-drawing-revision drawing))
+         (gs (deref pdf revision (content-resource reading "/ExtGState" name)))
+         (alpha (dref pdf revision gs "/ca"))
+         (stroke-alpha (dref pdf revision gs "/CA"))
+         (width (dref pdf revision gs "/LW"))
+         (blend (let ((b (dref pdf revision gs "/BM")))
+                  (if (consp b) (deref pdf revision (first (pdf-array-items b))) b)))
+         (mask (dref pdf revision gs "/SMask")))
     (when (realp alpha) (setf (state-alpha state) alpha))
     (when (realp stroke-alpha) (setf (state-stroke-alpha state) stroke-alpha))
     (when (realp width) (setf (state-line-width state) width))
@@ -1855,43 +2017,43 @@ READING's content, when it saves, restores or changes the graphics state:
 q Q cm w gs and the colour operators."
   (with-accessors ((state content-reading-state) (stack content-reading-stack)) reading
     (let* ((drawing (content-reading-drawing reading))
-           (pdf (page-drawing-pdf drawing)) (revision (page-drawing-revision drawing))
-           (at (list* (content-reading-source reading) from end)))
-      (case key
-        (:|q| (unless stack (incf (content-reading-blocks reading)))
-         ;; past 256 deep a q is counted, not kept: its Q restores nothing
-         (if (>= (content-reading-stack-depth reading) 256)
-             (incf (first (content-reading-depth-past reading)))
-             (progn (incf (content-reading-stack-depth reading))
-                    (push (copy-state state) stack))))
-        (:|Q| (cond ((plusp (first (content-reading-depth-past reading)))
-                     (decf (first (content-reading-depth-past reading))))
-                    (stack (decf (content-reading-stack-depth reading))
-                           (setf state (pop stack)))))
-        (:|cm| (when (and (= (length operands) 6) (every #'realp operands))
-                 (setf (state-ctm state) (matrix-times operands (state-ctm state)))))
-        (:|w| (when (realp (first operands)) (setf (state-line-width state) (operand-number operands 0))))
-        (:|gs| (graphics-state-operator reading (first operands)))
-        ((:|g| :|rg| :|k|)
-         (setf (state-fill state) (colour-of operands) (state-fill-space state) nil (state-fill-at state) at))
-        ((:|G| :|RG| :|K|)
-         (setf (state-stroke state) (colour-of operands) (state-stroke-space state) nil (state-stroke-at state) at))
-        ((:|sc| :|scn|)
-         (setf (state-fill state) (colour-in pdf revision (state-fill-space state) operands
-                                             (content-resource-function reading))
-               (state-fill-at state) at))
-        ((:|SC| :|SCN|)
-         (setf (state-stroke state) (colour-in pdf revision (state-stroke-space state) operands
+           (pdf (page-drawing-pdf drawing)) (revision (page-drawing-revision drawing)))
+      (flet ((at () (list* (content-reading-source reading) from end)))
+        (case key
+          (:|q| (unless stack (incf (content-reading-blocks reading)))
+           ;; past 256 deep a q is counted, not kept: its Q restores nothing
+           (if (>= (content-reading-stack-depth reading) 256)
+               (incf (first (content-reading-depth-past reading)))
+               (progn (incf (content-reading-stack-depth reading))
+                      (push (copy-state state) stack))))
+          (:|Q| (cond ((plusp (first (content-reading-depth-past reading)))
+                       (decf (first (content-reading-depth-past reading))))
+                      (stack (decf (content-reading-stack-depth reading))
+                             (setf state (pop stack)))))
+          (:|cm| (when (and (= (length operands) 6) (every #'realp operands))
+                   (setf (state-ctm state) (matrix-times operands (state-ctm state)))))
+          (:|w| (when (realp (first operands)) (setf (state-line-width state) (operand-number operands 0))))
+          (:|gs| (graphics-state-operator reading (first operands)))
+          ((:|g| :|rg| :|k|)
+           (setf (state-fill state) (colour-of operands) (state-fill-space state) nil (state-fill-at state) (at)))
+          ((:|G| :|RG| :|K|)
+           (setf (state-stroke state) (colour-of operands) (state-stroke-space state) nil (state-stroke-at state) (at)))
+          ((:|sc| :|scn|)
+           (setf (state-fill state) (colour-in pdf revision (state-fill-space state) operands
                                                (content-resource-function reading))
-               (state-stroke-at state) at))
-        (:|cs| (let ((space (colour-space pdf revision (first operands) (content-resource-function reading))))
-                 (setf (state-fill-space state) space
-                       (state-fill state) (initial-colour pdf revision space (content-resource-function reading))
-                       (state-fill-at state) at)))
-        (:|CS| (let ((space (colour-space pdf revision (first operands) (content-resource-function reading))))
-                 (setf (state-stroke-space state) space
-                       (state-stroke state) (initial-colour pdf revision space (content-resource-function reading))
-                       (state-stroke-at state) at)))))))
+                 (state-fill-at state) (at)))
+          ((:|SC| :|SCN|)
+           (setf (state-stroke state) (colour-in pdf revision (state-stroke-space state) operands
+                                                 (content-resource-function reading))
+                 (state-stroke-at state) (at)))
+          (:|cs| (let ((space (colour-space pdf revision (first operands) (content-resource-function reading))))
+                   (setf (state-fill-space state) space
+                         (state-fill state) (initial-colour pdf revision space (content-resource-function reading))
+                         (state-fill-at state) (at))))
+          (:|CS| (let ((space (colour-space pdf revision (first operands) (content-resource-function reading))))
+                   (setf (state-stroke-space state) space
+                         (state-stroke state) (initial-colour pdf revision space (content-resource-function reading))
+                         (state-stroke-at state) (at)))))))))
 
 (defun path-operator (reading key operands end)
   "Follow the operator KEY, a keyword, with OPERANDS, ending at END in
@@ -1920,7 +2082,8 @@ READING's content, when it builds, clips to or paints a path."
       (:|f*| (paint-path reading t end t))
       ((:|B| :|b|) (paint-path reading t end nil t))
       ((:|B*| :|b*|) (paint-path reading t end t t))
-      ((:|S| :|s| :|n|) (paint-path reading nil end)))))
+      ((:|S| :|s|) (paint-path reading nil end nil t))
+      (:|n| (paint-path reading nil end)))))
 
 (defun text-operator (reading key operands from end)
   "Follow the operator KEY, a keyword, with OPERANDS, written FROM to END in
@@ -1970,14 +2133,14 @@ counted, not kept."
       (:|BMC| (open-tag (first operands) nil nil nil))
       (:|BDC| (let* ((drawing (content-reading-drawing reading))
                      (named (let ((p (second operands))) (if (stringp p) (content-resource reading "/Properties" p) p)))
-                     (properties (deref (page-drawing-pdf drawing) (page-drawing-revision drawing) named))
-                     (actual (or (pdf-get properties "/ActualText") (pdf-get properties "/Alt"))))
+                     (pdf (page-drawing-pdf drawing)) (revision (page-drawing-revision drawing))
+                     (properties (deref pdf revision named))
+                     (actual (or (dref pdf revision properties "/ActualText") (dref pdf revision properties "/Alt"))))
                 (open-tag (first operands)
                           (and (name-p (first operands) "/OC")
-                               (layer-off-p (page-drawing-pdf drawing) (page-drawing-revision drawing)
-                                            (page-drawing-hidden drawing) named))
+                               (layer-off-p pdf revision (page-drawing-hidden drawing) named))
                           (and (stringp actual) actual)
-                          (let ((mcid (pdf-get properties "/MCID"))) (and (integerp mcid) mcid)))))
+                          (let ((mcid (dref pdf revision properties "/MCID"))) (and (integerp mcid) mcid)))))
       (:|EMC| (cond ((plusp (second (content-reading-depth-past reading)))
                      (decf (second (content-reading-depth-past reading))))
                     ((plusp (content-reading-tag-depth reading))
@@ -2022,9 +2185,9 @@ FROM to END: a filled shape where it reaches within what is clipped to
   "Follow the operator KEY, a keyword, with OPERANDS, written FROM to END in
 READING's content, when it draws a picture, a shading or a form. A form's
 own content is read in its turn, no deeper than *DEEPEST-FORM*, within the
-marked content around it and clipped to its /BBox. A picture or a form
-whose /OC keeps it from showing (LAYER-OFF-P) is drawn as in a layer that
-is off."
+marked content around it and clipped to its /BBox; one deeper, or whose
+content cannot be decoded, is noted (NOTE-UNREAD). A picture or a form whose
+/OC keeps it from showing (LAYER-OFF-P) is drawn as in a layer that is off."
   (case key
     (:|BI| (place-picture reading "(inline)" nil (first operands) from end))
     (:|sh| (shading-mark reading (first operands) from end))
@@ -2033,27 +2196,37 @@ is off."
                   (number (pdf-ref-p (content-resource reading "/XObject" (first operands))))
                   (object (and number (revision-object pdf revision number)))
                   (dict (and object (pdf-indirect-get object :value)))
+                  (subtype (dref pdf revision dict "/Subtype"))
                   (outer (content-reading-tags reading))
                   (tags (if (and (pdf-get dict "/OC")
                                  (layer-off-p pdf revision (page-drawing-hidden drawing) (pdf-get dict "/OC")))
                             (cons (list "/OC" t (third (first outer)) (fourth (first outer))) outer)
                             outer)))
-             (cond ((name-p (pdf-get dict "/Subtype") "/Image")
+             (cond ((name-p subtype "/Image")
                     (setf (content-reading-tags reading) tags)
                     (unwind-protect (place-picture reading (subseq (first operands) 1) number dict from end)
                       (setf (content-reading-tags reading) outer)))
-                   ((and (name-p (pdf-get dict "/Subtype") "/Form") (< (content-reading-depth reading) *deepest-form*))
-                    (let ((data (decoded-data pdf object))
-                          (inner (copy-state (content-reading-state reading))))
-                      (when data
-                        (let ((matrix (pdf-get dict "/Matrix")))
-                          (when (matrix-p matrix) (setf (state-ctm inner) (matrix-times matrix (state-ctm inner)))))
-                        (form-clip inner (box-of (dref pdf revision dict "/BBox")))
-                        (read-content drawing data
-                                      (or (let ((r (dref pdf revision dict "/Resources"))) (and (pdf-dictionary-p r) r))
-                                          (content-reading-resources reading))
-                                      inner (content-stream-at reading from) number
-                                      (1+ (content-reading-depth reading)) nil tags)))))))))
+                   ((not (name-p subtype "/Form")))
+                   ((>= (content-reading-depth reading) *deepest-form*)
+                    (note-unread reading "draws forms within forms more than ~d deep (object ~d): those deeper were ~
+                                          not read"
+                                 *deepest-form* number))
+                   (t
+                    (multiple-value-bind (data why) (stream-data pdf object)
+                      (if (or (null data) why)
+                          (note-unread reading "draws a form, object ~d, that was not read: ~a" number
+                                       (or why "it has no content"))
+                          (let ((matrix (numbers-of pdf revision (pdf-get dict "/Matrix")))
+                                (resources (dref pdf revision dict "/Resources"))
+                                (inner (copy-state (content-reading-state reading))))
+                            (when (matrix-p matrix) (setf (state-ctm inner) (matrix-times matrix (state-ctm inner))))
+                            (form-clip inner (box-of pdf revision (pdf-get dict "/BBox")))
+                            (read-content drawing data
+                                          (if (pdf-dictionary-p resources)
+                                              resources
+                                              (content-reading-resources reading))
+                                          inner (content-stream-at reading from) number
+                                          (1+ (content-reading-depth reading)) nil tags))))))))))
 
 (defun form-clip (state box)
   "Clip STATE, the graphics state a form is drawn in, to BOX, the form's
@@ -2088,7 +2261,8 @@ TAGS, the marked content open around it, as CONTENT-READING keeps it, for a
 form. Nothing is read once the octets decoded in all are spent (SPEND-DECODED),
 and no more once the operators are (COUNT-OPERATOR)."
   (when (spend-decoded (page-drawing-pdf drawing) (length data))
-    (let ((reading (make-content-reading drawing resources state stream source depth segments)))
+    (let ((reading (make-content-reading drawing resources state stream source depth segments))
+          (*pdf-string-limit* *longest-shown-string*))
       (setf (content-reading-tags reading) tags)
       (block reading
         (map-pdf-content
@@ -2152,13 +2326,15 @@ not read."
   "What PAGE draws in REVISION, in the order drawn (a vector of MARK), as a
 second value what could not be read of it, in words, noted in PDF too
 \(NOTE) for the report to say, and as a third how the strings its own
-content streams show are spelled (COUNT-SPELLINGS). Its operators are
-counted against *MOST-OPERATORS-IN-ALL*, and once that is reached no more
+content streams show are spelled (COUNT-SPELLINGS), as a fourth the outlines
+it draws and does not fill, marks of kind :stroke in the order drawn. Its
+operators are counted against *MOST-OPERATORS-IN-ALL*, and once that is reached no more
 is read: that is noted in PDF, and nothing is drawn."
   (let ((left (- *most-operators-in-all* (getf (pdf-cache pdf) :operators-read 0))))
     (unless (plusp left)
       (note-all-operators pdf)
-      (return-from page-marks (values (make-array 0 :adjustable t :fill-pointer 0) '() nil)))
+      (return-from page-marks (values (make-array 0 :adjustable t :fill-pointer 0) '() nil
+                                      (make-array 0 :adjustable t :fill-pointer 0))))
     (let ((drawing (make-page-drawing pdf revision page (min *most-operators* left) left (hidden-layers pdf revision))))
       (multiple-value-bind (data segments) (page-content-joined drawing)
         (when segments
@@ -2168,7 +2344,7 @@ is read: that is noted in PDF, and nothing is drawn."
       (dolist (problem (page-drawing-problems drawing))
         (note pdf "In revision ~d, ~a" (1+ (revision-index revision)) problem))
       (values (page-drawing-marks drawing) (reverse (page-drawing-problems drawing))
-              (page-drawing-spellings drawing)))))
+              (page-drawing-spellings drawing) (page-drawing-strokes drawing)))))
 
 (defun marks-of (pdf revision page)
   "What PAGE draws in REVISION (PAGE-MARKS), kept to be used again while the
@@ -2259,32 +2435,36 @@ LINE-TEXT joins it."
         for text = (string-trim " " (line-text line))
         when (plusp (length text)) collect text))
 
+(defun shown-place (page x y)
+  "How far right and how far down the point X Y is on PAGE as it is shown,
+turned clockwise by its /Rotate, each from 0 to 1 across its media box: two
+values."
+  (destructuring-bind (x0 y0 x1 y1) (page-media page)
+    (let ((u (/ (- x x0) (max 1 (- x1 x0)))) (v (/ (- y1 y) (max 1 (- y1 y0)))))
+      (case (mod (round (or (page-rotate page) 0) 90) 4)
+        (1 (values (- 1 v) u))
+        (2 (values (- 1 u) (- 1 v)))
+        (3 (values v (- 1 u)))
+        (t (values u v))))))
+
 (defun place-words (page x y)
   "Where the point X Y is on PAGE as it is shown, turned by its /Rotate, in
 words: near the top left, in the middle, at the bottom right..."
-  (destructuring-bind (x0 y0 x1 y1) (page-media page)
-    (multiple-value-bind (right low)
-        ;; how far right and how far down the point is, from 0 to 1, on the page turned clockwise as shown
-        (let ((u (/ (- x x0) (max 1 (- x1 x0)))) (v (/ (- y1 y) (max 1 (- y1 y0)))))
-          (case (mod (or (page-rotate page) 0) 360)
-            (90 (values (- 1 v) u))
-            (180 (values (- 1 u) (- 1 v)))
-            (270 (values v (- 1 u)))
-            (t (values u v))))
-      (let ((across (floor (* 3 right)))
-            (down (floor (* 3 low))))
-        (let ((h (case (max 0 (min 2 across)) (0 "left") (1 "centre") (t "right")))
-              (v (case (max 0 (min 2 down)) (0 "top") (1 "middle") (t "bottom"))))
-          (cond ((and (string= h "centre") (string= v "middle")) "in the middle")
-                ((string= h "centre") (format nil "at the ~a" v))
-                ((string= v "middle") (format nil "at the ~a" h))
-                (t (format nil "near the ~a ~a" v h))))))))
+  (multiple-value-bind (right low) (shown-place page x y)
+    (let ((across (floor (* 3 right)))
+          (down (floor (* 3 low))))
+      (let ((h (case (max 0 (min 2 across)) (0 "left") (1 "centre") (t "right")))
+            (v (case (max 0 (min 2 down)) (0 "top") (1 "middle") (t "bottom"))))
+        (cond ((and (string= h "centre") (string= v "middle")) "in the middle")
+              ((string= h "centre") (format nil "at the ~a" v))
+              ((string= v "middle") (format nil "at the ~a" h))
+              (t (format nil "near the ~a ~a" v h)))))))
 
 (defun colour-words (colour)
   "COLOUR, (red green blue), in words: white, black, grey, or its values."
   (cond ((null colour) "a colour not known")
-        ((every (lambda (c) (>= c 0.97)) colour) "white")
-        ((every (lambda (c) (<= c 0.03)) colour) "black")
+        ((nearly-white-p colour) "white")
+        ((nearly-black-p colour) "black")
         ((< (- (reduce #'max colour) (reduce #'min colour)) 0.03) (format nil "grey (~,2f)" (first colour)))
         (t (format nil "red ~,2f, green ~,2f, blue ~,2f" (first colour) (second colour) (third colour)))))
 

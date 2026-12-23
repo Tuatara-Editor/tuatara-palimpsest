@@ -56,8 +56,8 @@ every reference has; :AMONG, each of a list of values found in some
 reference; :FIELDS, as :AMONG and no value that every reference has left
 out; :EDGES, the edges of runs of text, each run beginning or ending where
 a run of a reference does. NAME is the habit in words. The habits of class
-:BUILD and mode :SAME are the strict ones (doc/measures.org, Reference
-comparison).")
+:BUILD and mode :SAME are the strict ones (doc/measures.org, Beside
+known-genuine files).")
 
 (defun habit-entry (key)
   "The entry of *HABITS* for KEY."
@@ -315,7 +315,8 @@ each reference's runs off the grid of the other references says how much an
 honest document of this issuer strays; the questioned file's runs off the
 grid are given when their share is more than twice the largest of those and
 a fiftieth more. With one reference there is nothing to judge that by, and
-they are given when more than half its runs are off it."
+they are given when more than half its runs are off it. As a second value, that
+largest share of the references' own, NIL with one reference."
   (let* ((edges (habit-value ours :edges))
          (others (mapcar (lambda (habits) (habit-value habits :edges)) theirs))
          (off (and edges (some #'identity others) (off-grid edges others)))
@@ -329,7 +330,15 @@ they are given when more than half its runs are off it."
          (if honest
              (> share (+ 1/50 (* 2 honest)))
              (> share 1/2))
-         off)))
+         (values off honest))))
+
+(defun grid-words (honest)
+  "How far the references' own runs of text keep to one grid, in words: HONEST is
+the largest share of a reference's runs off the others' (GRID-DEPARTURE), NIL
+for a lone reference."
+  (if (and honest (plusp honest))
+      (format nil "runs of text begin or end on one grid, all but up to ~d in 100 of a file's" (ceiling (* 100 honest)))
+      "every run of text begins or ends on one grid"))
 
 (defparameter *habit-causes*
   '((:saves #.(concatenate 'string "A signature, a note or a form filled in and saved does this honestly; so does "
@@ -531,10 +540,10 @@ without references."
         (loop for (key class mode) in *habits*
               when (eq class :dress)
                 do (if (eq mode :edges)
-                       (let ((off (grid-departure ours theirs)))
+                       (multiple-value-bind (off honest) (grid-departure ours theirs)
                          (when off
                            (push (dress-finding pdf key
-                                                (list "every run of text begins or ends on one grid"
+                                                (list (grid-words honest)
                                                       (format nil "~:d of ~:d runs of text off that grid"
                                                               (length off) (length runs)))
                                                 (mapcar (lambda (index) (nth index runs)) off) references)

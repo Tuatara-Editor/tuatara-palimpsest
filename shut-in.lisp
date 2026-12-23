@@ -29,7 +29,7 @@ package's tests do.")
 (defparameter *carried-settings*
   '("largest-file" "largest-stream" "most-decoded" "most-objects" "most-revisions" "largest-written"
     "largest-shown" "scan-pixels" "strong-colour" "look-colour" "not-judged-colour" "strong-line" "look-line"
-    "not-judged-line")
+    "not-judged-line" "draw-seconds" "slow-page-seconds")
   "The settings the work on a file is done by, carried to the Tuatara it runs
 in, which reads no init file: each the name of *PALIMPSEST-NAME*, defined in
 the files loaded after this one.")
@@ -43,13 +43,23 @@ the files loaded after this one.")
   "What work run by SHUT-IN tells how far it has got, a function of one value
 of words, numbers and lists of them.")
 
+(defvar *skips-directory* nil
+  "The directory the editor makes the file in that asks for a page slow to
+draw to be skipped (SKIP-FILE), as the work on a file is given it; NIL where
+no page can be skipped.")
+
+(defun skip-file (directory page)
+  "The native name of the empty file in DIRECTORY that asks for the drawing of
+page PAGE, counting from 1, to be skipped once it is slow."
+  (path-join directory (format nil "skip-page-~d" page)))
+
 (define-condition check-stopped (error)
   ((words :initarg :words :reader check-stopped-words))
   (:report (lambda (condition stream) (write-string (check-stopped-words condition) stream)))
   (:documentation "The work on a file ran out of memory or time and was stopped; WORDS say so."))
 
 (defun shut-in-memory ()
-  "The memory the Tuatara reading one file may take: 1 gigabyte (GB) and
+  "The memory the Tuatara reading one file may take: 1 gibibyte (GiB) and
 three times *PALIMPSEST-LARGEST-FILE*, which it holds whole."
   (+ (expt 2 30) (* 3 *palimpsest-largest-file*)))
 
@@ -71,7 +81,7 @@ SETTINGS, the list SHUT-IN carries, in the same order."
   "The largest file the work shut in may write: a revision of the largest
 file examined, or a copy of it with a save more (twice
 *PALIMPSEST-LARGEST-FILE*), or the pieces of a report (*PIECES-OCTETS-MOST*),
-whichever is larger, and 1 MB."
+whichever is larger, and 1 MiB."
   (+ (max (* 2 *palimpsest-largest-file*) *pieces-octets-most*) (* 1024 1024)))
 
 (defun shut-in (function paths directory label &key arguments progress)
@@ -141,7 +151,7 @@ a face named by work on a file that is not one of them is let go.")
 
 (defparameter *pieces-octets-most* (* 64 1024 1024)
   "The most octets of the text of a report or a list made from a file that
-are read back from the work on it (DATA-PIECES), 64 megabytes (MB).")
+are read back from the work on it (DATA-PIECES), 64 mebibytes (MiB).")
 
 (defun pieces-data (pieces directory)
   "PIECES, as COLLECTING-PIECES makes them, their actions lists of a keyword
@@ -160,8 +170,8 @@ not fit are left out and a last piece says so."
                   (t (values (car piece) (cdr piece) nil)))
           (let ((octets (string-octets text)))
             (when (> (+ total (length octets)) (- *pieces-octets-most* 200))
-              (let ((note (string-octets (format nil "~%The rest is left out: it is more than ~d octets."
-                                                 *pieces-octets-most*))))
+              (let ((note (string-octets (format nil "~%The rest is left out: it is more than ~a."
+                                                 (octets-words *pieces-octets-most* :binary t)))))
                 (push note encoded)
                 (push (list (length note) "warning" nil) data))
               (return))

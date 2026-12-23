@@ -4686,7 +4686,7 @@ off the page's grid. GREY, changed."
       (let ((pieces (pal-pieces (pal-jpeg-saved (pal-noisy-scan :sigma sigma) 207 169 76 24 :quality quality))))
         (true (find :strong pieces :key #'palimpsest::block-piece-strength)
               "quality ~d, grain ~a: ~s" quality sigma pieces)
-        (palimpsest::backed-pieces pieces '() '())
+        (palimpsest::backed-pieces pieces '())
         (true (every (lambda (p)
                        (and (eq :look (palimpsest::block-piece-strength p))
                             (eq :alone (palimpsest::block-piece-backing p)))) pieces)
@@ -6465,41 +6465,47 @@ its line."
         (true piece "~s" (mapcar #'palimpsest::finding-words findings))
         (when piece (pal-has (palimpsest::finding-rule piece) "copies of others the same pixel for pixel"))))))
 
-(define-test (palimpsest palimpsest-turned-stamp-not-its-own-backing)
-  ;; a region with JPEG blocks of its own holding a word that looks and sits unlike the page: strong, unless the
-  ;; word is turned as a stamp is, the one cause that explains its sharp edges, its turn and its blocks alike
-  (flet ((case-strength (turn)
-           (let* ((page (palimpsest::make-page :number 1 :index 0))
-                  (words (loop for line below 5
-                               append (loop for k below 4
-                                            collect (palimpsest::make-word-box
-                                                     :x0 (+ 20 (* k 60)) :y0 (+ 20 (* line 30))
-                                                     :x1 (+ 70 (* k 60)) :y1 (+ 40 (* line 30)) :ink 60))))
-                  (fall (tan (* turn (/ pi 180))))
-                  (stamp (palimpsest::make-word-box :x0 110 :y0 200 :x1 170 :y1 230 :ink 60))
-                  (glyphs (append (loop for w in words
-                                        append (loop for i below 5
-                                                     collect (palimpsest::make-glyph
-                                                              :page 0 :picture 7 :word w
-                                                              :x0 (+ (palimpsest::word-box-x0 w) (* i 10))
-                                                              :x1 (+ (palimpsest::word-box-x0 w) (* i 10) 8)
-                                                              :y0 (palimpsest::word-box-y0 w)
-                                                              :y1 (palimpsest::word-box-y1 w))))
-                                  (loop for i below 5
-                                        collect (palimpsest::make-glyph :page 0 :picture 7 :word stamp
-                                                                        :x0 (+ 110 (* i 10)) :x1 (+ 118 (* i 10))
-                                                                        :y0 (round (+ 200 (* i 10 fall)))
-                                                                        :y1 (round (+ 220 (* i 10 fall)))))))
-                  (scan (palimpsest::make-scan-picture :page page :mark (palimpsest::make-mark :object 7) :judged t
-                                                       :paper 3.0 :glyphs glyphs
-                                                       :odd (list (list stamp '(:edges 0.2 0.6 "sharper" nil)
-                                                                         '(:offset 5 1 "lower" nil)))))
-                  (piece (palimpsest::make-block-piece :page 0 :picture 7 :x0 100 :y0 190 :x1 200 :y1 260
-                                                       :kind :own :strength :strong)))
-             (palimpsest::backed-pieces (list piece) '() (list scan))
-             (palimpsest::block-piece-strength piece))))
-    (is eq :strong (case-strength 0))
-    (is eq :look (case-strength 15))))
+;; honest programs lay a date kept as a JPEG into a scan kept without loss: its sharp strokes on clean paper, a few
+;; pixels off the line, and its blocks have that one cause
+(defun pal-softened (grey seed)
+  "GREY (600 by 500), each pixel the middle of the nine about it with a grain of 8 levels, as a soft scanner reads."
+  (let ((from (copy-seq grey)) (random (sb-ext:seed-random-state seed)))
+    (loop for y from 1 below 499
+          do (loop for x from 1 below 599
+                   do (setf (aref grey (+ (* y 600) x))
+                            (max 0 (min 255 (+ (- (random 17 random) 8)
+                                               (round (loop for dy from -1 to 1
+                                                            sum (loop for dx from -1 to 1
+                                                                      sum (aref from (+ (* (+ y dy) 600) x dx))))
+                                                      9)))))))
+    grey))
+
+(defun pal-date-laid (down quality ink edge)
+  "A soft scan with a line of nine bars, INK with EDGE about them on clean paper, saved as a JPEG of QUALITY and
+laid DOWN pixels under the line it stands on."
+  (let ((page (pal-softened (pal-noisy-scan :sigma 3) 3)) (date (make-array (* 88 32) :initial-element 235)))
+    (dotimes (k 9)
+      (let ((x0 (+ 8 (* k 8))) (high (+ 15 (mod (* k 5) 4))))
+        (loop for y from (- 25 high) below 25
+              do (loop for dx from -1 to 3 do (setf (aref date (+ (* y 88) x0 dx)) (if (<= 0 dx 2) ink edge))))))
+    (pal-jpeg-saved date 0 0 88 32 :width 88 :quality quality)
+    (dotimes (y 32 page)
+      (dotimes (x 88) (setf (aref page (+ (* (+ 165 down y) 600) 202 x)) (aref date (+ (* y 88) x)))))))
+
+(define-test (palimpsest palimpsest-date-laid-in-not-its-own-backing)
+  ;; a date drawn by a program, kept as a JPEG and laid into a scan: worth a look, never strong, though a word of it
+  ;; looks and sits unlike the page
+  (dolist (case '((2 80 70 150) (2 85 85 160) (4 85 70 150) (4 90 70 150) (4 93 70 150)))
+    (let ((findings (nth-value 2 (pal-read (pal-scanned (apply #'pal-date-laid case))))))
+      (false (find :strong findings :key #'palimpsest::finding-strength) "~s ~s" case
+             (mapcar #'palimpsest::finding-words findings))
+      (true (pal-finding findings :look "JPEG blocks of") "~s" case)))
+  ;; its strokes four blocks of 8 pixels apart come out the same pixel for pixel, though too soft at their edges
+  ;; for the region to be told: for the JPEG's grid, not for a copy
+  (dolist (case '((2 85 80 190) (4 85 80 190)))
+    (let ((findings (nth-value 2 (pal-read (pal-scanned (apply #'pal-date-laid case))))))
+      (false (find :strong findings :key #'palimpsest::finding-strength) "~s ~s" case
+             (mapcar #'palimpsest::finding-words findings)))))
 
 (define-test (palimpsest palimpsest-laid-stamp-not-its-own-backing)
   ;; a region with JPEG blocks of its own, laid by software (at the same place on two pages), and characters in
@@ -6517,7 +6523,7 @@ its line."
                           (list nil (list (list group 0 nil 8 :strong nil nil)) :strong)))
         (destructuring-bind (laid copies strength) case
           (let ((p (piece laid)))
-            (palimpsest::backed-pieces (list p) copies '())
+            (palimpsest::backed-pieces (list p) copies)
             (is eq strength (palimpsest::block-piece-strength p) "~s" case)))))))
 
 (defun pal-date-stamp (&key (quality 75) (figures '(1 1 1 1 1 1 1 1 1 1)))
@@ -7735,6 +7741,779 @@ l 68 718 66 716 66 712 c 66 700 l 66 696 68 694 72 694 c h f")
                                            (pal-rounded 130 690 80 30 6) (first case)))))
         (true (pal-finding findings (second case) "partly covered by a white shape") "~s ~s" case (words findings))))))
 
+;; a drawing laid over a page's text, in a form of a page laid over it or flattened into one stream: a white that ink
+;; a reader sees rings all round on the page as drawn, a logo's or a seal's, is worth a look; a white patch over a
+;; figure stays strong however the page is put together or drawn, and so does one whose ring white hides in part, one
+;; in a broken outline and one in a light grey ring
+(defun pal-two-pages (lower upper &key (forms t) after (rotate 0) (media "0 0 612 792") (catalogue "")
+                      (resources "") more)
+  "The findings of a page drawing LOWER and then UPPER, content each, as two forms of a whole page when FORMS, as two
+streams of the page's contents when it is :STREAMS, else one after the other in the page's own stream, and AFTER in
+the page's own stream last; the page turned by ROTATE degrees as it is shown, its media box MEDIA. CATALOGUE is more
+entries of the catalogue, RESOURCES of the page's resources, MORE more objects, among them a layer 9 that marked
+content /L1 names."
+  (let ((keys (format nil "/Type /XObject /Subtype /Form /BBox [~a] /Resources << /Font << /F1 5 0 R >> ~
+                           /Properties << /L1 9 0 R >> >>" media)))
+    (nth-value 2 (pal-read
+                  (pal-save #() (list* (cons 1 (format nil "<< /Type /Catalog /Pages 2 0 R ~a>>" catalogue))
+                                       '(2 . "<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
+                                       (cons 3 (format nil "<< /Type /Page /Parent 2 0 R /MediaBox [~a] /Resources << ~
+                                                            /Font << /F1 5 0 R >> /Properties << /L1 9 0 R >> ~
+                                                            /XObject << /Fx0 8 0 R /Fx1 7 0 R >> ~a >> /Contents ~a ~
+                                                            /Rotate ~d >>"
+                                                       media resources
+                                                       (if (eq forms :streams) "[7 0 R 8 0 R]" "4 0 R")
+                                                       rotate))
+                                       (list 4 :stream "" (if forms
+                                                              (format nil "q /Fx1 Do Q q /Fx0 Do Q ~a" (or after ""))
+                                                              (format nil "~a~%~a~%~a" lower upper (or after ""))))
+                                       '(5 . "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+                                       (list 7 :stream keys lower)
+                                       (list 8 :stream keys upper)
+                                       more))))))
+
+(defun pal-lines (x y lines &optional (size 10) (mode 0))
+  "LINES runs of text at X, from Y down by 20 points each, in SIZE points and render MODE."
+  (with-output-to-string (out)
+    (dotimes (k lines)
+      (format out "BT /F1 ~d Tf ~d Tr ~d ~d Td (Line ~d of the page) Tj ET~%" size mode x (- y (* 20 k)) k))))
+
+(defun pal-disc (x y r)
+  "The path of a circle about X Y of radius R, in four curves."
+  (let ((k (* r 0.5523)))
+    (format nil "~,2f ~,2f m ~{~,2f ~}c ~{~,2f ~}c ~{~,2f ~}c ~{~,2f ~}c h"
+            (+ x r) y
+            (list (+ x r) (+ y k) (+ x k) (+ y r) x (+ y r)) (list (- x k) (+ y r) (- x r) (+ y k) (- x r) y)
+            (list (- x r) (- y k) (- x k) (- y r) x (- y r)) (list (+ x k) (- y r) (+ x r) (- y k) (+ x r) y))))
+
+(defun pal-star (x y outer inner)
+  "The path of a five-pointed star about X Y, its points OUTER and the corners between them INNER from it."
+  (with-output-to-string (out)
+    (dotimes (k 10)
+      (let ((r (if (evenp k) outer inner)) (angle (+ (/ pi 2) (* k (/ pi 5)))))
+        (format out "~,2f ~,2f ~a " (+ x (* r (cos angle))) (+ y (* r (sin angle))) (if (zerop k) "m" "l"))))
+    (write-string "h" out)))
+
+(define-test (palimpsest palimpsest-cover-by-a-drawing-laid-over-text)
+  (let ((lower (pal-lines 72 700 9))
+        (patch "1 1 1 rg 100 670 60 30 re f 0 g BT /F1 10 Tf 102 680 Td (Line 9) Tj ET")
+        (dotted "1 1 1 rg 100 670 60 30 re f 0 g 161 684 1 1 re f ")
+        (logo (format nil "0 g ~a f 1 1 1 rg ~a f" (pal-disc 110 684 20) (pal-disc 110 684 12)))
+        (frame "0 g 90 664 70 40 re f 1 1 1 rg 95 669 60 30 re f "))
+    (flet ((over (drawing &key (forms t) (rotate 0))
+             (pal-two-pages lower (concatenate 'string (pal-lines 350 700 12) drawing) :forms forms :rotate rotate))
+           (ring (width colour &optional (dash "[] 0") (cap 0))
+             (format nil "~a RG ~a w ~a J ~a d ~a S 1 1 1 rg ~a f" colour width cap dash
+                     (pal-disc 110 684 (+ 12 (/ width 2))) (pal-disc 110 684 12))))
+      ;; framed by ink as a reader sees it: a logo's white disc on its dark disc, a seal's in a dark ring two points
+      ;; wide, filled or outlined, or in a black ring of 0.5, 0.75 or 0.4 points, dotted or dashed with gaps of up to
+      ;; three points, a 50% or 80% grey one; a seal's ring broken by a label, across it or on one side; a white star
+      ;; in a dark one; a white disc on a yellow or a light blue one; a white box in a dark frame, with new figures
+      ;; set in or not, or in a cell's borders of half a point. A logo's ring under white strips that leave
+      ;; diagonal pieces of it shows as a broken ring and is worth a look too: the price of a broken seal's ring
+      ;; being one
+      (dolist (drawing (list logo
+                             (format nil "0 g ~a f 1 1 1 rg ~a f" (pal-disc 110 684 30) (pal-disc 110 684 28))
+                             (format nil "0 G 3 w ~a S 1 1 1 rg ~a f" (pal-disc 110 684 29) (pal-disc 110 684 28))
+                             (ring 0.5 "0 0 0") (ring 0.75 "0 0 0") (ring 0.4 "0 0 0")
+                             (ring 1.5 "0 0 0" "[1.5 0.75] 0") (ring 1.5 "0 0 0" "[1.5 2] 0")
+                             (ring 1.5 "0 0 0" "[1.5 3] 0") (ring 1.5 "0 0 0" "[0 2.5] 0" 1)
+                             (ring 1 "0.5 0.5 0.5") (ring 1 "0.8 0.8 0.8")
+                             (format nil "0 G 3 w ~a S 1 1 1 rg ~a f 1 1 1 rg 70 678 80 12 re f 0 g BT /F1 8 Tf 85 681 ~
+                                          Td (COMMON SEAL) Tj ET" (pal-disc 110 684 29) (pal-disc 110 684 27.5))
+                             (format nil "0 G 3 w ~a S 1 1 1 rg ~a f 1 1 1 rg 132 678 20 12 re f" (pal-disc 110 684 29)
+                                     (pal-disc 110 684 27.5))
+                             (format nil "0 g ~a f 1 1 1 rg ~a f 1 1 1 rg 121 680 12 8 re f" (pal-disc 110 684 20)
+                                     (pal-disc 110 684 12))
+                             (format nil "1 1 1 rg ~a f 0 G 1 w [3 3] 0 d ~a S" (pal-disc 110 684 12)
+                                     (pal-disc 110 684 12.5))
+                             (format nil "~a 1 1 1 rg 89 663 10 20.8 re f 89 684.2 10 20.8 re f ~
+                                          121 663 10 20.8 re f 121 684.2 10 20.8 re f ~
+                                          89 663 20.8 10 re f 110.2 663 20.8 10 re f ~
+                                          89 695 20.8 10 re f 110.2 695 20.8 10 re f" logo)
+                             "1 1 1 rg 100 670 60 30 re f 0 G 0.5 w 100 670 60 30 re S"
+                             (format nil "0 g ~a f 1 1 1 rg ~a f" (pal-star 110 684 30 12) (pal-star 110 684 24 9.6))
+                             (format nil "1 0.8 0 rg ~a f 1 1 1 rg ~a f" (pal-disc 110 684 20) (pal-disc 110 684 12))
+                             (format nil "0.75 0.85 1 rg ~a f 1 1 1 rg ~a f" (pal-disc 110 684 20)
+                                     (pal-disc 110 684 12))
+                             frame
+                             ;; white letters that leave some of the frame on every side
+                             (concatenate 'string frame "1 1 1 rg BT /F1 72 Tf 78 650 Td (W) Tj ET")
+                             (concatenate 'string frame "0 g BT /F1 14 Tf 99 676 Td (Total: 900) Tj ET")))
+        (dolist (forms '(t nil))
+          (let ((findings (over drawing :forms forms)))
+            (false (pal-finding findings :strong "covered by") "~a ~a" drawing forms)
+            (true (pal-finding findings :look "ink frames the white") "~a ~a" drawing forms))))
+      ;; on a page twice the size of A0, drawn only round the white, as finely as on any other
+      (dolist (drawing (list (ring 0.75 "0 0 0") (ring 0.5 "0 0 0")))
+        (true (pal-finding (pal-two-pages lower (concatenate 'string (pal-lines 350 700 12) drawing)
+                                          :media "0 0 3370 4768")
+                           :look "ink frames the white")
+              "~a" drawing))
+      ;; not framed: the frame's ring under a wide white outline, a white picture or white letters; a light grey
+      ;; disc; ink no reader sees, a hairline frame of 0.05 points or of none, a ring of dots 0.2 or 0.1 points
+      ;; across, a frame of grey 0.84 half a point wide; a line under the white alone, or lines above and below
+      ;; it; a white patch with a dot beside it, as it is, with operators no reader knows, a form not there or a
+      ;; broken picture on the page, the page turned, after twenty framed white boxes over other words, or
+      ;; cutting into the lines of text round it
+      (dolist (drawing (list (concatenate 'string frame "1 1 1 RG 6 w 92.5 666.5 65 35 re S")
+                             (concatenate 'string frame "q 80 0 0 50 85 659 cm BI /W 1 /H 1 /CS /G /BPC 8 /F /AHx "
+                                          "ID FF> EI Q")
+                             ;; a full stop as large as the frame
+                             (concatenate 'string frame "1 1 1 rg BT /F1 900 Tf 2 640 Td (.) Tj ET")
+                             (format nil "0.94 g ~a f 1 1 1 rg ~a f" (pal-disc 110 684 20) (pal-disc 110 684 12))
+                             "1 1 1 rg 100 670 60 30 re f 0 G 0.05 w 99.5 669.5 61 31 re S"
+                             "1 1 1 rg 100 670 60 30 re f 0 G 0 w 99.5 669.5 61 31 re S"
+                             (ring 0.2 "0 0 0" "[0 1] 0" 1) (ring 0.1 "0 0 0" "[0 1] 0" 1)
+                             "1 1 1 rg 100 670 60 30 re f 0.84 G 0.5 w 99.75 669.75 60.5 30.5 re S"
+                             (concatenate 'string dotted "100 668.5 60 1 re f")
+                             (concatenate 'string dotted "100 668.5 60 1 re f 100 700.5 60 1 re f")
+                             dotted
+                             (concatenate 'string dotted "1 2 zzz")
+                             (concatenate 'string dotted "/Nope Do")
+                             (concatenate 'string dotted "BI /W 4 /H 4 /CS /G /BPC 8 /F /DCT ID xx EI")
+                             (concatenate 'string
+                                          (format nil "~{0 g ~d ~d 24 16 re f 1 1 1 rg ~d ~d 20 12 re f ~}"
+                                                  (loop for k below 20
+                                                        for x = (+ 350 (* 20 (mod k 4)))
+                                                        for y = (- 694 (* 20 (floor k 4)))
+                                                        append (list (- x 2) (- y 2) x y)))
+                                          dotted)))
+        (true (pal-finding (over drawing) :strong "white shape") "~a" drawing))
+      (let ((tight (with-output-to-string (out)
+                     (dotimes (k 9)
+                       (format out "BT /F1 10 Tf 72 ~d Td (Tight line ~d of the report with words) Tj ET~%"
+                               (- 700 (* 12 k)) k)))))
+        (dolist (drawing '("1 1 1 rg 100 683 80 16 re f 0 g 181 690 1 1 re f "
+                           "1 1 1 rg 90 660 120 40 re f 0 g 211 680 1 1 re f "))
+          (true (pal-finding (pal-two-pages tight drawing) :strong "white shape") "~a" drawing)))
+      ;; a frame in a layer a reader hides on viewing (/AS) frames nothing; shown, it does
+      ;; one off at any zoom a reader may open the file at, or at the zoom it opens at, frames nothing; one a
+      ;; reader may show, opened to fit the window, does
+      (dolist (case '((t "/Usage << /View << /ViewState /OFF >> >> "
+                          "/AS [<< /Event /View /OCGs [9 0 R] /Category [/View] >>] " "")
+                      (t "/Usage << /Zoom << /min 10 >> >> "
+                          "/AS [<< /Event /View /OCGs [9 0 R] /Category [/Zoom] >>] " "")
+                      (t "/Usage << /Zoom << /min 1.5 >> >> "
+                          "/AS [<< /Event /View /OCGs [9 0 R] /Category [/Zoom] >>] "
+                          "/OpenAction [3 0 R /XYZ null null 1] ")
+                      (nil "/Usage << /Zoom << /min 1.5 >> >> "
+                           "/AS [<< /Event /View /OCGs [9 0 R] /Category [/Zoom] >>] "
+                           "/OpenAction [3 0 R /XYZ null null 2] ")
+                      (nil "/Usage << /Zoom << /min 1 >> >> "
+                           "/AS [<< /Event /View /OCGs [9 0 R] /Category [/Zoom] >>] " "/OpenAction [3 0 R /Fit] ")
+                      (nil "/Usage << /Zoom << /min 0.5 >> >> "
+                           "/AS [<< /Event /View /OCGs [9 0 R] /Category [/Zoom] >>] " "")
+                      (nil "" "" "")))
+        (destructuring-bind (hidden usage as opening) case
+          (let ((findings (pal-two-pages lower (concatenate 'string (pal-lines 350 700 12)
+                                                            "/OC /L1 BDC 0 g 90 664 70 40 re f EMC "
+                                                            "1 1 1 rg 95 669 60 30 re f ")
+                                         :catalogue (format nil "/OCProperties << /OCGs [9 0 R] /D << /ON [9 0 R] ~
+                                                                 ~a>> >> ~a" as opening)
+                                         :more (list (cons 9 (format nil "<< /Type /OCG /Name (Frame) ~a>>" usage))))))
+            (if hidden
+                (true (pal-finding findings :strong "white shape") "~a ~a" usage opening)
+                (true (pal-finding findings :look "ink frames the white") "~a ~a" usage opening)))))
+      ;; honest seals over an invoice's lines or beside a paragraph's: a ring of round dots, a dashed one or a
+      ;; solid one broken by a small white label, drawn on the white's edge or up to a point and a half out from
+      ;; it; a dotted diamond and triangle; the same rings and squares round a white over one short word alone
+      (let ((invoice (concatenate 'string "BT /F1 10 Tf 72 700 Td (Invoice 4013 for the repairs to the roof) Tj ET "
+                                  "BT /F1 10 Tf 72 686 Td (Total due: 1,250.00 by the end of March) Tj ET "))
+            (paragraph (with-output-to-string (out)
+                         (dotimes (k 6)
+                           (format out "BT /F1 10 Tf 40 ~d Td (Short line ~d) Tj ET " (- 720 (* 12 k)) k))))
+            (word "BT /F1 10 Tf 104 690 Td (KEA) Tj ET ")
+            (diamond "92 693 m 120 721 l 148 693 l 120 665 l h")
+            (triangle "90 670 m 150 670 l 120 722 l h"))
+        (dolist (case (list (list invoice 100 20 1.5 "[0 3] 0" 1 "") (list invoice 100 20 1.5 "[3 3] 0" 0 "")
+                            (list invoice 100 20 1.5 "[] 0" 0 "1 1 1 rg 117 691 6 4 re f")
+                            (list invoice 150 28 1.5 "[0 3] 0" 1 "") (list paragraph 100 28 0.5 "[0 3] 0" 1 "")
+                            (list paragraph 100 20 1 "[3 3] 0" 0 "") (list word 115 12 2 "[0 3] 0" 1 "")
+                            (list word 115 12 2 "[3 3] 0" 0 "")
+                            (list word 115 12 2 "[] 0" 0 "1 1 1 rg 126 690 6 6 re f")))
+          (destructuring-bind (lower x r out dash cap label) case
+            (true (pal-finding (pal-two-pages lower (format nil "0 G 1 w ~d J ~a d ~a S 1 1 1 rg ~a f ~a" cap dash
+                                                            (pal-disc x 693 (+ r out)) (pal-disc x 693 r) label))
+                               :look "ink frames the white")
+                  "~a ~a ~a ~a" x r out dash)))
+        (dolist (drawing (list (format nil "0 G 1 w 1 J [0 3] 0 d 91.5 693 m 120 721.5 l 148.5 693 l 120 664.5 l h S ~
+                                            1 1 1 rg ~a f" diamond)
+                               (format nil "0 G 1 w 1 J [0 3] 0 d 89.5 669.5 m 150.5 669.5 l 120 722.5 l h S ~
+                                            1 1 1 rg ~a f" triangle)))
+          (true (pal-finding (pal-two-pages invoice drawing) :look "ink frames the white") "~a" drawing))
+        (dolist (drawing '("0 G 1 w 1 J [0 3] 0 d 96 683 38 20 re S 1 1 1 rg 98 685 34 16 re f"
+                           "0 G 1 w 0 J [3 3] 0 d 96 683 38 20 re S 1 1 1 rg 98 685 34 16 re f"))
+          (true (pal-finding (pal-two-pages word drawing) :look "ink frames the white") "~a" drawing)))
+      ;; a white between rules above and below it, as tables are ruled, with no lines at its sides, the rules as
+      ;; wide as the white or running on across the table: no frame
+      (dolist (drawing (list (concatenate 'string "0 G 0.5 w 96 617.25 m 174 617.25 l S 96 596.75 m 174 596.75 l S "
+                                          "1 1 1 rg 96 597 78 20 re f")
+                             (concatenate 'string "0 G 0.5 w 72 617.25 m 540 617.25 l S 72 596.75 m 540 596.75 l S "
+                                          "1 1 1 rg 96 597 78 20 re f")
+                             (concatenate 'string "0 G 0.5 w 72 617.25 m 540 617.25 l S 72 596.75 m 540 596.75 l S "
+                                          "1 1 1 rg 96 597 40 20 re f")))
+        (true (pal-finding (pal-two-pages "BT /F1 12 Tf 100 600 Td (Total: 100) Tj ET" drawing)
+                           :strong "white shape")
+              "~a" drawing))
+      (dolist (rotate '(90 -270 180 270))
+        (true (pal-finding (over dotted :rotate rotate) :strong "white shape") "~a" rotate))
+      ;; with no program to draw the page, a white that may be a drawing's is worth a look, said so
+      (sb-int:encapsulate 'palimpsest::drawn-page 'pal-undrawn
+                          (lambda (function &rest arguments)
+                            (declare (ignore function arguments))
+                            (values nil "pdftoppm is not installed")))
+      (unwind-protect
+           (pal-has (palimpsest::finding-words (pal-finding (over logo) :look "white shape"))
+                    "could not be drawn to see whether ink frames it: pdftoppm is not installed")
+        (sb-int:unencapsulate 'palimpsest::drawn-page 'pal-undrawn)))
+    ;; a patch in the upper form beside ten small footer words, shown or not
+    (dolist (mode '(0 3))
+      (true (pal-finding (pal-two-pages (pal-lines 72 700 12) (concatenate 'string (pal-lines 300 30 10 4 mode) patch))
+                         :strong "covered by a white shape")
+            "~a" mode))
+    ;; a patch the page draws after both forms
+    (true (pal-finding (pal-two-pages (pal-lines 72 700 12) (pal-lines 300 30 10 4) :after patch)
+                       :strong "covered by a white shape"))
+    ;; a patch over a dark shape it hides wholly
+    (true (pal-finding (pal-two-pages (pal-lines 72 700 12) "0 g 100 670 60 30 re f 1 1 1 rg 100 670 60 30 re f")
+                       :strong "covered by a white shape"))))
+
+(define-test (palimpsest palimpsest-cover-of-figures-in-a-ruled-line)
+  ;; a white over the figures of a line alone, fitted to its height, its ends cut through the line: rules beside it,
+  ;; an underline or a table's rules above and below, frame nothing, and a left end within the line's word is bare
+  (let ((total "BT /F1 12 Tf 72 680 Td (Total: 100) Tj ET "))
+    (dolist (drawing (list "0 G 0.5 w 72 674.25 m 200 674.25 l S 1 1 1 rg 105 676 19 16 re f"
+                           "0 G 0.5 w 72 671.5 m 200 671.5 l S 72 693.5 m 200 693.5 l S 1 1 1 rg 105 673 19 19 re f"
+                           "0 G 0.5 w 72 672.5 m 200 672.5 l S 72 692.5 m 200 692.5 l S 1 1 1 rg 105 674 19 17 re f"
+                           "0 G 0.5 w 72 673.5 m 200 673.5 l S 72 692 m 200 692 l S 1 1 1 rg 105 675 19 15.5 re f"
+                           "0 G 0.5 w 72 674.5 m 200 674.5 l S 72 691.5 m 200 691.5 l S 1 1 1 rg 105 676 19 14 re f"
+                           (concatenate 'string "0 G 0.5 w 72 673.5 m 200 673.5 l S 72 692.5 m 200 692.5 l S "
+                                        "125.5 673.5 m 125.5 692.5 l S 1 1 1 rg 95 675 29 16 re f")))
+      (true (pal-finding (pal-two-pages total drawing) :strong "white shape") "~a" drawing))
+    ;; a white box in a dark frame stays worth a look, and so does one in a dotted or dashed square whose sides run
+    ;; past the line, or a white disc in a dotted ring over a line
+    (true (pal-finding (pal-two-pages total "0 G 0.5 w 103.5 673.5 22 19 re S 1 1 1 rg 105 675 19 16 re f")
+                       :look "ink frames the white"))
+    (let ((invoice (concatenate 'string "BT /F1 10 Tf 72 700 Td (Invoice 4013 for the repairs to the roof) Tj ET "
+                                "BT /F1 10 Tf 72 686 Td (Total due: 1,250.00 by the end of March) Tj ET ")))
+      (dolist (drawing (list "0 G 1 w 1 J [0 3] 0 d 118.5 678 23 23 re S 1 1 1 rg 120 679.5 20 20 re f"
+                             "0 G 1 w 0 J [3 3] 0 d 119 679 22 22 re S 1 1 1 rg 120 679.5 20 20 re f"
+                             (format nil "0 G 1 w 1 J [0 3] 0 d ~a S 1 1 1 rg ~a f"
+                                     (pal-disc 115 689.5 11.5) (pal-disc 115 689.5 10))))
+        (true (pal-finding (pal-two-pages invoice drawing) :look "ink frames the white") "~a" drawing)))))
+
+(defparameter *pal-total* "BT /F1 12 Tf 72 680 Td (Total: 100) Tj ET "
+  "An invoice's line, its figures from 105.4 to 125.4 points across.")
+
+(defparameter *pal-total-by-character*
+  (with-output-to-string (out)
+    (let ((x 72))
+      (loop for c across "Total: 100"
+            for w in '(0.611 0.556 0.278 0.556 0.222 0.278 0.278 0.556 0.556 0.556)
+            do (format out "BT /F1 12 Tf ~,3f 680 Td (~a) Tj ET " x c) (incf x (* 12 w)))))
+  "The line of *PAL-TOTAL*, set a character to a run.")
+
+(defun pal-ringed (shape x size pattern cap width)
+  "A white SHAPE, :disc or :square, SIZE points across about X over the line of *PAL-TOTAL*, in a black outline WIDTH
+wide drawn just outside it with the line cap CAP, dashed by PATTERN."
+  (let* ((half (/ size 2)) (out (+ half (/ width 2))))
+    (flet ((path (r)
+             (if (eq shape :disc)
+                 (pal-disc x 684.3 r)
+                 (format nil "~,2f ~,2f ~,2f ~,2f re" (- x r) (- 684.3 r) (* 2 r) (* 2 r)))))
+      (format nil "0 G ~a w ~d J ~a d ~a S 1 1 1 rg ~a f" width cap pattern (path out) (path half)))))
+
+;; a white of a seal or stamp 8 to 16 points across laid over an invoice's figures lies within the line's own box;
+;; its ring above and below the figures is told by the rows the line's ink fills
+(define-test (palimpsest palimpsest-cover-by-a-small-seal-over-figures)
+  (let* ((total *pal-total*)
+         (by-character *pal-total-by-character*)
+         (dashes '(("[0 3] 0" 1 1) ("[1 2] 0" 0 1) ("[3 3] 0" 0 1) ("[2 2] 0" 0 0.5))))
+    (flet ((disc (x size dash) (apply #'pal-ringed :disc x size dash))
+           (square (x size dash) (apply #'pal-ringed :square x size dash)))
+      ;; dotted and dashed rings and squares over the figures and over their end, the line set whole or a character
+      ;; to a run
+      (dolist (dash dashes)
+        (dolist (size '(12 16))
+          (dolist (drawing (list (disc 115.4 size dash) (square 115.4 size dash) (disc 125.4 size dash)
+                                 (square 125.4 size dash)))
+            (true (pal-finding (pal-two-pages total drawing) :look "ink frames the white") "~a" drawing)))
+        (dolist (drawing (list (disc 115.4 8 dash) (square 115.4 8 dash) (disc 115.4 12 dash)))
+          (true (pal-finding (pal-two-pages by-character drawing) :look "ink frames the white") "~a" drawing)))
+      ;; the same whites with no ring, or between rules above and below, stay strong
+      (dolist (drawing (list "1 1 1 rg 109.4 678.3 12 12 re f" (format nil "1 1 1 rg ~a f" (pal-disc 115.4 684.3 6))
+                             (concatenate 'string "0 G 0.5 w 72 677.55 m 200 677.55 l S 72 691.05 m 200 691.05 l S "
+                                          "1 1 1 rg 109.4 678.3 12 12 re f")))
+        (dolist (lower (list total by-character))
+          (true (pal-finding (pal-two-pages lower drawing) :strong "white shape") "~a" drawing))))))
+
+;; a white fitted to the figures it wipes: ink on one, two or three sides of it is no frame, nor are new figures set
+;; on it, as text or drawn as shapes
+(define-test (palimpsest palimpsest-cover-fitted-to-its-figures)
+  (let ((lower "BT /F1 10 Tf 72 680 Td (Amount due: 4,310.75) Tj ET ")
+        (white "1 1 1 rg 128.914 679.78 40.937 7.72 re f "))
+    (dolist (ink (list "0 G 0.5 w 72 678 m 400 678 l S 72 689 m 400 689 l S " "0 G 0.5 w 72 678.4 m 400 678.4 l S "
+                       "0 G 0.25 w 135 689 m 160 689 l S "
+                       (concatenate 'string "0 g 131 688.8 0.5 0.5 re f 138 688.8 0.5 0.5 re f "
+                                    "145 688.8 0.5 0.5 re f 152 688.8 0.5 0.5 re f ")
+                       "0 G 0.5 w 72 679.73 m 400 679.73 l S 72 687.55 m 400 687.55 l S "
+                       "0 G 0.5 w 128.4 679 m 170.4 679 l 170.4 688.2 l 128.4 688.2 l S "))
+      (dolist (new (list "" "0 g BT /F1 10 Tf 123.9 680 Td (14,310.75) Tj ET "
+                         (format nil "0 g ~{~,2f 680 4 7 re ~,2f 681 2.2 5 re f* ~}"
+                                 (loop for k below 7 collect (+ 129.6 (* 5.6 k)) collect (+ 130.5 (* 5.6 k))))))
+        (true (pal-finding (pal-two-pages lower (concatenate 'string ink white new)) :strong "white shape")
+              "~a ~a" ink new)))
+    ;; ink on all four sides is
+    (true (pal-finding (pal-two-pages lower (concatenate 'string white "0 G 0.5 w 128.4 679 42 9.2 re S "))
+                       :look "ink frames the white"))))
+
+;; a frame a little way out from its white, solid or broken, is a frame; ink as far out on one to three sides is none
+(define-test (palimpsest palimpsest-cover-framed-a-little-way-out)
+  (let ((lower "BT /F1 10 Tf 72 680 Td (Amount due: 4,310.75) Tj ET ")
+        (white "1 1 1 rg 128.9 678 41 10 re f "))
+    (dolist (gap '(2.2 3.5 5))
+      (let ((left (- 128.65 gap)) (right (+ 170.15 gap)) (low (- 677.75 gap)) (high (+ 688.25 gap)))
+        (flet ((line (x0 y0 x1 y1) (format nil "~,2f ~,2f m ~,2f ~,2f l S " x0 y0 x1 y1))
+               (found (pen lines strength words)
+                 (true (pal-finding (pal-two-pages lower (format nil "q 0 G 0.5 w ~a ~{~a~}Q ~a" pen lines white))
+                                    strength words)
+                       "~a ~a ~a" gap pen lines)))
+          (let ((above (line 72 high 400 high)) (below (line 72 low 400 low))
+                (next (line 72 (+ high 0.8) 400 (+ high 0.8))) (column (line left 650 left 720)))
+            (dolist (pen '("" "[3 3] 0 d" "1 w 1 J [0 3] 0 d"))
+              (found pen (list (format nil "~,2f ~,2f ~,2f ~,2f re S " left low (- right left) (- high low)))
+                     :look "ink frames the white"))
+            (dolist (lines (list (list above below) (list above below column) (list above below next)
+                                 (list below column)
+                                 (list (line left high right high) (line left low left high)
+                                       (line right low right high))))
+              (found "" lines :strong "white shape"))))))))
+
+;; a strong white with ink along some of its sides says that an honest drawing can look so; one with none does not
+(define-test (palimpsest palimpsest-cover-inked-on-some-sides-says-so)
+  (let ((lower "BT /F1 12 Tf 72 680 Td (Total: 100) Tj ET ") (words "an honest drawing (a flag"))
+    (dolist (upper (list "0.8 0 0 rg 95 694 60 12 re f 1 1 1 rg 95 676 60 18 re f 0 0.2 0.6 rg 95 664 60 12 re f"
+                         "0.6 g 98 672 60 20 re f 1 1 1 rg 95 675 60 20 re f"
+                         "0 G 0.5 w 72 673 m 400 673 l S 1 1 1 rg 104 677 26 13 re f"))
+      (true (pal-finding (pal-two-pages lower upper) :strong words) "~a" upper))
+    (let ((findings (pal-two-pages lower "1 1 1 rg 104 677 26 13 re f 0 g 131 700 0.5 0.5 re f")))
+      (true (pal-finding findings :strong "white shape"))
+      (false (pal-finding findings nil words)))
+    (false (pal-finding (pal-two-pages lower "0 G 1 w 103 676 28 15 re S 1 1 1 rg 104 677 26 13 re f") nil words))))
+
+;; a small white over one figure, the new one drawn as shapes on it: the figure is no frame, a frame round the white is
+(define-test (palimpsest palimpsest-cover-small-with-a-drawn-figure)
+  (dolist (size '(3.5 5 7 8 9))
+    (let* ((lower (format nil "BT /F1 ~a Tf 72 680 Td (4,310.75) Tj ET " size))
+           (high (* 0.7 size)) (bar (* 0.1 size)) (left (+ 72 (* 0.04 size)))
+           (box (format nil "~,3f ~,3f ~,3f ~,3f re "
+                        (- 72 (* 0.02 size)) (- 680 bar) (* 0.596 size) (* 0.9 size)))
+           (white (format nil "1 1 1 rg ~af " box))
+           (zero (format nil "0 g ~,3f 680 ~,3f ~,3f re ~,3f ~,3f ~,3f ~,3f re f* " left (* 0.48 size) high
+                         (+ left bar) (+ 680 bar) (- (* 0.48 size) (* 2 bar)) (- high (* 2 bar))))
+           (one (format nil "0 g ~,3f 680 ~,3f ~,3f re f " (+ left (* 0.34 size)) bar high))
+           (rules (format nil "0 G 0.5 w ~{60 ~,2f m 200 ~:*~,2f l S ~}"
+                          (list (- 678.5 bar) (+ 681.5 (* 0.8 size))))))
+      (flet ((found (strength words &rest parts)
+               (true (pal-finding (pal-two-pages lower (format nil "~{~a~}" parts)) strength words)
+                     "~a ~a" size parts)))
+        (dolist (figure (list zero one))
+          (found :strong "white shape" white figure)
+          (found :strong "white shape" rules white figure))
+        (found :look "ink frames the white" white "0 G 0.5 w " box "S")))))
+
+;; ink beside one side of a white narrower than its reach lines that side alone
+(define-test (palimpsest palimpsest-cover-narrow-inked-at-one-side)
+  (let ((lower "BT /F1 8 Tf 72 680 Td (4,310.75) Tj ET ") (white "1 1 1 rg 71.9 678.5 4.7 9 re f "))
+    (true (pal-finding (pal-two-pages lower (concatenate 'string "0 G 0.5 w 60 677 m 200 677 l S "
+                                                         "60 689 m 200 689 l S 71.6 660 m 71.6 700 l S " white))
+                       :strong "white shape"))
+    (true (pal-finding (pal-two-pages lower (concatenate 'string "0 G 0.5 w 70.5 677 7.5 12 re S " white))
+                       :look "ink frames the white"))))
+
+;; a dot, or a stroke through it, at each end of a white between two rules lines too little of its short sides
+(define-test (palimpsest palimpsest-cover-between-rules-with-ink-at-its-ends)
+  (dolist (high '(8 9 10.5))
+    (let ((middle (+ 678.5 (/ high 2))))
+      (dolist (ink (list (format nil "0 g 125 ~,2f 0.5 0.5 re f 172 ~:*~,2f 0.5 0.5 re f" middle)
+                         (format nil "1 w 120 ~,2f m 180 ~:*~,2f l S" middle)))
+        (true (pal-finding (pal-two-pages "BT /F1 10 Tf 72 680 Td (Amount due: 4,310.75) Tj ET "
+                                          (format nil "0 G 0.5 w 72 676.5 m 400 676.5 l S 72 ~,2f m 400 ~:*~,2f l S ~
+                                                       1 1 1 rg 128 678.5 42 ~a re f ~a"
+                                                  (+ 680.5 high) high ink))
+                           :strong "white shape")
+              "~a ~a" high ink)))))
+
+;; a white laid on by a stream of its own after the page's is no drawing's, in a cell lined on all four sides or not:
+;; programs that add to a page do so; lines the white's own stream draws round it frame it
+(define-test (palimpsest palimpsest-cover-laid-on-by-a-stream-of-its-own)
+  (flet ((findings (lines)
+           (pal-two-pages (format nil "BT /F1 12 Tf 72 680 Td (Total: 100) Tj ET 0 G 0.5 w ~a" lines)
+                          "1 1 1 rg 104 677 26 13 re f" :forms :streams)))
+    (true (pal-finding (findings "103 676 28 15 re S") :strong "white shape"))
+    (true (pal-finding (pal-two-pages "BT /F1 12 Tf 72 680 Td (Total: 100) Tj ET"
+                                      "1 1 1 rg 104 677 26 13 re f 0 G 0.5 w 103 676 28 15 re S" :forms :streams)
+                       :look "ink frames the white"))
+    (true (pal-finding (findings "72 676 m 400 676 l S 72 691 m 400 691 l S") :strong "white shape"))))
+
+;; text painted with a pattern is left out of the drawing as other text is
+(define-test (palimpsest palimpsest-cover-over-text-painted-with-a-pattern)
+  (let ((text (format nil "/Pattern cs /P1 scn ~{BT /F1 10 Tf 72 ~a Td (seven days, quoting the reference at the head ~
+                           of this letter) Tj ET ~}"
+                      '(716 704 692 680 668 656))))
+    (true (pal-finding (pal-two-pages text "1 1 1 rg 200 678 60 9.5 re f 0 G 0.5 w 190 677.4 m 330 677.4 l S"
+                                      :forms nil
+                                      :resources (format nil "/Pattern << /P1 << /PatternType 2 /Shading << ~
+                                                  /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 600 0] ~
+                                                  /Extend [true true] /Function << /FunctionType 2 /Domain [0 1] ~
+                                                  /C0 [0 0 0] /C1 [0 0 0.6] /N 1 >> >> >> >>"))
+                       :strong "white shape"))))
+
+;; the text round a white hides none of its frame, however close its lines
+(define-test (palimpsest palimpsest-cover-framed-over-a-dense-paragraph)
+  (dolist (lead '(11.5 12 14))
+    (let ((lower (with-output-to-string (out)
+                   (dotimes (k 8)
+                     (format out "BT /F1 10 Tf 72 ~,2f Td (seven days, quoting the reference at the head of this letter) Tj ET "
+                             (- 716 (* lead k))))))
+          (white (format nil "1 1 1 rg ~a f" (pal-disc 250 670 25))))
+      (dolist (drawing (list "0 G 1 w [3 3] 0 d 200 650 120 40 re S 1 1 1 rg 200.5 650.5 119 39 re f"
+                             (format nil "0.7 0 0 RG 1.5 w 1 J [0 3] 0 d ~a S ~a" (pal-disc 250 670 26) white)
+                             (format nil "0.7 0 0 RG 1.5 w [4 3] 0 d ~a S ~a 0.7 0 0 rg BT /F1 12 Tf 236 666 Td (PAID) Tj ET"
+                                     (pal-disc 250 670 26) white)
+                             (format nil "0 0 1 RG 1.5 w ~a S 1 w 1 J [0 2.5] 0 d ~a S ~a" (pal-disc 250 670 32)
+                                     (pal-disc 250 670 26) white)
+                             ;; a dashed line within the white's own edge
+                             "1 1 1 rg 200 650 120 40 re f 0 G 1 w [3 3] 0 d 201.5 651.5 117 37 re S"))
+        (true (pal-finding (pal-two-pages lower drawing) :look "ink frames the white") "~a ~a" lead drawing))
+      ;; a patch there with a line under it stays strong
+      (let ((y (- 714 (* 3 lead))))
+        (true (pal-finding (pal-two-pages lower (format nil "0 G 0.5 w 190 ~,2f m 330 ~,2f l S 1 1 1 rg 200 ~,2f 60 10 re f"
+                                                        (- y 1) (- y 1) y))
+                           :strong "white shape")
+              "~a" lead)))))
+
+;; the page is drawn without the text near a white, by whatever operators it is shown, and all else stays in place
+(define-test (palimpsest palimpsest-cover-judged-without-text)
+  (let ((box "0 G 1 w [3 3] 0 d 104 660 40 40 re S 1 1 1 rg 104.5 660.5 39 39 re f")
+        (rules "0 G 0.5 w 72 659.5 m 400 659.5 l S 72 700.5 m 400 700.5 l S 1 1 1 rg 104.5 660.5 39 39 re f")
+        (words "Text of the page set in a line here"))
+    (dolist (lower (list (format nil "BT /F1 10 Tf 11 TL 72 706 Td ~v@{(~a) ' ~:*~}ET" 5 words)
+                         (format nil "BT /F1 10 Tf 11 TL 72 706 Td ~v@{0 0 (~a) \" ~:*~}ET" 5 words)
+                         (format nil "BT /F1 10 Tf 11 TL 72 695 Td ~v@{[(~a) -20 (more)] TJ T* ~:*~}ET" 5 words)
+                         (format nil "BT 2 Tr 0.2 w /F1 10 Tf 11 TL 72 695 Td ~v@{(~a) Tj T* ~:*~}ET" 5 words)
+                         (format nil "BT 1 Tr 0.2 w /F1 10 Tf 11 TL 72 695 Td ~v@{(~a) Tj T* ~:*~}ET 0 Tr" 5 words)))
+      (dolist (forms '(t nil))
+        (true (pal-finding (pal-two-pages lower box :forms forms) :look "ink frames the white") "~a ~a" lower forms)
+        (true (pal-finding (pal-two-pages lower rules :forms forms) :strong "white shape") "~a ~a" lower forms))))
+  ;; a seal the page's edge cuts is framed where it lies on the page
+  (true (pal-finding (pal-two-pages *pal-total* (pal-ringed :disc 115.4 40 "[] 0" 0 1) :media "0 0 126 792")
+                     :look "ink frames the white")))
+
+;; a page set a letter to a run costs no more to judge for each letter on it
+(define-test (palimpsest palimpsest-cover-over-letters-set-apart-quickly)
+  (let ((lower (with-output-to-string (out)
+                 (dotimes (row 6)
+                   (dotimes (k 90)
+                     (format out "BT /F1 7 Tf ~,1f ~d Td (~a) Tj ET " (+ 50 (* 5.5 k)) (- 740 (* 12 row))
+                             (code-char (+ 97 (mod (+ row k) 26))))))))
+        (start (get-internal-real-time)))
+    (true (pal-finding (pal-two-pages lower "0 G 0.5 w 59.8 670 480.4 80.4 re S 1 1 1 rg 60 670.2 480 80 re f")
+                       :look "ink frames the white"))
+    (true (< (- (get-internal-real-time) start) (* 10 internal-time-units-per-second)))))
+
+(define-test (palimpsest palimpsest-cover-ringed-by-fine-dots)
+  ;; a ring or square of round dots half a point across is ink a reader sees, though at four pixels a point each is
+  ;; one dark pixel: worth a look, small and large, the line set whole or a character to a run
+  (dolist (shape '(:disc :square))
+    (dolist (size '(12 16 30 60))
+      (dolist (x '(115.4 125.4))
+        (true (pal-finding (pal-two-pages *pal-total* (pal-ringed shape x size "[0 3] 0" 1 0.5))
+                           :look "ink frames the white")
+              "~a ~a ~a" shape size x)))
+    (dolist (size '(8 12 24))
+      (true (pal-finding (pal-two-pages *pal-total-by-character* (pal-ringed shape 115.4 size "[0 3] 0" 1 0.5))
+                         :look "ink frames the white")
+            "~a ~a" shape size))
+    ;; drawn as finely, ink no reader sees still frames nothing: finer dots, a hairline, a line of a twentieth of a
+    ;; point
+    (dolist (size '(12 30))
+      (dolist (line '(("[0 3] 0" 1 0.2) ("[0 1] 0" 1 0.2) ("[] 0" 0 0) ("[] 0" 0 0.05)))
+        (true (pal-finding (pal-two-pages *pal-total* (apply #'pal-ringed shape 115.4 size line))
+                           :strong "white shape")
+              "~a ~a ~a" shape size line))))
+  ;; nor does ink on some sides alone: a dot beside a patch, rules above and below, solid or dotted, an underline and
+  ;; three sides of four
+  (dolist (drawing '("1 1 1 rg 104 677 24 14 re f 0 g 129 684 1 1 re f"
+                     "0 G 0.5 w 72 676 m 540 676 l S 72 692 m 540 692 l S 1 1 1 rg 104 677 24 14 re f"
+                     "0 G 0.5 w 1 J [0 3] 0 d 72 676 m 540 676 l S 72 692 m 540 692 l S 1 1 1 rg 104 677 24 14 re f"
+                     "0 G 0.5 w 72 677 m 200 677 l S 1 1 1 rg 104 677.8 24 12 re f"
+                     "0 G 0.5 w 1 J [0 3] 0 d 104 677 m 128 677 l 128 691 l 104 691 l S 1 1 1 rg 104.3 677.3 23 13 re f"
+                     "0 G 0.5 w 104 677 m 128 677 l 128 691 l 104 691 l S 1 1 1 rg 104.3 677.3 23.4 13.4 re f"))
+    (true (pal-finding (pal-two-pages *pal-total* drawing) :strong "white shape") "~a" drawing)))
+
+;; the dots of a small square stand where they happen to fall: those beside the figures it crosses may touch them, and
+;; what is clear of the figures be shorter than from one dot to the next; it is a square all the same
+(define-test (palimpsest palimpsest-cover-dotted-square-over-figures)
+  (dolist (lower (list *pal-total* *pal-total-by-character*))
+    (dolist (line '(("[0 2.5] 0" 1 0.5) ("[0 4] 0" 1 0.5) ("[0 5] 0" 1 0.5) ("[0 3] 0" 1 1) ("[0 3.5] 0" 1 1)
+                    ("[0 4] 0" 1 1.5) ("[0 5] 0" 1 1.5)))
+      (dolist (x '(115.4 115.506 115.612))
+        (let ((drawing (apply #'pal-ringed :square x 12 line)))
+          (true (pal-finding (pal-two-pages lower drawing) :look "ink frames the white") "~a" drawing))))))
+
+;; rules a white touches run on past its corners and are no ink at its bare sides; a frame touching it is
+(define-test (palimpsest palimpsest-cover-touching-its-rules)
+  (let ((white "1 1 1 rg 104 677 24 14 re f"))
+    (dolist (lower (list *pal-total* *pal-total-by-character*))
+      (dolist (width '(0.3 0.5 1 2))
+        (dolist (ends '((72 540) (104 128)))
+          (let ((drawing (format nil "0 G ~a w~:{ ~a ~,3f m ~a ~,3f l S~} ~a" width
+                                 (loop with (left right) = ends
+                                       for y in (list (- 677 (/ width 2)) (+ 691 (/ width 2)))
+                                       collect (list left y right y))
+                                 white)))
+            (true (pal-finding (pal-two-pages lower drawing) :strong "white shape") "~a" drawing))))
+      (dolist (width '(0.5 1 2))
+        (let ((drawing (format nil "0 G ~a w ~,3f ~,3f ~,3f ~,3f re S ~a" width (- 104 (/ width 2)) (- 677 (/ width 2))
+                               (+ 24 width) (+ 14 width) white)))
+          (true (pal-finding (pal-two-pages lower drawing) :look "ink frames the white") "~a" drawing))))))
+
+;; a frame of a thin line is ink wherever it falls on the pixels, from a quarter of a point wide
+(define-test (palimpsest palimpsest-cover-framed-by-a-thin-line)
+  (dolist (shape '(:disc :square))
+    (dolist (width '(0.25 0.3 0.35))
+      (dolist (x '(115.4 115.453 115.506 115.559 115.612))
+        (let ((drawing (pal-ringed shape x 24 "[] 0" 0 width)))
+          (true (pal-finding (pal-two-pages *pal-total* drawing) :look "ink frames the white") "~a" drawing))))))
+
+(define-test (palimpsest palimpsest-cover-drawn-again-finely)
+  ;; a white is drawn again closer only before it is called strong; when that drawing fails it is worth a look, the
+  ;; finding saying why; the whites of one page share the drawings, which end together in time
+  (let ((patch "1 1 1 rg 104 677 24 14 re f 0 g 129 684 1 1 re f ") (drawn '()) (finely nil))
+    (sb-int:encapsulate 'palimpsest::drawn-page 'pal-finely
+                        (lambda (function pdf revision page &rest keys)
+                          (let ((resolution (getf keys :resolution)))
+                            (push resolution drawn)
+                            (if (and finely (= resolution palimpsest::*page-drawn-finely*))
+                                (funcall finely (lambda () (apply function pdf revision page keys)))
+                                (apply function pdf revision page keys)))))
+    (flet ((findings (drawing &optional (lower *pal-total*))
+             (setf drawn '())
+             (pal-two-pages lower drawing))
+           (whites (findings strength)
+             (count-if (lambda (f) (and (eq (palimpsest::finding-strength f) strength)
+                                        (search "white shape" (palimpsest::finding-words f))))
+                       findings)))
+      (unwind-protect
+           (progn
+             ;; a seal's ring seen at once, and a patch with nothing beside it, need no second drawing
+             (true (pal-finding (findings (pal-ringed :disc 115.4 16 "[] 0" 0 1)) :look "ink frames the white"))
+             (is equal '(288) drawn)
+             (true (pal-finding (findings "1 1 1 rg 104 677 24 14 re f") :strong "white shape"))
+             (is equal '() drawn)
+             (true (pal-finding (findings patch) :strong "white shape"))
+             (is equal '(576 288) drawn)
+             ;; many patches down a page share the parts drawn
+             (let ((lower (pal-lines 72 750 37))
+                   (patches (with-output-to-string (out)
+                              (dotimes (k 37)
+                                (let ((y (- 747 (* 20 k))))
+                                  (format out "1 1 1 rg 92 ~d 14 15 re f 0 g 107 ~d 1 1 re f " y y))))))
+               (is = 37 (whites (findings patches lower) :strong))
+               (true (<= (length drawn) 8) "~d drawings" (length drawn)))
+             ;; the second drawing fails
+             (setf finely (lambda (draw) (declare (ignore draw)) (values nil "pdftoppm gave no picture")))
+             (let ((findings (findings patch)))
+               (is = 0 (whites findings :strong))
+               (pal-has (palimpsest::finding-words (pal-finding findings :look "white shape"))
+                        (concatenate 'string "could not be drawn to see whether ink frames it: at 576 pixels an "
+                                     "inch, as fine dots need, pdftoppm gave no picture")))
+             ;; its parts take longer together than a page may: what is drawn is judged, the rest worth a look
+             (setf finely (lambda (draw) (sleep 1.1) (funcall draw)))
+             (let* ((tuatara-user:*palimpsest-draw-seconds* 1)
+                    (findings (findings (concatenate 'string patch "1 1 1 rg 104 77 24 14 re f 0 g 129 84 1 1 re f ")
+                                        (concatenate 'string *pal-total* "BT /F1 12 Tf 72 80 Td (Total: 100) Tj ET "))))
+               (is = 1 (whites findings :strong))
+               (pal-has (palimpsest::finding-words (pal-finding findings :look "white shape"))
+                        "its parts were not all drawn within 1 second")))
+        (sb-int:unencapsulate 'palimpsest::drawn-page 'pal-finely)))))
+
+(define-test (palimpsest palimpsest-cover-of-a-form-field-on-its-line)
+  ;; a form flattened into its page: a white box on its line to write on over the field's grey hint is worth a look,
+  ;; as the same box drawn whole is; over black text, or on a line under half of it, it is a strong sign
+  (let ((hint "0.6 g BT /F1 9 Tf 102 682 Td (Your name) Tj ET ")
+        (underlined "1 1 1 rg 100 678 120 16 re f 0 G 0.5 w 100 677.75 m 220 677.75 l S"))
+    (dolist (drawing (list underlined "1 1 1 rg 100 678 120 16 re f 0 G 0.5 w 100 676 m 220 676 l S"))
+      (true (pal-finding (pal-two-pages hint drawing) :look "a form field: a white box on a line to write on")
+            "~a" drawing))
+    (true (pal-finding (pal-two-pages hint "1 1 1 rg 100 678 120 16 re f 0 G 0.5 w 100 678 120 16 re S")
+                       :look "white shape"))
+    (dolist (case (list (list "0 g BT /F1 9 Tf 102 682 Td (Your name) Tj ET " underlined)
+                        (list hint "1 1 1 rg 100 678 120 16 re f 0 G 0.5 w 100 677.75 m 150 677.75 l S")
+                        (list hint "1 1 1 rg 100 678 120 16 re f 0 g 300 300 1 1 re f")
+                        (list "0.6 g BT /F1 9 Tf 102 682 Td (Your name here please) Tj ET "
+                              "1 1 1 rg 100 678 40 16 re f 0 G 0.5 w 100 677.75 m 140 677.75 l S")))
+      (true (pal-finding (apply #'pal-two-pages case) :strong "white shape") "~a" case))))
+
+(define-test (palimpsest palimpsest-page-slow-to-draw)
+  (let* ((patch "1 1 1 rg 100 670 60 30 re f 0 g 161 684 1 1 re f ")
+         (logo (format nil "0 g ~a f 1 1 1 rg ~a f" (pal-disc 110 684 20) (pal-disc 110 684 12)))
+         (told '()) (delay 0)
+         (tuatara-user:*palimpsest-slow-page-seconds* 1)
+         (tuatara-user:*palimpsest-draw-seconds* 4))
+    (flet ((pages (first)
+             ;; FIRST over text on page 1, a white patch beside a dot over text on page 2
+             (nth-value 2 (pal-read
+                           (pal-save #() (list* '(1 . "<< /Type /Catalog /Pages 2 0 R >>")
+                                                '(2 . "<< /Type /Pages /Kids [3 0 R 10 0 R] /Count 2 >>")
+                                                '(5 . "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+                                                (loop for (page contents drawing) in (list (list 3 4 first)
+                                                                                           (list 10 11 patch))
+                                                      append (list (cons page (format nil "<< /Type /Page /Parent 2 0 ~
+                                                                                           R /MediaBox [0 0 612 792] ~
+                                                                                           /Resources << /Font << /F1 ~
+                                                                                           5 0 R >> >> /Contents ~d ~
+                                                                                           0 R >>"
+                                                                                      contents))
+                                                                   (list contents :stream ""
+                                                                         (concatenate 'string (pal-lines 72 700 9)
+                                                                                      drawing))))))))))
+      ;; page 1 is drawn by a stand-in that waits DELAY seconds before drawing
+      (sb-int:encapsulate 'palimpsest::sandbox-run 'pal-slow
+                          (lambda (function program arguments &rest keys)
+                            (if (and (equal program "pdftoppm") (member "-r" arguments :test #'equal)
+                                     (equal (second (member "-f" arguments :test #'equal)) "1"))
+                                (apply function "sh"
+                                       (list* "-c" (format nil "sleep ~d; exec pdftoppm \"$@\"" delay) "sh" arguments)
+                                       keys)
+                                (apply function program arguments keys))))
+      (unwind-protect
+           (let ((palimpsest::*shut-in-progress* (lambda (value) (push value told))))
+             ;; told slow, and skipped once asked: worth a look, saying so; page 2 is still judged
+             (setf delay 30)
+             (with-test-directory (dir)
+               (let ((palimpsest::*skips-directory* (tuatara.io:native dir)))
+                 (tuatara.io:write-new-file (palimpsest::skip-file palimpsest::*skips-directory* 1) "")
+                 (let ((findings (pages logo)))
+                   (true (search "skipped while slow to draw"
+                                 (palimpsest::finding-words (pal-finding findings :look "white shape"))))
+                   (true (pal-finding findings :strong "white shape")))))
+             ;; told slow, not skipped, and drawn in time: the picture's verdict
+             (setf delay 2 told '())
+             (let ((findings (pages patch)))
+               (is equal '("slow page" 1 2) (first told))
+               (is = 2 (count-if (lambda (f) (and (eq (palimpsest::finding-strength f) :strong)
+                                                  (search "white shape" (palimpsest::finding-words f))))
+                                 findings)))
+             ;; not drawn within the limit: worth a look, saying so; page 2 is still judged
+             (setf delay 30 told '())
+             (let ((findings (pages logo)))
+               (true (search "did not draw it within 4 seconds"
+                             (palimpsest::finding-words (pal-finding findings :look "white shape"))))
+               (true (pal-finding findings :strong "white shape")))
+             (is string= "two minutes" (palimpsest::duration-words 120)))
+        (sb-int:unencapsulate 'palimpsest::sandbox-run 'pal-slow)))))
+
+(define-test (palimpsest palimpsest-slow-page-told-by-the-work)
+  ;; what the work shut in tells of a slow page is taken only as a page within its pages, one page kept at a time, told
+  ;; a bounded number of times, the file named as the job has it; anything else is let go
+  (let ((job (palimpsest::make-palimpsest-job nil "/nonexistent/a.pdf" "/nonexistent/")) (told '()))
+    (sb-int:encapsulate 'palimpsest::notify 'pal-told
+                        (lambda (function title words &rest keys)
+                          (declare (ignore function title keys))
+                          (push words told)))
+    (unwind-protect
+         (flet ((slow () (car (palimpsest::palimpsest-job-slow job))))
+           (dolist (value (list "slow page" '() '(1 2 3) '("slow page") '("slow page" 1) '("slow page" 0 2)
+                                '("slow page" 3 2) '("slow page" 1.0 2) '("slow page" "1" 2) '("slow page" -1 2)
+                                '("slow page" 1 2 "../x") '("slow page" 1 . 2) (list "slow page" 1 (expt 10 30))
+                                '("slow page" ("1") 2) '("Reading" "x") 7))
+             (finish (palimpsest::take-progress job value))
+             (false (slow) "~s" value))
+           (is string= "Reading the PDF" (palimpsest::palimpsest-job-phase job))
+           (false told)
+           (palimpsest::take-progress job '("slow page" 2 3))
+           (palimpsest::take-progress job '("Comparing" 0.5))
+           (is eql 2 (slow))
+           (is string= "Comparing" (palimpsest::palimpsest-job-phase job))
+           (is = 1 (length told))
+           (pal-has (first told) "Page 2 of a.pdf: M-x palimpsest-skip-slow-page")
+           (dotimes (k 200)
+             (palimpsest::take-progress job (list "slow page" (1+ (mod k 3)) 3)))
+           (is = palimpsest::*slow-pages-told-most* (length told)))
+      (sb-int:unencapsulate 'palimpsest::notify 'pal-told))))
+
+(define-test (palimpsest palimpsest-skip-a-slow-page-shut-in)
+  ;; two files, a page of each slow to draw, examined as M-x palimpsest does, each shut in in a process of its own: both
+  ;; are told; the one chosen alone is skipped; the other is drawn for the seconds set, which its process is given
+  (with-test-directory (dir)
+    (let* ((slow (pal-one-page
+                  (with-output-to-string (out)
+                    (format out "~a 1 1 1 rg 104 677 24 14 re f 0 g 129 684 1 1 re f " *pal-total*)
+                    (dotimes (k 3000)
+                      (format out "q 0.~d g ~d ~d 500 600 re W n BT /F1 300 Tf ~d 100 Td (WWWW) Tj ET Q~%"
+                              (1+ (mod k 8)) (mod k 50) (mod k 40) (mod k 30))))))
+           (paths (loop for name in '("a.pdf" "b.pdf")
+                        collect (tuatara.io:write-new-file (tuatara.io:native (merge-pathnames name dir)) slow)))
+           (set '((palimpsest::*palimpsest-shut-in* t) (tuatara-user:*palimpsest-slow-page-seconds* 1)
+                  (tuatara-user:*palimpsest-draw-seconds* 8)))
+           (kept (loop for (name) in set collect (sb-ext:symbol-global-value name)))
+           (told '()) (asked nil) (buffers '())
+           (tuatara.command:*editor* (nth-value 1 (run-keys "" :text ""))))
+      (flet ((job (buffer) (first (tuatara:jobs-of buffer)))
+             (wait-for (test)
+               (loop repeat 600 until (funcall test) do (sleep 1/10) finally (return (funcall test))))
+             (shown (job) (pal-shown-text (palimpsest::analysis-shown (palimpsest::palimpsest-job-analysis job)))))
+        (sb-int:encapsulate 'palimpsest::notify 'pal-told
+                            (lambda (function title words &rest keys)
+                              (declare (ignore function title keys))
+                              (push words told)))
+        (sb-int:encapsulate 'palimpsest::completing-read-value 'pal-chosen
+                            (lambda (function prompt candidates &rest keys)
+                              (declare (ignore function keys))
+                              (setf asked (cons prompt (mapcar #'tuatara.command:candidate-string candidates)))
+                              (tuatara.command:candidate-value
+                               (find "page 1 of b.pdf" candidates :key #'tuatara.command:candidate-string
+                                                                  :test #'string=))))
+        (unwind-protect
+             (progn
+               (loop for (name value) in set do (setf (sb-ext:symbol-global-value name) value))
+               (setf buffers (mapcar #'palimpsest::palimpsest-buffer paths))
+               (let* ((jobs (mapcar #'job buffers))
+                      (directories (mapcar #'palimpsest::palimpsest-job-directory jobs)))
+                 (wait-for (lambda () (or (<= 2 (length told)) (notany #'tuatara:job-running-p jobs))))
+                 (is = 2 (length told))
+                 (is equal '("b.pdf" 1) (palimpsest::skip-slow-drawing))
+                 (is equal '("Skip drawing: " "page 1 of b.pdf" "page 1 of a.pdf") asked)
+                 (is equal '(nil :regular)
+                     (loop for directory in directories
+                           collect (tuatara.io:path-kind (tuatara.io:path-join directory "skip-page-1"))))
+                 (true (wait-for (lambda () (notany #'tuatara:job-running-p jobs))))
+                 (pal-has (shown (second jobs)) "skipped while slow to draw")
+                 (pal-has (shown (first jobs)) "pdftoppm did not draw it within 8 seconds")
+                 ;; nothing is slow any more, and what asked for the skip is gone, so the file examined again skips none
+                 (is equal '(nil nil)
+                     (loop for directory in directories
+                           collect (tuatara.io:path-kind (tuatara.io:path-join directory "skip-page-1"))))
+                 (false (palimpsest::skip-slow-drawing))
+                 (mapc #'tuatara.buffer:kill-buffer buffers)
+                 (is equal '(nil nil) (mapcar #'tuatara.io:path-kind directories)))
+               ;; the report closed while its page is slow and a skip was asked for: its directory goes with that file
+               (setf told '() buffers (list (palimpsest::palimpsest-buffer (first paths))))
+               (let* ((job (job (first buffers))) (directory (palimpsest::palimpsest-job-directory job)))
+                 (wait-for (lambda () (or told (not (tuatara:job-running-p job)))))
+                 (is equal '("a.pdf" 1) (palimpsest::skip-slow-drawing))
+                 (tuatara.buffer:kill-buffer (first buffers))
+                 (true (wait-for (lambda () (and (not (tuatara:job-running-p job))
+                                                 (null (tuatara.io:path-kind directory))))))))
+          (loop for (name) in set for value in kept do (setf (sb-ext:symbol-global-value name) value))
+          (dolist (buffer buffers)
+            (when (tuatara.buffer:live-buffer-p buffer) (tuatara.buffer:kill-buffer buffer)))
+          (sb-int:unencapsulate 'palimpsest::notify 'pal-told)
+          (sb-int:unencapsulate 'palimpsest::completing-read-value 'pal-chosen))))))
+
 (define-test (palimpsest palimpsest-cover-causes-not-for-forgeries)
   (flet ((findings-of (content) (nth-value 2 (pal-read (pal-one-page content))))
          (words (findings) (mapcar #'palimpsest::finding-words findings)))
@@ -8740,7 +9519,11 @@ and laid over the one at TO-WORD of TO-LINE, pixel for pixel. PAGE."
       (with-open-file (out target :direction :output) (write-string "x" out))
       (with-open-file (out (palimpsest::log-beside target) :direction :output) (write-string "x" out))
       (pal-has (palimpsest::target-refusal target (palimpsest::log-beside target))
-               "test-revision-1.pdf, test-revision-1.log are there already"))))
+               "test-revision-1.pdf, test-revision-1.log are there already")
+      ;; a revision written to a name ending in .log would have its log's name
+      (let ((log (namestring (merge-pathnames "new.log" dir))))
+        (pal-has (palimpsest::target-refusal log (palimpsest::log-beside log))
+                 "new.log would be the name of two of the files written")))))
 
 (define-test (palimpsest palimpsest-text-written-again-counted)
   ;; how often each text of a page is written, counted once for the page
@@ -10490,31 +11273,31 @@ given grain of up to SPREAD grey levels either way, seeded by SEED."
 
 (define-test (palimpsest palimpsest-check-digits)
   ;; an organisation number and an IBAN whose checks fail: named with their page and line, worth a look
-  (let* ((findings (nth-value 2 (pal-read (pal-lines-page "Kea Bygg AB" "Org.nr 556036-0794"
+  (let* ((findings (nth-value 2 (pal-read (pal-lines-page "Kea Bygg AB" "Org.nr 555555-5556"
                                                           "IBAN SE45 5000 0000 0583 9825 7467"))))
          (found (pal-finding findings :look "whose check fails")))
     (true found "~s" (mapcar #'palimpsest::finding-words findings))
     (when found
       (pal-has (palimpsest::finding-words found) "Page 1 has numbers")
-      (pal-has (palimpsest::finding-words found) "the organisation number 556036-0794, whose check digit would be 3")
+      (pal-has (palimpsest::finding-words found) "the organisation number 555555-5556, whose check digit would be 5")
       (pal-has (palimpsest::finding-words found) "the IBAN SE4550000000058398257467")
       (is eq :figure-unchecked (palimpsest::finding-method found))
       (is eql 1 (palimpsest::finding-page found))
-      (pal-has (format nil "~{~a~%~}" (palimpsest::finding-details found)) "Org.nr 556036-0794")))
+      (pal-has (format nil "~{~a~%~}" (palimpsest::finding-details found)) "Org.nr 555555-5556")))
   ;; a label ending one line and its number beginning the next
   (true (pal-finding (nth-value 2 (pal-read (pal-lines-page "Bankgiro:" "5555-5552"))) :look "the bankgiro number"))
   ;; honest numbers, and numbers that only look like ones that check
-  (let ((findings (nth-value 2 (pal-read (pal-lines-page "Org.nr 556036-0793" "Momsreg.nr SE556036079301"
+  (let ((findings (nth-value 2 (pal-read (pal-lines-page "Org.nr 555555-5555" "Momsreg.nr SE555555555501"
                                                          "IBAN SE45 5000 0000 0583 9825 7466 BIC ESSESESS"
                                                          "Bankgiro 991-2346" "OCR-nummer 12345678903"
-                                                         "Personnummer 811218-9876" "Fakturanummer 5560360794"
+                                                         "Personnummer 811218-9876" "Fakturanummer 5555555556"
                                                          "Telefon 08-123 45 67" "OCR 123456 2024-01-31"
-                                                         "Org.nr: 01-556047-3521" "Kundnr 1234567890")))))
+                                                         "Org.nr: 01-555555-5555" "Kundnr 1234567890")))))
     (false (pal-finding findings nil "check fails") "~s" (mapcar #'palimpsest::finding-words findings)))
   ;; each check by itself
-  (true (tuatara:luhn-p "5560360793"))
-  (false (tuatara:luhn-p "5560360794"))
-  (is char= #\3 (palimpsest::luhn-check-digit "5560360794"))
+  (true (tuatara:luhn-p "5555555555"))
+  (false (tuatara:luhn-p "5555555556"))
+  (is char= #\5 (palimpsest::luhn-check-digit "5555555556"))
   (true (tuatara:iban-check-p "GB82WEST12345698765432"))
   (false (tuatara:iban-check-p "GB82WEST12345698765433"))
   (is equal '((:personal "8112189876" t 0 nil)) (palimpsest::check-numbers-in "Personnummer 811218-9876"))
@@ -10529,7 +11312,7 @@ given grain of up to SPREAD grey levels either way, seeded by SEED."
   (false (pal-finding (nth-value 2 (pal-read (pal-one-page "BT /F1 11 Tf 72 700 Td (OCR 1234) Tj ET
 BT /F1 11 Tf 200 700 Td (5678) Tj ET"))) nil "check fails"))
   ;; a scan's text recognition: named for the record only, as a digit may be misread
-  (let* ((findings (nth-value 2 (pal-read (pal-recognised-page "Org.nr 556036-0794"))))
+  (let* ((findings (nth-value 2 (pal-read (pal-recognised-page "Org.nr 555555-5556"))))
          (found (pal-finding findings nil "whose check fails")))
     (true found "~s" (mapcar #'palimpsest::finding-words findings))
     (when found
@@ -10753,6 +11536,16 @@ segments REFERRED (fewer than five), on page 1, and LENGTH octets of data."
                   (plain (tuatara:substitute-command-keys (palimpsest::check-explanation check)))
                   "~a" label)))))
       (is equal (sort (copy-list headings) #'<) (reverse headings)))))
+
+(define-test (palimpsest palimpsest-manual-names-the-character-limit)
+  ;; chapter 7 gives the least offset and the multiple a character is judged off its line by
+  (let ((text (substitute #\Space #\Newline
+                          (alexandria:read-file-into-string
+                           (merge-pathnames "doc/manual/07-what-palimpsest-looks-for.org" *pal-directory*)
+                           :external-format :utf-8))))
+    (destructuring-bind (least multiple &rest words) (cddr (assoc :character palimpsest::*scan-measures*))
+      (declare (ignore words))
+      (true (search (format nil "One further off than ~a pixels and ~d times as far" least (round multiple)) text)))))
 
 (define-test (palimpsest palimpsest-object-read-in-a-job)
   ;; showing an object starts a job that reads it and decodes its stream; nothing is read on the asking thread
@@ -11039,9 +11832,13 @@ process: the file in evidence/ of the test directory DIR, the report's directory
         (false (probe-file none)))
       ;; stopped half-way: nothing written
       (let ((stopped (namestring (merge-pathnames "stopped.pdf" dir))))
-        (false (palimpsest::shapes-copy (palimpsest::make-analysis :pdf scan :name "scan.pdf")
-                                        (palimpsest::last-revision scan) stopped
-                                        :cancel (list t)))
+        (let ((tuatara.runtime::*job* (palimpsest::make-palimpsest-job nil "/nonexistent/a.pdf" "/nonexistent/"))
+              (analysis (palimpsest::make-analysis :pdf scan :name "scan.pdf")))
+          (setf (car (tuatara.runtime:job-cancel tuatara.runtime::*job*)) t)
+          (fail (palimpsest::shapes-copy analysis (palimpsest::last-revision scan) stopped)
+                'tuatara.runtime:job-stopped)
+          (fail (palimpsest::marked-copy analysis (palimpsest::last-revision scan) stopped)
+                'tuatara.runtime:job-stopped))
         (false (probe-file stopped)))
       ;; where they may be written
       (ensure-directories-exist (merge-pathnames "evidence/scan.pdf" dir))
@@ -12596,13 +13393,13 @@ octets of its font file, kept in the PDF as its /FontFile2."
 
 ;; numbers checked as their glyphs draw them, and the words of a run placed by their share of it
 (define-test (palimpsest palimpsest-figures-as-drawn)
-  ;; an organisation number copied as one whose check digit holds, drawn with a 4 for its last 3: checked as drawn
-  (let* ((map "1 beginbfrange <20> <7E> <0020> endbfrange 1 beginbfchar <34> <0033> endbfchar")
-         (findings (nth-value 2 (pal-read (pal-mapped-font "/WinAnsiEncoding" map :text "(Org.nr 556036-0794)"))))
+  ;; an organisation number copied as one whose check digit holds, drawn with a 6 for its last 5: checked as drawn
+  (let* ((map "1 beginbfrange <20> <7E> <0020> endbfrange 1 beginbfchar <36> <0035> endbfchar")
+         (findings (nth-value 2 (pal-read (pal-mapped-font "/WinAnsiEncoding" map :text "(Org.nr 555555-5556)"))))
          (found (pal-finding findings :look "whose check fails")))
     (true found "~s" (mapcar #'palimpsest::finding-words findings))
     (when found
-      (pal-has (palimpsest::finding-words found) "the organisation number 556036-0794")))
+      (pal-has (palimpsest::finding-words found) "the organisation number 555555-5556")))
   ;; a run whose characters' places are not known: one word or none, or its words shared out when asked
   (let ((run (palimpsest::make-mark :kind :text :text "ab cd")))
     (is equal '() (palimpsest::mark-placed-words run))
@@ -13325,7 +14122,8 @@ AT: two rings and 14 marks round between them, unevenly apart, the ink of grey 6
                                                                          (pal-signed-page :signed t)
                                                                          295 335 160 400 0.8 0)))))))))
       (is = 0 (palimpsest::mark-fit-pixels fit)))
-    (false (palimpsest::clipped-correlation '()))
+    (let ((none (make-array 0 :element-type 'double-float)))
+      (false (palimpsest::clipped-grain-correlations none none '(0))))
     ;; a round stamp copied at its own size and turned 6 degrees: fitted at its turn and named
     (let* ((stamped (pal-ring-stamp-page 7))
            (found (find :marks-turned (pal-repeats (list stamped
@@ -13956,7 +14754,7 @@ writer leaves them."
                                                                   :sha1-content (getf keys :sha1-content)
                                                                   :wrong (getf keys :wrong))))
     (let ((honest (findings (signed))))
-      (true (pal-finding honest :record "sum by SHA-256 to the digest it signed"))
+      (true (pal-finding honest :record "sum by SHA-256 to the digest written in it"))
       (false (pal-finding honest :strong "")))
     ;; a figure changed in the signed octets, keeping its length: strong, the octets are not those signed
     (let* ((changed (findings (pal-replace (signed) "Total: 100" "Total: 900")))
@@ -13965,7 +14763,7 @@ writer leaves them."
       (when strong (is eq :signed-octets-changed (palimpsest::finding-method strong))))
     (true (pal-finding (findings (signed :wrong t)) :strong "are not those it signed"))
     ;; a time stamp's message imprint is its digest; adbe.pkcs7.sha1's content is too
-    (true (pal-finding (findings (signed :time-stamp t)) :record "sum by SHA-256 to the digest it signed"))
+    (true (pal-finding (findings (signed :time-stamp t)) :record "sum by SHA-256 to the digest written in it"))
     (true (pal-finding (findings (signed :time-stamp t :wrong t)) :strong "are not those it signed"))
     (let ((sha1 (findings (pal-replace (signed :sha1-content t) "/adbe.pkcs7.detached" "/adbe.pkcs7.sha1    "))))
       (true (pal-finding sha1 :record "by SHA-1, which palimpsest does not sum"))
@@ -13977,7 +14775,7 @@ writer leaves them."
         (false (pal-finding found :strong "") "~s" (mapcar #'palimpsest::finding-words found))))
     ;; signed, then saved again after it as a viewer saves an annotation: the signed octets still sum to the digest
     (let ((later (findings (pal-save (signed) '((7 . "<< /Type /Annot /Subtype /Text /Rect [0 0 10 10] >>"))))))
-      (true (pal-finding later :record "sum by SHA-256 to the digest it signed"))
+      (true (pal-finding later :record "sum by SHA-256 to the digest written in it"))
       (false (pal-finding later :strong "not those it signed")))
     ;; a usage rights signature the catalogue names, its octets changed: for the record, as it vouches for nothing
     ;; shown
@@ -13986,14 +14784,14 @@ writer leaves them."
       (false (pal-finding rights :strong "not those"))))
   ;; a signature made by LibreOffice on export: met; one octet of its signed text changed, not met
   (let ((signed (pal-sample "libreoffice-signed-export.pdf")))
-    (true (pal-finding (nth-value 2 (pal-read signed)) :record "sum by SHA-256 to the digest it signed"))
+    (true (pal-finding (nth-value 2 (pal-read signed)) :record "sum by SHA-256 to the digest written in it"))
     (let* ((changed (copy-seq signed)) (at (search (pal-octets "/CreationDate(D:2026") changed)))
       (setf (aref changed (+ at 19)) (char-code #\7))
       (true (pal-finding (nth-value 2 (pal-read changed)) :strong "are not those it signed")))
     ;; the zeros after its data within /Contents are not signed and not read
     (let* ((changed (copy-seq signed)) (at (search (pal-octets "0000>") changed)))
       (setf (aref changed at) (char-code #\1))
-      (true (pal-finding (nth-value 2 (pal-read changed)) :record "sum by SHA-256 to the digest it signed")))
+      (true (pal-finding (nth-value 2 (pal-read changed)) :record "sum by SHA-256 to the digest written in it")))
     ;; its second line, a comment, cut out, ten octets before every object: the range runs past the end over a
     ;; moved /Contents and the line feeds bound holds, one measure, worth a look
     (let ((found (nth-value 2 (pal-read (pal-octets (subseq signed 0 9) (subseq signed 19))))))
@@ -14017,7 +14815,7 @@ writer leaves them."
     (dolist (name '("signed-lf.pdf" "signed-crlf.pdf" "signed-binary-stream.pdf" "signed-crlf-base.pdf"
                     "signed-careless-base.pdf"))
       (let ((found (findings (pal-sample name))))
-        (true (pal-finding found :record "sum by SHA-256 to the digest it signed") "~a" name)
+        (true (pal-finding found :record "sum by SHA-256 to the digest written in it") "~a" name)
         (false (pal-finding found :strong "") "~a ~s" name (mapcar #'palimpsest::finding-words found))))
     (loop for (octets sign) in (list (list (pal-sample "signed-qpdf-linearize.pdf") "linearised")
                                      (list (pal-sample "signed-pdftk-cat.pdf") "names iText")
@@ -14240,7 +15038,7 @@ writer leaves them."
       (false (pal-finding found :look "objects no page draws")))
     (let ((digits (findings "signed-gap-digits.pdf")))
       (false (pal-finding digits :strong "") "~s" (mapcar #'palimpsest::finding-words digits))
-      (true (pal-finding digits :record "sum by SHA-256 to the digest it signed"))))
+      (true (pal-finding digits :record "sum by SHA-256 to the digest written in it"))))
   ;; the filled field moved after /P 2, more than filling: an annotation it does not allow, worth a look
   (let* ((octets (pal-sample "certified-p2-filled.pdf"))
          (text (map 'string #'code-char octets))
@@ -15703,7 +16501,7 @@ font object of its own, and the file names PRODUCER."
       (pal-has standard "within 60 grey levels")
       (pal-has standard "one in twelve or more")
       (pal-has standard "when it lies half as far or less")
-      (pal-has standard "a third as near or nearer")
+      (pal-has standard "lie a third as far apart as that or nearer")
       (pal-has standard "one is half as dark again"))
     (let ((palimpsest::*alike-sampled-least* 45) (palimpsest::*uneven-within* 70)
           (palimpsest::*doubled-share-least* 1/10) (palimpsest::*regreyed-copy-near* 1/4))
@@ -15711,7 +16509,7 @@ font object of its own, and the file names PRODUCER."
         (pal-has tuned "fewer than 45 of them")
         (pal-has tuned "within 70 grey levels")
         (pal-has tuned "one in ten or more")
-        (pal-has tuned "a quarter as near or nearer")))))
+        (pal-has tuned "lie a quarter as far apart as that or nearer")))))
 
 (define-test (palimpsest palimpsest-font-added-late-to-a-merged-file)
   ;; a file merged from 51 documents, each its own font object of one subset, then a subset of the name with
@@ -15951,3 +16749,812 @@ font object of its own, and the file names PRODUCER."
                                      255 0))))
     (is = 14.0 (foot 0))
     (is = 14.5 (foot 1))))
+
+;;; Values given by reference, clips, layers and forms
+
+(defparameter *pal-two-lines*
+  "BT /F1 12 Tf 72 700 Td (Invoice for Kea Builders) Tj ET BT /F1 12 Tf 72 680 Td (Total: 100) Tj ET "
+  "Content drawing two lines of text, the total the lower.")
+
+(defun pal-drawn-findings (resources content &rest objects)
+  "The findings and the notes of a one-page PDF whose page draws CONTENT after *PAL-TWO-LINES*, with RESOURCES
+beside its font /F1 and OBJECTS beside, as two values."
+  (multiple-value-bind (pdf accounts findings)
+      (pal-read (pal-page-of (format nil "/MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> ~a >> ~
+                                      /Contents 4 0 R"
+                                     resources)
+                             (concatenate 'string *pal-two-lines* content) :more objects))
+    (declare (ignore accounts))
+    (values findings (palimpsest::pdf-notes pdf))))
+
+(define-test (palimpsest palimpsest-graphics-state-by-reference)
+  ;; a white box over the total: hidden by one opaque, not by one nearly clear or blended, its values written in place
+  ;; or in objects of their own
+  (flet ((covered (state &rest objects)
+           (pal-finding (apply #'pal-drawn-findings "/ExtGState << /G 9 0 R >>"
+                               "/G gs 1 1 1 rg 70 675 100 20 re f" (cons 9 state) objects)
+                        :strong "covered by a white shape")))
+    (true (covered "<< /ca 1 >>"))
+    (false (covered "<< /ca 0.1 >>"))
+    (false (covered "<< /ca 10 0 R >>" '(10 . "0.1")))
+    (false (covered "<< /BM 10 0 R >>" '(10 . "/Multiply")))
+    (false (covered "<< /BM [10 0 R] >>" '(10 . "/Multiply")))
+    (true (covered "<< /BM 10 0 R >>" '(10 . "/Normal")))
+    (true (covered "<< /SMask 10 0 R >>" '(10 . "/None")))
+    (false (covered "<< /SMask 10 0 R >>" '(10 . "<< /S /Luminosity >>")))))
+
+(define-test (palimpsest palimpsest-form-placed-by-reference)
+  ;; a form's matrix and the corners of its box given by reference place it where a reader draws it
+  (flet ((covered (entries &rest objects)
+           (pal-finding (apply #'pal-drawn-findings "/XObject << /X 9 0 R >>" "/X Do"
+                               (list 9 :stream (concatenate 'string "/Subtype /Form " entries)
+                                     "1 1 1 rg 70 675 100 20 re f")
+                               objects)
+                        :strong "covered by a white shape")))
+    (true (covered "/BBox [0 0 612 792]"))
+    (false (covered "/BBox [0 0 612 792] /Matrix 10 0 R" '(10 . "[1 0 0 1 0 -500]")))
+    (false (covered "/BBox [0 0 612 792] /Matrix [1 0 0 1 0 10 0 R]" '(10 . "-500")))
+    (false (covered "/BBox [0 0 612 10 0 R]" '(10 . "100")))))
+
+(define-test (palimpsest palimpsest-shading-within-its-box)
+  ;; a white shading extended over the page hides its text; held to a small box in the corner it does not
+  (flet ((covered (entries)
+           (pal-finding (pal-drawn-findings "/Shading << /S 9 0 R >>" "/S sh"
+                                            (cons 9 (format nil "<< /ShadingType 2 /ColorSpace /DeviceRGB ~a /Extend ~
+                                                                 [true true] /Function << /FunctionType 2 /Domain ~
+                                                                 [0 1] /C0 [1 1 1] /C1 [1 1 1] /N 1 >> >>"
+                                                            entries)))
+                        :strong "covered")))
+    (true (covered "/Coords [0 0 600 0]"))
+    (true (covered "/Coords [0 0 600 0] /BBox [0 600 612 792]"))
+    (false (covered "/Coords [0 0 600 0] /BBox [0 0 10 10]"))
+    ;; one that gives no axis paints nothing
+    (false (covered "/Coords [0 0]"))))
+
+(define-test (palimpsest palimpsest-shape-in-a-layer-off-hides-nothing)
+  ;; a white box in a layer that is off is not drawn: the total shows; in one that is on it hides it
+  (flet ((findings (off content)
+           (let ((catalogue (format nil "<< /Type /Catalog /Pages 2 0 R /OCProperties << /OCGs [9 0 R] /D << /OFF [~a] ~
+                                         >> >> >>" (if off "9 0 R" ""))))
+             (nth-value 2 (pal-read
+                           (pal-save #() (list (cons 1 catalogue)
+                                               '(2 . "<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
+                                               '(3 . "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792]
+/Resources << /Font << /F1 5 0 R >> /Properties << /L 9 0 R >> >> /Contents 4 0 R >>")
+                                               (list 4 :stream "" (concatenate 'string *pal-two-lines* content))
+                                               '(5 . "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+                                               '(6 . "<< /Producer (Kea Writer) >>")
+                                               '(9 . "<< /Type /OCG /Name (Notes) >>"))))))))
+    (let ((box "/OC /L BDC 1 1 1 rg 70 675 100 20 re f EMC"))
+      (true (pal-finding (findings nil box) :strong "covered by a white shape"))
+      (false (pal-finding (findings t box) nil "covered by a white shape")))
+    ;; nor does a dark one in it show white text
+    (let ((white "/OC /L BDC 0 g 70 600 100 20 re f EMC BT 1 g /F1 12 Tf 72 605 Td (Paid in full) Tj ET"))
+      (false (pal-finding (findings nil white) nil "white text on a white page"))
+      (true (pal-finding (findings t white) :look "white text on a white page")))
+    ;; text in it is not seen, so a shape over it hides nothing
+    (let ((under "/OC /L BDC BT 0 g /F1 12 Tf 72 640 Td (Draft only) Tj ET EMC 1 1 1 rg 70 635 100 20 re f"))
+      (true (pal-finding (findings nil under) :strong "covered by a white shape"))
+      (false (pal-finding (findings t under) :strong "covered by a white shape"))
+      (true (pal-finding (findings t under) :look "is in a layer that is off")))))
+
+(define-test (palimpsest palimpsest-fonts-of-forms-checked)
+  ;; a page that only draws a form is set in the form's font: its text layer is there, and its font's map is read
+  (let ((map '(8 :stream "" "1 begincodespacerange <00> <FF> endcodespacerange 1 beginbfchar <31> <0039> endbfchar"))
+        (font "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding /ToUnicode 8 0 R >>"))
+    (flet ((findings (&rest form)
+             (nth-value 2 (pal-read (pal-page-of "/MediaBox [0 0 612 792] /Resources << /XObject << /X 9 0 R >> >>
+/Contents 4 0 R"
+                                                 "/X Do"
+                                                 :more (append (list map (cons 7 font)) form))))))
+      (true (pal-finding (findings (list 9 :stream "/Subtype /Form /BBox [0 0 612 792]
+/Resources << /Font << /F1 7 0 R >> >>"
+                                         "BT /F1 12 Tf 72 700 Td (Total: 100) Tj ET"))
+                         :look "copy as others"))
+      ;; in a form within a form too
+      (true (pal-finding (findings (list 9 :stream "/Subtype /Form /BBox [0 0 612 792]
+/Resources << /XObject << /Y 10 0 R >> >>"
+                                         "/Y Do")
+                                   (list 10 :stream "/Subtype /Form /BBox [0 0 612 792]
+/Resources << /Font << /F1 7 0 R >> >>"
+                                         "BT /F1 12 Tf 72 700 Td (Total: 100) Tj ET"))
+                         :look "copy as others"))))
+  ;; a form's fonts are the page's where it names none, else told apart: a picture's say nothing of the page
+  (let* ((pdf (palimpsest::read-pdf
+               (pal-page-of "/MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> /XObject << /X 9 0 R >> >>
+/Contents 4 0 R"
+                            "" :more (list (list 9 :stream "/Subtype /Form /BBox [0 0 9 9] /Resources
+<< /Font << /A 7 0 R /B 5 0 R >> /XObject << /X 9 0 R >> >>" "")
+                                           '(7 . "<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>")))))
+         (revision (palimpsest::last-revision pdf)) (page (first (palimpsest::pages-of pdf revision))))
+    (is equal '("/F1" "/A") (mapcar #'car (palimpsest::page-font-entries pdf revision page)))
+    (is equal '("/F1") (mapcar #'car (palimpsest::page-font-entries pdf revision page :forms nil)))
+    (is equal '("/F1") (mapcar #'car (palimpsest::page-font-entries pdf revision page :forms :when-none)))))
+
+(define-test (palimpsest palimpsest-forms-unread-said)
+  ;; forms nested past the depth followed, and one that cannot be decoded, are said, not passed over
+  (let ((deep (nth-value 1 (apply #'pal-drawn-findings "/XObject << /X 20 0 R >>" "/X Do"
+                                  (loop for k from 0 to 9
+                                        collect (list (+ 20 k) :stream
+                                                      (format nil "/Subtype /Form /BBox [0 0 612 792] /Resources << ~
+                                                                   /XObject << /X ~d 0 R >> >>" (+ 21 k))
+                                                      (if (= k 9) "1 1 1 rg 70 675 100 20 re f" "/X Do"))))))
+        (broken (nth-value 1 (pal-drawn-findings "/XObject << /X 20 0 R >>" "/X Do"
+                                                 '(20 :stream "/Subtype /Form /BBox [0 0 612 792] /Filter /FlateDecode"
+                                                   "no zlib data")))))
+    (true (find-if (lambda (note) (search "page 1 draws forms within forms more than 8 deep (object 28)" note)) deep)
+          "~s" deep)
+    (true (find-if (lambda (note) (search "page 1 draws a form, object 20, that was not read" note)) broken)
+          "~s" broken)))
+
+(define-test (palimpsest palimpsest-text-partly-clipped-shows)
+  ;; a line begun left of its cell and ending within it shows; one wholly beside, above or below the cell does not
+  (flet ((unseen (x y)
+           (pal-finding (pal-drawn-findings "" (format nil "q 100 500 200 20 re W n BT /F1 12 Tf ~d ~d Td ~
+                                                            (Amount due on this invoice) Tj ET Q" x y))
+                        :look "wholly outside what the page clips to")))
+    (false (unseen 90 505))
+    (false (unseen 110 505))
+    (false (unseen 290 505))
+    (true (unseen 320 505))
+    (true (unseen 110 460))
+    (true (unseen 110 540))))
+
+(define-test (palimpsest palimpsest-text-sizes-below-zero)
+  ;; a size below 0 under a matrix turned over draws upright text: its box is the one of the size above 0
+  (flet ((mark (content)
+           (let* ((pdf (palimpsest::read-pdf (pal-one-page content))) (revision (palimpsest::last-revision pdf)))
+             (aref (palimpsest::marks-of pdf revision (first (palimpsest::pages-of pdf revision))) 0))))
+    (let ((plain (mark "BT /F1 12 Tf 72 680 Td (Total: 100) Tj ET"))
+          (turned (mark "BT /F1 -12 Tf -1 0 0 -1 72 680 Tm (Total: 100) Tj ET")))
+      (is = 12 (palimpsest::mark-size turned))
+      (is equalp (palimpsest::mark-box plain) (palimpsest::mark-box turned))
+      (is equalp (palimpsest::mark-frame plain) (palimpsest::mark-frame turned))))
+  ;; text of no size, or of a small one below 0, cannot be read
+  (dolist (size '("0.5" "-0.5" "0"))
+    (true (pal-finding (pal-drawn-findings "" (format nil "BT /F1 ~a Tf 72 600 Td (secret words) Tj ET" size))
+                       :look "too small to read")
+          "~a" size)))
+
+(define-test (palimpsest palimpsest-identity-codes-take-two-octets)
+  ;; a font whose encoding is /Identity-H reads two octets a character, whatever codes its ToUnicode map says
+  (flet ((shown (encoding)
+           (let* ((pdf (palimpsest::read-pdf
+                        (pal-one-page "BT /F1 12 Tf 72 700 Td <00410042> Tj ET" :fonts "/F1 9 0 R"
+                                      :more (list (cons 9 (format nil "<< /Type /Font /Subtype /Type0 /BaseFont /Kea ~
+                                                                       /Encoding ~a /DescendantFonts [<< /Type /Font ~
+                                                                       /Subtype /CIDFontType2 /DW 600 >>] /ToUnicode ~
+                                                                       10 0 R >>" encoding))
+                                                  '(10 :stream "" "1 begincodespacerange <00> <FF> endcodespacerange
+2 beginbfchar <0041> <0041> <0042> <0042> endbfchar")))))
+                  (revision (palimpsest::last-revision pdf)))
+             (palimpsest::mark-text
+              (aref (palimpsest::marks-of pdf revision (first (palimpsest::pages-of pdf revision))) 0)))))
+    (is string= "AB" (shown "/Identity-H"))
+    (is string= "AB" (shown "/UniJIS-UTF16-V"))
+    ;; another encoding may mix codes of one and two: there the map says
+    (isnt string= "AB" (shown "/90ms-RKSJ-H"))))
+
+(define-test (palimpsest palimpsest-empty-strings-not-counted)
+  ;; an empty string among those shown is passed over, the strings after it counted as they are spelled
+  (flet ((spellings (strings)
+           (let* ((pdf (palimpsest::read-pdf (pal-one-page (format nil "BT /F1 12 Tf 72 700 Td [~a] TJ ET" strings))))
+                  (revision (palimpsest::last-revision pdf)))
+             (nth-value 2 (palimpsest::marks-of pdf revision (first (palimpsest::pages-of pdf revision)))))))
+    (let ((plain (spellings "(abc) 10 (def)")))
+      (is equalp plain (spellings "() 10 (abc) (def)"))
+      (is equalp plain (spellings "(abc) <> 10 (def)")))))
+
+(define-test (palimpsest palimpsest-long-strings-read)
+  ;; a string shown of more than 65,536 octets is read to its end; past a million the rest is said not read
+  (flet ((read-shown (count)
+           (let* ((pdf (palimpsest::read-pdf
+                        (pal-one-page (format nil "BT /F1 12 Tf 72 700 Td (~aLAST WORDS) Tj ET"
+                                              (make-string count :initial-element #\a)))))
+                  (revision (palimpsest::last-revision pdf))
+                  (mark (aref (palimpsest::marks-of pdf revision (first (palimpsest::pages-of pdf revision))) 0)))
+             (values (uiop:string-suffix-p (palimpsest::mark-text mark) "LAST WORDS") (palimpsest::pdf-notes pdf)))))
+    (is equal '(t nil) (multiple-value-list (read-shown 66000)))
+    (let ((palimpsest::*longest-shown-string* 1000))
+      (multiple-value-bind (whole notes) (read-shown 2000)
+        (false whole)
+        (true (search "page 1 shows a string of more than 1,000 octets" (first notes)) "~s" notes)))))
+
+(define-test (palimpsest palimpsest-arrays-of-packed-objects-whole)
+  ;; a page tree's node of 1,200 pages kept in an object stream gives every page, as one written plainly does
+  (let* ((count 1200)
+         (kids (format nil "<< /Type /Pages /Count ~d /Kids [~{~d 0 R ~}] >>" count
+                       (loop for k below count collect (+ 100 k))))
+         (packed (pal-octets (format nil "2 0 ~a" kids)))
+         (objects (append (list '(1 . "<< /Type /Catalog /Pages 2 0 R >>")
+                                (list 7 :stream "/Type /ObjStm /N 1 /First 4" packed))
+                          (loop for k below count
+                                collect (cons (+ 100 k) "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>"))))
+         (body (pal-save #() objects))
+         (pdf (palimpsest::read-pdf body)) (revision (palimpsest::last-revision pdf)))
+    ;; the table says where object 2 is, as a cross-reference stream would
+    (setf (gethash 2 (palimpsest::revision-entries revision)) (palimpsest::make-entry :packed 7 0 0)
+          (getf (palimpsest::pdf-cache pdf) :saves-by-number) nil
+          (palimpsest::revision-pages revision) :unread)
+    (is = count (length (palimpsest::pages-of pdf revision)))))
+
+(define-test (palimpsest palimpsest-structure-tree-followed-once)
+  ;; the marked content of a page far down a long structure tree is found, and the tree followed once for all pages
+  (flet ((read-tree (before)
+           (palimpsest::read-pdf
+            (pal-save #() (list '(1 . "<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 9 0 R >>")
+                                '(2 . "<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
+                                '(3 . "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>")
+                                (cons 9 (format nil "<< /K [~{~a~}<< /Pg 3 0 R /K [7] >>] >>"
+                                                (make-list before :initial-element "<</S/P>>"))))))))
+    (flet ((named (pdf)
+             (multiple-value-bind (tagged mcids whole)
+                 (palimpsest::structure-mcids pdf (palimpsest::last-revision pdf))
+               (list (and tagged t) (and (gethash (palimpsest::page-mcid-key 3 7) mcids) t) whole))))
+      (is equal '(t t t) (named (read-tree 10)))
+      (is equal '(t t t) (named (read-tree 120000)))
+      ;; a tree too large is followed no further, which is no sign against a box it may name
+      (let* ((palimpsest::*structure-entries-most* 20) (pdf (read-tree 100))
+             (page (first (palimpsest::pages-of pdf (palimpsest::last-revision pdf))))
+             (revision (palimpsest::last-revision pdf)))
+        (is equal '(t nil nil) (named pdf))
+        (is eq :unknown (palimpsest::box-tagging pdf revision page (palimpsest::make-mark :mcid 7) '()))
+        (false (palimpsest::box-tagging pdf revision page (palimpsest::make-mark) '()))
+        (true (find-if (lambda (note) (search "structure tree holds more than" note)) (palimpsest::pdf-notes pdf)))))))
+
+(define-test (palimpsest palimpsest-lines-off-edges-of-many-lines)
+  ;; lines a little off an edge others keep are named, and a page of many lines takes time with their count alone
+  (flet ((line (x y) (list (palimpsest::make-mark :kind :text :text "Fence" :x0 x :x1 (+ x 30) :y0 y :y1 (+ y 10)
+                                                  :size 10 :font (palimpsest::make-font))))
+         (seconds (function) (let ((start (get-internal-run-time)))
+                               (funcall function)
+                               (/ (- (get-internal-run-time) start) internal-time-units-per-second))))
+    (let ((lines (append (loop for k below 5 collect (line 72 (* 20 k))) (list (line 73.5 200) (line 140 220)))))
+      (is equal '((:left 73.5 72 5))
+          (mapcar (lambda (off) (destructuring-bind (side line own usual many) off
+                                  (declare (ignore line)) (list side own usual many)))
+                  (palimpsest::lines-off-edges lines))))
+    ;; every line at an edge of its own, the slowest case
+    (let ((lines (loop for k below 20000 collect (line (* k 0.05) k))))
+      (true (< (seconds (lambda () (palimpsest::lines-off-edges lines))) 2)))))
+
+(define-test (palimpsest palimpsest-report-lines-its-own)
+  ;; a producer or a file name holding line ends puts no line of its own in the report, its fingerprint or a log
+  (let* ((false-part "\\n* Findings\\n  None.\\n* Methods\\n  No sign of editing.")
+         (first-save (pal-save #() (append (remove 6 *pal-original-objects* :key #'car)
+                                           (list (cons 6 (format nil "<< /Producer (Acme 1~a) /Creator (Kea~a) >>"
+                                                                 false-part false-part))))))
+         (lines nil) (log nil))
+    (pal-reported (pal-save first-save '((5 . "<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>")))
+                  (format nil "a~%SHA-256:      0000.pdf")
+                  :then (lambda (analysis)
+                          (setf lines (uiop:split-string (pal-shown-text (palimpsest::analysis-shown analysis))
+                                                         :separator '(#\Newline))
+                                log (with-open-file (in (second (first (palimpsest::analysis-files analysis))))
+                                      (loop for line = (read-line in nil) while line collect line)))))
+    (flet ((begun (start lines) (count-if (lambda (line) (uiop:string-prefix-p start line)) lines)))
+      (is = 1 (begun "* Findings" lines))
+      (is = 1 (begun "* Methods" lines))
+      (is = 0 (begun "  None." lines) "~{~a~%~}" lines)
+      (is = 0 (begun "SHA-256: " lines))
+      (is = 1 (begun "Palimpsest: a SHA-256:      0000.pdf" lines))
+      (is = 1 (begun "SHA-256: " log) "~{~a~%~}" log)
+      ;; a save that says nothing of when it was made names its producer alone
+      (is = 0 (begun "  Claims      ," lines))
+      (is = 2 (begun "  Claims      by Acme 1 * Findings" lines) "~{~a~%~}" lines)
+      (true (find-if (lambda (line) (search "made with: " line)) lines)))))
+
+;;; The objects and the octets between them
+
+(defun pal-catalogued (entries page-entries &rest objects)
+  "The original invoice with ENTRIES in its catalogue, PAGE-ENTRIES in its page and OBJECTS beside."
+  (pal-save #() (append (loop for object in *pal-original-objects*
+                              collect (case (car object)
+                                        (1 (cons 1 (format nil "<< /Type /Catalog /Pages 2 0 R ~a >>" entries)))
+                                        (3 (cons 3 (format nil "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] ~
+                                                                /Resources << /Font << /F1 5 0 R >> >> /Contents 4 ~
+                                                                0 R ~a >>" page-entries)))
+                                        (t object)))
+                        objects)))
+
+(define-test (palimpsest palimpsest-embedded-files-within-objects)
+  ;; a file embedded by a specification written inside an annotation, or inside an array, is named as one that is an
+  ;; object of its own is
+  (flet ((named (entries page-entries &rest objects)
+           (pal-finding (nth-value 2 (pal-read (apply #'pal-catalogued entries page-entries
+                                                      '(10 :stream "/Type /EmbeddedFile" "MZ payload") objects)))
+                        :record "The file holds 1 embedded file, never opened here: evil.exe")))
+    (let ((specification "<< /Type /Filespec /F (evil.exe) /EF << /F 10 0 R >> >>"))
+      (true (named "" "/Annots [<< /Subtype /FileAttachment /Rect [0 0 9 9] /FS 9 0 R >>]" (cons 9 specification)))
+      (true (named "" (format nil "/Annots [<< /Subtype /FileAttachment /Rect [0 0 9 9] /FS ~a >>]" specification)))
+      (true (named (format nil "/Names << /EmbeddedFiles << /Names [(a) ~a] >> >>" specification) "")))))
+
+(define-test (palimpsest palimpsest-actions-by-reference)
+  ;; an action whose kind is written in an object of its own is named, with the beginning of a script kept as a stream
+  (flet ((scripts (action &rest objects)
+           (pal-finding (nth-value 2 (pal-read (apply #'pal-catalogued "/OpenAction 9 0 R" "" (cons 9 action) objects)))
+                        :look "runs code")))
+    (pal-has (format nil "~a" (palimpsest::finding-details (scripts "<< /S /JavaScript /JS (app.alert(1)) >>")))
+             "JavaScript \"app.alert(1)\"")
+    (let ((found (scripts "<< /S 10 0 R /JS 11 0 R >>" '(10 . "/JavaScript") '(11 :stream "" "app.alert(2)"))))
+      (true found)
+      (when found (pal-has (format nil "~a" (palimpsest::finding-details found)) "JavaScript \"app.alert(2)\"")))))
+
+(define-test (palimpsest palimpsest-field-filled-for-the-first-time)
+  ;; a field filled that was empty, or cleared, is said so
+  (flet ((changed (before after)
+           (flet ((field (value) (format nil "<< /FT /Tx /T (name) ~a /Subtype /Widget /Rect [0 0 90 9] >>" value)))
+             (pal-finding (nth-value 2 (pal-read (pal-save (pal-catalogued "/AcroForm << /Fields [9 0 R] >>"
+                                                                           "/Annots [9 0 R]" (cons 9 (field before)))
+                                                           (list (cons 9 (field after))))))
+                          :look "The form field \"name\" changed"))))
+    (pal-has (palimpsest::finding-words (changed "" "/V (Kea)")) ": \"Kea\", before empty.")
+    (pal-has (palimpsest::finding-words (changed "/V (Kea)" "")) ": empty, before \"Kea\".")))
+
+(define-test (palimpsest palimpsest-slot-filled-by-a-later-save)
+  ;; a slot the first save left empty, where a later save writes the object: not said to be nowhere in the file
+  (let ((finding (pal-finding (nth-value 2 (pal-read (pal-save (pal-xref-orphan) '((7 . "<< /Later 1 >>")))))
+                              :record "written nowhere in this save")))
+    (true finding)
+    (when finding
+      (pal-has (format nil "~a" (palimpsest::finding-details finding)) "object 7 is first written in a later save")))
+  (let ((finding (pal-finding (nth-value 2 (pal-read (pal-xref-orphan))) :record "written nowhere in this save")))
+    (true finding)
+    (when finding (false (palimpsest::finding-details finding)))))
+
+(define-test (palimpsest palimpsest-open-bracket-hides-no-white-space)
+  ;; a bracket nothing closes, between two objects, does not hide the run of white space after it, and is named
+  (flet ((findings (before)
+           (let* ((octets (pal-original)) (at (search (pal-octets "5 0 obj") octets))
+                  (run (with-output-to-string (s) (dotimes (k 100) (format s "~:[ ~;~c~]" (oddp k) #\Tab)))))
+             (nth-value 2 (pal-read (pal-octets (subseq octets 0 at) before 10 run 10 (subseq octets at)))))))
+    (dolist (before '("" "(" "<" "(a" "<41"))
+      (let ((findings (findings before)))
+        (true (pal-finding findings :strong "octets of white space mixing") "~s" before)
+        (is eq (plusp (length before)) (and (pal-finding findings :look "closed nowhere before the next object") t)
+            "~s" before))))
+  ;; the strings of honest objects are all closed
+  (false (pal-finding (nth-value 2 (pal-read (pal-edited))) nil "closed nowhere")))
+
+(define-test (palimpsest palimpsest-freed-number-used-in-an-object-stream)
+  ;; a number freed and then taken by an object kept in an object stream, of generation 0, is used again without its
+  ;; generation going up
+  (let* ((first-save (pal-save #() (append *pal-original-objects* '((9 . "<< /Kea 1 >>")))))
+         (octets (pal-save (pal-save first-save '() :free '(9))
+                           (list (list 10 :stream "/Type /ObjStm /N 1 /First 4" "9 0 << /Kea 2 >>"))))
+         (pdf (palimpsest::read-pdf octets)))
+    ;; the last save's section says where object 9 is, as a cross-reference stream would
+    (setf (gethash 9 (palimpsest::revision-entries (palimpsest::last-revision pdf)))
+          (palimpsest::make-entry :packed 10 0 0))
+    (true (pal-finding (palimpsest::check-generations pdf) :look "Object 9 was freed and used again in revision 3"))))
+
+(define-test (palimpsest palimpsest-evidence-past-the-end)
+  ;; octets said to lie past the file's end begin before they end
+  (pal-has (first (palimpsest::octets-evidence "there" (pal-octets "abc") 4096 4112))
+           "at 0x00001000 (4,096) to 0x00001010 (4,112)")
+  (let* ((octets (pal-original)) (table (search (pal-octets " 00000 n") octets))
+         (far (pal-octets (subseq octets 0 (- table 10)) "0000900000" (subseq octets table)))
+         (finding (find-if (lambda (f) (search "point at" (palimpsest::finding-words f)))
+                           (palimpsest::check-offsets (palimpsest::read-pdf far)))))
+    (true finding)
+    (when finding
+      (pal-has (format nil "~{~a~%~}" (palimpsest::finding-evidence finding))
+               "at 0x000DBBA0 (900,000) to 0x000DBBB0 (900,016)"))))
+
+(define-test (palimpsest palimpsest-saves-without-a-section-read-their-own-objects)
+  ;; a file of many %%EOF lines and many objects is read in time with their sum, not their product
+  (let* ((ends (pal-octets (format nil "~{~a~}" (make-list 3000 :initial-element (format nil "%%EOF~%")))))
+         (objects (pal-octets (format nil "%PDF-1.4~%~{~d 0 obj~%1~%endobj~%~}"
+                                      (loop for k from 1 to 60000 collect k))))
+         (start (get-internal-run-time)) (pdf (palimpsest::read-pdf (pal-octets objects ends))))
+    (is = 60000 (length (palimpsest::pdf-found pdf)))
+    (is = 0 (palimpsest::object-index-at pdf 0))
+    (is = 60000 (palimpsest::object-index-at pdf (length objects)))
+    (true (< (/ (- (get-internal-run-time) start) internal-time-units-per-second) 2.5))))
+
+;;; What saves after a signature change
+
+(defun pal-after-signature (findings)
+  "The strength of the finding of FINDINGS saying what a save after the signature in object 8 changes."
+  (let ((finding (find-if (lambda (f) (search "after the signature in object 8," (palimpsest::finding-words f)))
+                          findings)))
+    (and finding (palimpsest::finding-strength finding))))
+
+(define-test (palimpsest palimpsest-drawn-object-judged-by-what-draws-it)
+  ;; a content stream changed after signing is strong whatever keys its dictionary is given: readers pass over them
+  (let ((signed (pal-signed :certify 2)) (text "BT /F1 12 Tf 72 700 Td (Total: 900) Tj ET"))
+    (dolist (keys '("" "/Certs 1" "/VRI 1" "/ByteRange 1" "/OCSPs 1" "/Type /Sig" "/Type /DocTimeStamp" "/Type /DSS"
+                    "/Type /Page" "/Type /Annot" "/FT /Tx" "/Subtype /X /Rect [0 0 1 1]" "/Fields 1"))
+      (let ((octets (pal-save signed (list (list 4 :stream keys text)))))
+        (is eq :strong (pal-after-signature (nth-value 2 (pal-read octets))) "~s" keys))))
+  ;; so is one freed, which leaves the page blank
+  (let ((findings (nth-value 2 (pal-read (pal-save (pal-signed :certify 2) '() :free '(4))))))
+    (is eq :strong (pal-after-signature findings))
+    (pal-has (format nil "~a" (palimpsest::finding-details (pal-finding findings :strong "after the signature")))
+             "object 4, freed"))
+  ;; an object nothing showed, freed, changes nothing
+  (false (pal-after-signature (nth-value 2 (pal-read (pal-save (pal-signed :certify 2) '() :free '(9)))))))
+
+(define-test (palimpsest palimpsest-written-again-meaning-the-same-after-signature)
+  ;; a font or a content stream written again after a signature, meaning what it meant, is worth a look and says so
+  (let ((signed (pal-signed))
+        (text "BT /F1 12 Tf 72 700 Td (Invoice for Kea Builders) Tj ET BT /F1 12 Tf 72 680 Td (Total: 100) Tj ET"))
+    (flet ((after (&rest objects) (nth-value 2 (pal-read (pal-save signed objects)))))
+      (dolist (objects (list '((5 . #.(concatenate 'string "<< /Encoding /WinAnsiEncoding /BaseFont /Helvetica "
+                                                         "/Subtype /Type1 /Type /Font >>")))
+                             '((5 . #.(concatenate 'string "<< /Type /Font /Subtype /Type1 /Name /F1 /BaseFont "
+                                                         "/Helvetica /Encoding /WinAnsiEncoding >>")))
+                             (list (list 4 :stream "/Filter /FlateDecode" (pal-zlib-stored (pal-octets text))))))
+        (let ((findings (apply #'after objects)))
+          (is eq :look (pal-after-signature findings) "~s" objects)
+          (true (pal-finding findings :look "objects written again meaning the same") "~s" objects)))
+      ;; what draws otherwise is still a change of what the document shows
+      (is eq :strong (pal-after-signature
+                      (after '(5 . "<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>"))))
+      (is eq :strong (pal-after-signature
+                      (after (list 4 :stream "/Filter /FlateDecode"
+                                   (pal-zlib-stored (pal-octets (substitute #\9 #\1 text :count 1 :from-end t))))))))
+    ;; a script added as the opening action: said to change what the document does, naming the key
+    (let ((found (pal-finding (nth-value 2 (pal-read (pal-save signed '((1 . #.(concatenate 'string
+                                                                                 "<< /Type /Catalog /Pages 2 0 R "
+                                                                                 "/OpenAction << /S /JavaScript "
+                                                                                 "/JS (app.alert(1)) >> >>"))))))
+                              :strong "after the signature in object 8,")))
+      (true found)
+      (when found
+        (pal-has (palimpsest::finding-words found)
+                 #.(concatenate 'string "changes what the document does by itself or which layers show, its "
+                                        "catalogue's /OpenAction (object 1)"))))))
+
+(define-test (palimpsest palimpsest-layers-and-actions-after-signature)
+  ;; a layer turned on and an opening action made a script, in objects of their own, change what a signed file shows
+  ;; or does, as they do written in its catalogue; a bookmark and a field an action names do not
+  (let* ((*pal-original-objects*
+           (append (loop for object in (butlast *pal-original-objects*)
+                         collect (case (car object)
+                                   (1 '(1 . #.(concatenate 'string "<< /Type /Catalog /Pages 2 0 R "
+                                               "/OCProperties 12 0 R /OpenAction 14 0 R /Outlines 15 0 R "
+                                               "/AcroForm << /Fields [16 0 R] >> /AA << /WC 17 0 R >> >>")))
+                                   (3 '(3 . #.(concatenate 'string "<< /Type /Page /Parent 2 0 R "
+                                               "/MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> "
+                                               "/Properties << /L 13 0 R >> >> /Contents 4 0 R >>")))
+                                   (4 '(4 :stream "" "/OC /L BDC BT /F1 12 Tf 72 700 Td (Pay 9000) Tj ET EMC"))
+                                   (t object)))
+                   (list '(12 . "<< /OCGs [13 0 R] /D << /OFF [13 0 R] >> >>") '(13 . "<< /Type /OCG /Name (x) >>")
+                         '(14 . "<< /S /GoTo /D [3 0 R /Fit] >>") '(15 . "<< /Type /Outlines /Count 0 >>")
+                         '(16 . "<< /FT /Tx /T (name) /V () >>") '(17 . "<< /S /Hide /T 16 0 R >>"))
+                   (last *pal-original-objects*)))
+         (signed (pal-signed :certify 2)))
+    (flet ((after (&rest objects) (pal-after-signature (nth-value 2 (pal-read (pal-save signed objects))))))
+      (is eq :strong (after '(12 . "<< /OCGs [13 0 R] /D << /ON [13 0 R] >> >>")))
+      (is eq :strong (after '(14 . "<< /S /JavaScript /JS (app.alert(1)) >>")))
+      (is eq :look (after '(15 . "<< /Type /Outlines /Count 1 >>")))
+      (is eq :look (after '(16 . "<< /FT /Tx /T (name) /V (Kea) >>"))))))
+
+(define-test (palimpsest palimpsest-opening-view-after-signature)
+  ;; after a signature, the place the document opens at, a go-to or a destination before and after, is worth a look,
+  ;; as a viewer may write it on saving; an action that runs code, opens a program or sends data stays strong, as
+  ;; does a go-to with an action after it
+  (let* ((*pal-original-objects*
+           (append (loop for object in (butlast *pal-original-objects*)
+                         collect (if (eql (car object) 1)
+                                     '(1 . "<< /Type /Catalog /Pages 2 0 R /OpenAction 14 0 R /AA << /WC 17 0 R >> >>")
+                                     object))
+                   (list '(14 . "<< /S /GoTo /D [3 0 R /Fit] >>") '(17 . "<< /S /GoTo /D [3 0 R /Fit] >>"))
+                   (last *pal-original-objects*)))
+         (signed (pal-signed :certify 2)))
+    (flet ((after (&rest objects)
+             (let ((findings (nth-value 2 (pal-read (pal-save signed objects)))))
+               (values (pal-after-signature findings) findings)))
+           (catalogue (open) (cons 1 (format nil "<< /Type /Catalog /Pages 2 0 R /OpenAction ~a /AA << /WC 17 0 R >> >>"
+                                             open))))
+      (dolist (view (list '(14 . "<< /S /GoTo /D [3 0 R /XYZ 0 792 2] >>")
+                          (catalogue "[3 0 R /FitH 700]")
+                          (list (catalogue "20 0 R") '(20 . "[3 0 R /FitH 700]"))
+                          (catalogue "(chapter-two)")
+                          (catalogue "<< /S /GoTo /D [3 0 R /Fit] >>")))
+        (multiple-value-bind (strength findings) (apply #'after (if (consp (car view)) view (list view)))
+          (is eq :look strength "~s" view)
+          (true (pal-finding findings :look "the place the document opens at") "~s" view)))
+      (dolist (acting (list '(14 . "<< /S /JavaScript /JS (app.alert(1)) >>")
+                            '(14 . "<< /S /Launch /F (calc.exe) >>")
+                            '(14 . "<< /S /SubmitForm /F (https://example.invalid/) >>")
+                            '(14 . "<< /S /ImportData /F (data.fdf) >>")
+                            '(14 . "<< /S /GoTo /D [3 0 R /Fit] /Next << /S /JavaScript /JS (app.alert(1)) >> >>")
+                            '(14 . "<< /S /GoTo /D [3 0 R /Fit] /JS (app.alert(1)) >>")
+                            '(14 . "<< /S /GoTo /D [3 0 R /Fit] /AA << /O << /S /Launch /F (calc.exe) >> >> >>")
+                            (catalogue "<< /S /Launch /F (calc.exe) >>")
+                            '(17 . "<< /S /JavaScript /JS (app.alert(1)) >>")))
+        (is eq :strong (after acting) "~s" acting))
+      ;; a link added where only forms may be filled and signed: one that runs a script is strong, one that goes to
+      ;; a page worth a look
+      (flet ((link (action)
+               (after (cons 3 #.(concatenate 'string "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+                                             "/Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R "
+                                             "/Annots [20 0 R] >>"))
+                      (cons 20 (format nil "<< /Type /Annot /Subtype /Link /Rect [72 690 200 710] /A ~a >>"
+                                       action)))))
+        (is eq :strong (link "<< /S /JavaScript /JS (app.alert(1)) >>"))
+        (is eq :look (link "<< /S /GoTo /D [3 0 R /Fit] >>"))))))
+
+(define-test (palimpsest palimpsest-note-beside-a-field-with-scripts-after-certification)
+  ;; where a certification allows only form filling and signing, a field filled whose widget formats it by a script
+  ;; and a note added in the same save: the note is worth a look, the field's script was there when signed
+  (let* ((*pal-original-objects*
+           (append (loop for object in (butlast *pal-original-objects*)
+                         collect (case (car object)
+                                   (1 '(1 . "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [16 0 R] >> >>"))
+                                   (3 '(3 . #.(concatenate 'string "<< /Type /Page /Parent 2 0 R "
+                                               "/MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> "
+                                               "/Contents 4 0 R /Annots [16 0 R] >>")))
+                                   (t object)))
+                   (list '(16 . #.(concatenate 'string "<< /Type /Annot /Subtype /Widget /FT /Tx /T (amount) /V () "
+                                               "/Rect [72 600 200 620] /P 3 0 R /AA << /F << /S /JavaScript "
+                                               "/JS (AFNumber_Format\\(2\\)) >> >> >>")))
+                   (last *pal-original-objects*)))
+         (findings (nth-value 2 (pal-read (pal-save (pal-signed :certify 2)
+                                                    (list '(16 . #.(concatenate 'string "<< /Type /Annot /Subtype "
+                                                                                "/Widget /FT /Tx /T (amount) /V (100) "
+                                                                                "/Rect [72 600 200 620] /P 3 0 R /AA "
+                                                                                "<< /F << /S /JavaScript /JS "
+                                                                                "(AFNumber_Format\\(2\\)) >> >> >>"))
+                                                          '(3 . #.(concatenate 'string "<< /Type /Page /Parent 2 0 R "
+                                                                               "/MediaBox [0 0 612 792] /Resources "
+                                                                               "<< /Font << /F1 5 0 R >> >> /Contents "
+                                                                               "4 0 R /Annots [16 0 R 20 0 R] >>"))
+                                                          '(20 . #.(concatenate 'string "<< /Type /Annot /Subtype "
+                                                                                "/Text /Rect [10 10 30 30] "
+                                                                                "/Contents (ok) >>"))))))))
+    (is eq :look (pal-after-signature findings))))
+
+(define-test (palimpsest palimpsest-signature-taken-out)
+  ;; a signature a later save frees, writes over, or no longer leads to: the file is said to have been signed
+  (flet ((taken (octets)
+           (pal-finding (nth-value 2 (pal-read octets)) :look "the signature was taken out in revision 2")))
+    (let ((signed (pal-signed :certify 2)) (change '(4 :stream "" "BT /F1 12 Tf 72 700 Td (Total: 900) Tj ET")))
+      (true (taken (pal-save signed (list change) :free '(8))))
+      (true (taken (pal-save signed (list change '(8 . "<< /Gone 1 >>")))))
+      (pal-has (palimpsest::finding-words (taken (pal-save signed '() :free '(8)))) "signed in revision 1")
+      (false (taken (pal-save signed (list change))))
+      ;; a placeholder never signed was no signature
+      (false (taken (pal-save (pal-signed :unsigned t) '() :free '(8))))
+      ;; a form's usage rights dropped as a reader's program saves the form filled in: for the record
+      (let ((dropped (nth-value 2 (pal-read (pal-save (pal-signed :rights t)
+                                                      '((1 . "<< /Type /Catalog /Pages 2 0 R >>")) :free '(8))))))
+        (false (pal-finding dropped :look "taken out"))
+        (true (pal-finding dropped :record "usage rights were signed in revision 1"))))
+    ;; a field dropped from the form, its signature left in the file
+    (let ((second (pal-second-signature)))
+      (true (pal-finding (nth-value 2 (pal-read (pal-save second '((1 . "<< /Type /Catalog /Pages 2 0 R >>")
+                                                                   (3 . "<< /Type /Page /Parent 2 0 R /MediaBox
+[0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>")))))
+                         :look "(object 13), and the signature was taken out in revision 3"))
+      (false (pal-finding (nth-value 2 (pal-read second)) nil "taken out")))))
+
+(define-test (palimpsest palimpsest-signature-written-again-word-for-word)
+  ;; a signature a later save writes out again as it was is the signature of the save it was made in
+  (let* ((signed (pal-signed :certify 2)) (text (map 'string #'code-char signed))
+         (from (+ 8 (search "8 0 obj" text)))
+         (dict (string-trim '(#\Newline) (subseq text from (search "endobj" text :start2 from)))))
+    (false (pal-finding (nth-value 2 (pal-read (pal-save signed (list (cons 8 dict))))) :strong "covers only up to"))))
+
+(define-test (palimpsest palimpsest-digest-met-says-what-is-not-verified)
+  ;; a digest met is the one written in the signature, which anyone changing the page can write anew
+  (let ((met (pal-finding (nth-value 2 (pal-read (pal-sealed (pal-signed :room 4096)))) :record
+                          "to the digest written in")))
+    (true met)
+    (when met (pal-has (palimpsest::finding-words met) "The signature value itself is not verified"))))
+
+(define-test (palimpsest palimpsest-unread-manifests-told-once)
+  ;; a store of many manifests past a limit gives one finding for them all, not one each
+  (let* ((credentials (loop for k below 1900
+                            collect (palimpsest::make-credential :store 1 :label (format nil "m~d" k)
+                                                                 :problem (format nil "problem ~d" (mod k 7)))))
+         (findings (palimpsest::making-findings "the PDF" credentials '() '()))
+         (unread (remove-if-not (lambda (f) (search "could not be read wholly" (palimpsest::finding-words f)))
+                                findings)))
+    (is = 1 (length unread))
+    (pal-has (palimpsest::finding-words (first unread))
+             "wholly (1,900 manifests): problem 0; problem 1; problem 2; problem 3; problem 4; and 2 more."))
+  (let* ((credential (palimpsest::make-credential :store 1 :problem "cut short"))
+         (one (first (palimpsest::making-findings "the PDF" (list credential) '() '()))))
+    (is string= "The content credentials of the PDF could not be read wholly: cut short."
+        (palimpsest::finding-words one))))
+
+(define-test (palimpsest palimpsest-text-dated-after-the-last-change-alone)
+  ;; a file whose creation date was taken out still says when it was last changed
+  (flet ((dated (info) (pal-finding (nth-value 2 (pal-read (pal-dated-page '("Fakturadatum 2026-05-15") :info info)))
+                                    :look "after every date the file gives of itself")))
+    (true (dated "/CreationDate (D:20260301090000+01'00')"))
+    (let ((found (dated "/ModDate (D:20260301090000+01'00')")))
+      (true found)
+      (when found (pal-has (palimpsest::finding-words found) "with none of when it was made")))
+    (false (dated "/ModDate (D:20260601090000+01'00')"))
+    (false (dated ""))))
+
+(define-test (palimpsest palimpsest-amounts-with-spaced-thousands)
+  ;; an amount written with its thousands a space apart is one number, however wide the space
+  (flet ((numbers (text &optional quantity) (palimpsest::line-numbers (palimpsest::figure-spaces text) quantity))
+         (page (&rest rows)
+           (pal-finding (nth-value 2 (pal-read (pal-dated-page rows))) nil "add up to")))
+    (dolist (space (list #\Space #\No-break_space #\Narrow_no-break_space #\Thin_space))
+      (is equal '((150000 t)) (numbers (format nil "Summa 1~c500,00" space)))
+      (is equal '((-123456789 t)) (numbers (format nil "Summa -1~c234~:*~c567,89" space))))
+    (is equal '((123400 nil) (205000 t)) (numbers "Ref 1234 2 050,00"))
+    (is equal '((100 nil) (150000 t) (150000 t)) (numbers "Widget 1 1 500,00 1 500,00"))
+    (is equal '((200 nil) (75000 t)) (numbers "Widget 2 750,00" t))
+    ;; nothing begins with a nought, and a tab stands between two numbers
+    (is equal '((205000 t)) (numbers "Widget 2 050,00" t))
+    (is equal '((200 nil) (75000 t)) (numbers (format nil "Widget 2~c750,00" #\Tab)))
+    (is equal '((0 nil) (50000 t)) (numbers "Ref 0 500,00"))
+    (is equal '(("closing balance" 150000)) (palimpsest::cell-amounts "Closing balance: 1 500,00"))
+    (is equal '(150000 20000) (palimpsest::sentence-amounts "We will take 1 500,00, then (200,00)."))
+    ;; five rows of 300,00 over their sum, right and wrong; three rows with a quantity before the amount
+    (false (page "Hyra 300,00" "Mat 300,00" "El 300,00" "Vatten 300,00" "Resa 300,00" "Summa 1 500,00"))
+    (true (page "Hyra 1 300,00" "Mat 1 300,00" "El 1 300,00" "Summa 4 100,00"))
+    (false (page "Widget 2 750,00" "Bolt 3 600,00" "Nut 4 150,00" "Summa 1 500,00")))
+  ;; the same of a row multiplied out: 3 at 500,00, and 1 at 1 500,00
+  (false (palimpsest::unmultiplied-rows '("A 3 500,00 1 500,00" "B 1 1 500,00 1 500,00" "C 2 100,00 200,00"
+                                          "D 2 400,00 800,00")))
+  (is equal '((3 80000)) (palimpsest::unmultiplied-rows '("A 3 500,00 1 500,00" "B 1 1 500,00 1 500,00"
+                                                          "C 2 100,00 200,00" "D 2 400,00 900,00"))))
+
+(define-test (palimpsest palimpsest-minus-before-a-currency-sign)
+  (dolist (word '("-£45.00" "£-45.00" "-45.00" "−£45.00")) (is = -4500 (palimpsest::plain-number word) "~s" word))
+  (false (palimpsest::plain-number "-£")))
+
+(define-test (palimpsest palimpsest-field-labels-whole-words)
+  ;; a field's label is a word of its own, or the end of a Swedish one, not letters inside another word
+  (dolist (text '("This leaflet was designed for readers at home" "We will accommodate private visitors where we can"
+                  "Please update the tournament plan as you wish" "The food was no more than mediocre there"))
+    (is eq :prose (palimpsest::place-worth-changing text) "~s" text))
+  (dolist (text '("The total is to be paid within a month" "Your signature is needed before we can begin"
+                  "Vi behöver veta ert fakturabelopp innan vi betalar" "Skriv ert kontonummer eller namnet på banken"))
+    (is eq :field (palimpsest::place-worth-changing text) "~s" text)))
+
+(define-test (palimpsest palimpsest-rates-removed-in-one-pass)
+  (is string= "moms  på kr" (palimpsest::remove-rates "moms 25 % på 6,00 %kr"))
+  ;; as many rates as a line can hold
+  (is = 1 (length (palimpsest::remove-rates (make-string 200000 :initial-element #\%)))))
+
+(define-test (palimpsest palimpsest-labels-of-many-frames)
+  ;; thousands of shapes on one line are framed in time that grows with their number, no label over another and
+  ;; none past the page's edge
+  (let* ((out (make-string-output-stream)) (page (palimpsest::make-page :number 3 :media '(0 0 612 792)))
+         (frame (palimpsest::page-framer page out)) (start (get-internal-real-time)))
+    (dotimes (i 4000) (funcall frame (* i 0.1) 100 (+ 3 (* i 0.1)) 103 "4 shape" '(0.8 0.45 0.0)))
+    (let ((text (get-output-stream-string out)) (xs '()))
+      (true (< (- (get-internal-real-time) start) (* 5 internal-time-units-per-second)))
+      (is = 4000 (cl-ppcre:count-matches " re S Q" text))
+      (cl-ppcre:do-register-groups (x width) ("rg ([0-9.]+) [0-9.]+ ([0-9.]+) 7 re f" text)
+        (push (list (parse-integer x :junk-allowed t) (parse-integer width :junk-allowed t)) xs))
+      (true (< 10 (length xs) 40))
+      (true (every (lambda (one) (< (first one) 612)) xs))
+      (true (loop for ((b) (a width)) on xs while a always (>= (1+ b) (+ a width)))))))
+
+(define-test (palimpsest palimpsest-resources-kept-as-written-in-a-drawing)
+  ;; the copy of a page with its objects drawn keeps the strings, names and numbers of the page's resources, its own
+  ;; or a page tree node's
+  (let ((resources (format nil "<< /Font << /F1 5 0 R >> /ColorSpace << /C [/Indexed /DeviceRGB 2 ~
+                                <2F80909CFF000102AA>] >> /Pattern << /P << /Matrix [0.00048828 0 0 1 0 0] >> >> >>")))
+    (dolist (own '(t nil))
+      (let* ((octets (pal-save '()
+                               (list (cons 1 "<< /Type /Catalog /Pages 2 0 R >>")
+                                     (cons 2 (format nil "<< /Type /Pages /Kids [3 0 R] /Count 1 ~@[/Resources ~a~] >>"
+                                                     (and (not own) resources)))
+                                     (cons 3 (format nil "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] ~
+                                                          ~@[/Resources ~a ~]/Contents 4 0 R >>" (and own resources)))
+                                     (list 4 :stream "" "BT /F1 12 Tf 72 700 Td (Kea) Tj ET")
+                                     (cons 5 "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"))))
+             (pdf (pal-read octets)) (revision (palimpsest::last-revision pdf))
+             (page (first (palimpsest::pages-of pdf revision)))
+             (text (palimpsest::overlaid-page-text pdf revision page 9 10 11 12)))
+        (pal-has text "<2F80909CFF000102AA>")
+        (pal-has text "0.00048828")
+        (pal-has text "/F1 5 0 R")
+        (pal-has text "/PalimpsestLabel 9 0 R")))))
+
+(define-test (palimpsest palimpsest-regions-joined-in-any-order)
+  ;; three pieces of one patch side by side are one region whichever comes last
+  (flet ((region (k) (palimpsest::make-copied-region :dx 40 :dy 40 :blocks 10 :distance 1 :x0 (* 100 k) :y0 0
+                                                     :x1 (+ 100 (* 100 k)) :y1 50)))
+    (dolist (order '((0 1 2) (0 2 1) (2 0 1)))
+      (let ((merged (palimpsest::merged-regions (mapcar #'region order))))
+        (is = 1 (length merged) "~s" order)
+        (is equal '(0 300 30) (list (palimpsest::copied-region-x0 (first merged))
+                                    (palimpsest::copied-region-x1 (first merged))
+                                    (palimpsest::copied-region-blocks (first merged))))))
+    ;; one of another shift stays apart
+    (let ((other (region 1)))
+      (setf (palimpsest::copied-region-dx other) 41)
+      (is = 2 (length (palimpsest::merged-regions (list (region 0) other)))))))
+
+(define-test (palimpsest palimpsest-tools-named-by-capitals-inside-words)
+  (flet ((names (text) (mapcar #'second (palimpsest::tools-in text))))
+    (is equal '() (names "Exodontia Clinic"))
+    (is equal '() (names "ROXODONT"))
+    (is equal '("Xodo") (names "Xodo 8"))
+    (is equal '("ExifTool") (names "%BeginExifToolUpdate"))))
+
+(define-test (palimpsest palimpsest-patterned-paper-not-searched-without-end)
+  ;; paper that repeats gives far more pairs of blocks alike than are kept: it is not judged, and that is said
+  (let* ((width 400) (grey (make-array (* width width) :element-type '(unsigned-byte 8)))
+         (tile (let ((state (sb-ext:seed-random-state 5)))
+                 (coerce (loop repeat (* 114 114) collect (+ 150 (random 60 state))) 'vector))))
+    (dotimes (y width)
+      (dotimes (x width) (setf (aref grey (+ (* y width) x)) (aref tile (+ (* (mod y 114) 114) (mod x 114))))))
+    (let ((words (list (palimpsest::make-word-box :x0 100 :y0 100 :x1 300 :y1 300))))
+      (progv (list (or (find-symbol "*COPIED-PAPER-PAIRS-MOST*" "PALIMPSEST") (gensym))) '(50000)
+        (is eq :repeats (palimpsest::copied-paper grey width width words 0 100)))
+      (true (consp (palimpsest::copied-paper grey width width words 0 100))))))
+
+(define-test (palimpsest palimpsest-region-finer-than-the-grid-may-be-honest)
+  ;; the rule of a region worth a look says what an honest scan shows, as the one for the record does
+  (let ((rule (car (last (assoc '(:off-grid :look) palimpsest::*block-piece-words* :test #'equal)))))
+    (pal-has rule "may have been put there")
+    (pal-has rule "Honest scans show such regions too")))
+
+(define-test (palimpsest palimpsest-thumbnail-of-an-even-fall-of-light)
+  ;; a picture whose light falls evenly down the page is its own negative turned half round: its thumbnail fits it
+  ;; as it is, whatever the noise
+  (dotimes (seed 20)
+    (let* ((state (sb-ext:seed-random-state seed)) (width 640) (height 480)
+           (noise (lambda (by) (- (random (1+ (* 2 by)) state) by)))
+           (grey (make-array (* width height) :element-type '(unsigned-byte 8)))
+           (thumbnail (make-array (* 160 120) :element-type '(unsigned-byte 8))))
+      (dotimes (y height)
+        (dotimes (x width)
+          (setf (aref grey (+ (* y width) x)) (+ 90 (round (* 110 y) height) (funcall noise 4)))))
+      (dotimes (y 120)
+        (dotimes (x 160) (setf (aref thumbnail (+ (* y 160) x)) (+ 90 (round (* 110 y) 120) (funcall noise 2)))))
+      (true (< 0.9 (first (palimpsest::thumbnail-likeness thumbnail 160 120 grey width height))) "seed ~d" seed)))
+  ;; a picture too narrow to be set beside its thumbnail is said to be so
+  (let ((grey (make-array (* 8000 500) :element-type '(unsigned-byte 8)))
+        (thumbnail (make-array (* 160 120) :element-type '(unsigned-byte 8))))
+    (dotimes (k (length grey)) (setf (aref grey k) (mod (* k 7) 251)))
+    (is string= "the picture is too narrow to be set beside its thumbnail"
+        (nth-value 1 (palimpsest::thumbnail-likeness thumbnail 160 120 grey 8000 500)))))
+
+(define-test (palimpsest palimpsest-black-and-white-runs-apart)
+  ;; a run at one offset is told whatever else on the page lies at it: two lines copied together are both told
+  (flet ((run (x y &optional (characters 6))
+           (loop for k below characters
+                 collect (list (palimpsest::make-glyph :x0 (+ x (* 14 k)) :y0 y :x1 (+ x 10 (* 14 k)) :y1 (+ y 12))
+                               :copy)))
+         (parts (pairs) (mapcar #'length (palimpsest::run-parts pairs 200))))
+    (is equal '(6) (parts (run 100 100)))
+    (is equal '(6 6) (parts (append (run 100 130) (run 100 100))))
+    (is equal '(6) (parts (append (run 100 100) (run 700 100 1) (run 100 900 1))))
+    ;; under three beside each other, and a line alike over its whole length, tell nothing
+    (is equal '() (parts (append (run 100 100 2) (run 100 900 2))))
+    (is equal '() (parts (run 100 100 40)))))
+
+(define-test (palimpsest palimpsest-grid-says-how-far-the-references-stray)
+  (is string= "every run of text begins or ends on one grid" (palimpsest::grid-words nil))
+  (is string= "every run of text begins or ends on one grid" (palimpsest::grid-words 0))
+  (is string= "runs of text begin or end on one grid, all but up to 9 in 100 of a file's"
+      (palimpsest::grid-words 1/12)))
+
+(define-test (palimpsest palimpsest-report-says-how-many-changes-it-leaves-out)
+  ;; a page changed in more lines than the report shows says how many more there are
+  (let* ((lines (loop for k below 75 collect (format nil "BT /F1 8 Tf 72 ~d Td (Line ~d) Tj ET" (- 760 (* 9 k)) k)))
+         (octets (pal-save (pal-save '() *pal-original-objects*)
+                           (list (list 4 :stream "" (format nil "~{~a~^~%~}" lines)))))
+         (text (palimpsest::pieces-text (palimpsest::report-pieces (pal-examined octets "many.pdf")))))
+    (true (cl-ppcre:scan "(?m)^    and [0-9]+ more$" text))))
+
+(define-test (palimpsest palimpsest-two-unjudged-pictures-of-a-page)
+  ;; two pictures of one page not judged for one reason are both told in the details
+  (let ((unjudged (fdefinition 'palimpsest::unjudged-pages)))
+    (unwind-protect
+         (progn
+           (setf (fdefinition 'palimpsest::unjudged-pages)
+                 (lambda (&rest arguments)
+                   (declare (ignore arguments))
+                   (list (list 1 '(:few) 2.0 3 0 0 nil nil) (list 1 '(:few) 2.0 5 0 0 nil nil))))
+           (let* ((found (first (palimpsest::unjudged-findings (palimpsest::make-revision :index 0) '() '())))
+                  (said (format nil "~s" (and found (palimpsest::finding-details found)))))
+             (pal-has (palimpsest::finding-words found) "on page 1:")
+             (pal-has said "3 characters set beside")
+             (pal-has said "5 characters set beside")))
+      (setf (fdefinition 'palimpsest::unjudged-pages) unjudged))))

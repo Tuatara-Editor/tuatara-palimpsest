@@ -162,7 +162,7 @@ set side by side, as their text is."
         for annot = (deref pdf revision value)
         for subtype = (and (pdf-dictionary-p annot) (pdf-get annot "/Subtype"))
         when (and (name-text subtype) (not (string= subtype "/Popup")))
-          collect (let* ((box (box-of (deref pdf revision (pdf-get annot "/Rect"))))
+          collect (let* ((box (box-of pdf revision (pdf-get annot "/Rect")))
                          (contents (let ((c (dref pdf revision annot "/Contents")))
                                      (and (stringp c) (plusp (length c)) c)))
                          (field (let ((name (dref pdf revision annot "/T"))) (and (stringp name) name)))
@@ -189,7 +189,7 @@ set side by side, as their text is."
                  (p (1+ (page-index page)))
                  (written (and number (written-in pdf revision number)))
                  (later (and written (plusp (revision-index written))))
-                 (box (box-of (deref pdf revision (pdf-get annot "/Rect"))))
+                 (box (box-of pdf revision (pdf-get annot "/Rect")))
                  (evidence (and number (object-evidence pdf revision number)))
                  (contents (let ((c (dref pdf revision annot "/Contents")))
                              (and (stringp c) (shorten-string c 80 :one-line t)))))
@@ -258,7 +258,8 @@ set side by side, as their text is."
                      (let* ((then (gethash name old))
                             (a (and then (field-value pdf before (third then)))) (b (field-value pdf r dict)))
                        (when (and then (not (equal a b)))
-                         (push (found :look (format nil "The form field ~s changed in ~a: ~s, before ~s."
+                         (push (found :look (format nil "The form field ~s changed in ~a: ~:[empty~;~:*~s~], before ~
+                                                         ~:[empty~;~:*~s~]."
                                                     name
                                                     (revision-name r)
                                                     b
@@ -408,15 +409,16 @@ program's way in words. See doc/measures.org.")
   "What tells the fonts PAGE of REVISION uses from other documents' fonts:
 the number of each font's object, and the name of each subset with its tag
 \(ABCDEF+Name); and as a second value, true when the page names a font and
-every font it names is a subset tagged by number (NUMBERED-TAG-P)."
+every font it names is a subset tagged by number (NUMBERED-TAG-P). The fonts
+of the forms it draws are not counted: the strings judged by them are those of
+the page's own content."
   (let ((keys '()) (numbered t) (any nil))
-    (loop for (nil . value) in (page-font-entries pdf revision page)
+    (loop for (nil . value) in (page-font-entries pdf revision page :forms nil)
           do (let ((font (font-of pdf revision value)))
                (setf any t)
                (when (font-number font) (pushnew (font-number font) keys))
-               (if (font-subset font)
-                   (pushnew (format nil "~a+~a" (font-subset font) (font-base font)) keys :test #'equal)
-                   (setf numbered nil))
+               (when (font-subset font)
+                 (pushnew (format nil "~a+~a" (font-subset font) (font-base font)) keys :test #'equal))
                (unless (and (font-subset font) (numbered-tag-p (font-subset font))) (setf numbered nil))))
     (values keys (and any numbered))))
 
@@ -546,16 +548,53 @@ as a file may nest without end."
       (walk value 0))
     (nreverse found)))
 
+(defun action-words (pdf revision action)
+  "What the dictionary ACTION in REVISION of PDF does, shortened: its address,
+the file it names or the beginning of its script, which may be a stream of its
+own; NIL when it says none."
+  (flet ((words (key)
+           (let ((value (dref pdf revision action key)))
+             (cond ((stringp value) value)
+                   ((pdf-dictionary-p value)
+                    ;; a script kept as a stream, or a file specification
+                    (let* ((number (pdf-ref-p (pdf-get action key)))
+                           (object (and number (revision-object pdf revision number)))
+                           (script (and object (pdf-indirect-get object :stream-start)
+                                        (stream-prefix pdf object 100)))
+                           (file (or (dref pdf revision value "/UF") (dref pdf revision value "/F"))))
+                      (cond (script (octets-latin-1 script)) ((stringp file) file))))))))
+    (let ((words (or (words "/URI") (words "/F") (words "/JS"))))
+      (and words (shorten-string words 100 :one-line t)))))
+
+(defun embedded-file (pdf revision value)
+  "The file the file specification VALUE in REVISION of PDF embeds (its /EF),
+as (NAME SIZE WRITTEN): its octets, NIL when not known, and the revision its
+stream was written in, NIL when it has none."
+  (let* ((ef (dref pdf revision value "/EF"))
+         (stream-ref (or (pdf-get ef "/UF") (pdf-get ef "/F")))
+         (stream (and (pdf-ref-p stream-ref) (revision-object pdf revision (second stream-ref))))
+         (size (or (dref pdf revision (dref pdf revision (and stream (pdf-indirect-get stream :value)) "/Params")
+                         "/Size")
+                   (and stream
+                        (pdf-indirect-get stream :stream-start)
+                        (- (pdf-indirect-get stream :stream-end) (pdf-indirect-get stream :stream-start)))))
+         (name (or (dref pdf revision value "/UF") (dref pdf revision value "/F"))))
+    (list (if (stringp name) name "(no name)") (and (integerp size) size)
+          (and stream (written-in pdf revision (pdf-indirect-get stream :number))))))
+
 (defun check-actions (pdf revision)
   "JavaScript, actions on opening, programs launched, addresses, forms sent
-and files embedded: named, never run or opened. An action is found as an
-object of its own and written inside another, as a link's /A is."
+and files embedded: named, never run or opened. An action or a file's
+specification is found as an object of its own and written inside another, as
+a link's /A and an annotation's /FS are."
   (let ((acts '()) (files '()) (failed '()))
     (dolist (n (live-numbers pdf revision))
       (guarding-item (failed "the actions of object ~d" n)
         (let* ((object (revision-object pdf revision n)) (value (and object (pdf-indirect-get object :value))))
           (dolist (action (dictionaries-within value))
-            (let ((kind (pdf-get action "/S")))
+            (when (and (pdf-get action "/EF") (not (name-p (dref pdf revision action "/Type") "/EmbeddedFile")))
+              (push (cons n (embedded-file pdf revision action)) files))
+            (let ((kind (dref pdf revision action "/S")))
               (when (and (stringp kind) (member kind '("/JavaScript"
                                                       "/Launch"
                                                       "/URI"
@@ -564,30 +603,11 @@ object of its own and written inside another, as a link's /A is."
                                                       "/GoToR"
                                                       "/GoToE"
                                                       "/RichMediaExecute") :test #'string=))
-                (push (list
-                        n
-                        (subseq kind 1)
-                        (let ((u (or (pdf-get action "/URI") (pdf-get action "/F") (pdf-get action "/JS"))))
-                          (and (stringp u) (shorten-string u 100 :one-line t))))
-                  acts))))
+                (push (list n (subseq kind 1) (action-words pdf revision action)) acts))))
           (when (pdf-dictionary-p value)
             (when (pdf-get value "/OpenAction") (push (list n "OpenAction" nil) acts))
             (when (and (pdf-get value "/AA") (not (pdf-get value "/FT")))
-              (push (list n "AA (actions on events)" nil) acts))
-            (when (and (pdf-get value "/EF") (not (name-p (pdf-get value "/Type") "/EmbeddedFile")))
-              (let* ((ef (dref pdf revision value "/EF"))
-                     (stream-ref (or (pdf-get ef "/UF") (pdf-get ef "/F")))
-                     (stream (and (pdf-ref-p stream-ref) (revision-object pdf revision (second stream-ref))))
-                     (size (or (pdf-get (dref pdf revision (and stream (pdf-indirect-get stream :value)) "/Params")
-                                        "/Size")
-                               (and stream
-                                    (pdf-indirect-get stream :stream-start)
-                                    (- (pdf-indirect-get stream :stream-end)
-                                       (pdf-indirect-get stream :stream-start))))))
-                (push (list n (let ((name (or (pdf-get value "/UF") (pdf-get value "/F"))))
-                                (if (stringp name) name "(no name)")) size
-                            (and stream (written-in pdf revision (pdf-indirect-get stream :number))))
-                      files)))))))
+              (push (list n "AA (actions on events)" nil) acts))))))
     (append failed
      (loop for (strength kinds one many) in '((:look ("JavaScript"
                                                       "Launch"

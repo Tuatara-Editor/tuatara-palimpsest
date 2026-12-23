@@ -174,17 +174,18 @@ three dots: \"Total\" or \"Tot ... 0\"."
 (defun cover-shape-p (mark)
   "True when MARK is a filled shape that can hide what is beneath it: its
 outline kept (at least 0.9 opaque) and its colour known, or what a shading
-paints, whose colour may not be known."
-  (and (eq (mark-kind mark) :fill) (mark-outline mark) (>= (mark-alpha mark) 0.9)
+paints, whose colour may not be known. One in a layer that is off is not
+drawn, so it hides nothing."
+  (and (eq (mark-kind mark) :fill) (mark-outline mark) (>= (mark-alpha mark) 0.9) (not (mark-hidden mark))
        (or (mark-colour mark) (shading-mark-p mark))))
 
 (defun cover-class (colour)
   "The kind of cover COLOUR makes, shapes of one kind hiding text together:
-:white (WHITE-P*), :black (each of red, green and blue at most 0.05),
-:unknown for a colour not known, else the colour to a fiftieth."
+:white (NEARLY-WHITE-P), :black (NEARLY-BLACK-P), :unknown for a colour not
+known, else the colour to a fiftieth."
   (cond ((null colour) :unknown)
-        ((white-p* colour) :white)
-        ((every (lambda (c) (<= c 0.05)) colour) :black)
+        ((nearly-white-p colour) :white)
+        ((nearly-black-p colour) :black)
         (t (mapcar (lambda (c) (round c 0.02)) colour))))
 
 (defun run-index (runs)
@@ -219,7 +220,8 @@ lies over, and LARGE, those too large to file; a run may come more than once."
 
 (defun page-covers (marks)
   "What the filled shapes among MARKS (a page's, in the order drawn) hide of
-the text drawn before them, seen (not in render mode 3 or 7). A list of
+the text drawn before them, seen (not in render mode 3 or 7, nor in a layer
+that is off). A list of
 entries, each a list (KIND SHAPES RUNS PART HIDDEN). KIND is :covered when
 the shapes of one kind (COVER-CLASS) laid over RUNS hide every character of
 them but spaces. KIND is :partly when they hide some of the one run in
@@ -232,6 +234,7 @@ middle (RUN-MIDDLE) it covers, drawn before or after it."
                                 (and (eq (mark-kind m) :text)
                                      (mark-frame m)
                                      (mark-stops m)
+                                     (not (mark-hidden m))
                                      (not (invisible-text-p m))))
                               (coerce marks 'list)))
          (shapes (remove-if-not #'cover-shape-p (coerce marks 'list)))
@@ -350,17 +353,17 @@ them, not against every run."
         (when (and (< (gethash (mark-text m) counts 0) 3) (or (null unrepeated) (< order unrepeated)))
           (setf unrepeated order))))))
 
-(defun background-run-p (run runs angle size &optional (counts (text-counts runs)) (orders (run-orders runs counts)))
-  "How RUN, a run of text among RUNS (a page's), is a watermark or background
+(defun background-run-p (run angle size counts orders)
+  "How RUN, one of a page's runs of text, is a watermark or background
 word, or NIL when it is none. It is :LIGHT when it is light (LIGHT-P), drawn
 before every text of the page that is not light, so under all of it, and one
 of these holds. It is turned from the page's text (ANGLE, PAGE-TEXT-USUAL) by
 *BACKGROUND-TURN* degrees or more. It is set at *BACKGROUND-SIZE* times its
 usual SIZE or more. It is written on the page three times or more (COUNTS,
-TEXT-COUNTS of RUNS). It is :TURNED when, of any colour, it is drawn before
-every other text of the page and turned by *BACKGROUND-TURN* degrees or more.
-ORDERS, the RUN-ORDERS of RUNS. The second value is how far it is turned, in
-degrees."
+the TEXT-COUNTS of the page's runs). It is :TURNED when, of any colour, it is
+drawn before every other text of the page and turned by *BACKGROUND-TURN*
+degrees or more. ORDERS, the RUN-ORDERS of the page's runs. The second value
+is how far it is turned, in degrees."
   (let ((turn (and angle (mark-frame run) (turn-between (run-angle run) angle))))
     (values (and (mark-frame run)
                  (cond ((and (light-p (mark-colour run))
@@ -379,6 +382,11 @@ degrees."
 hairline of 0.1 point disappears at a glance; a callout's border is TikZ's
 thin line, 0.4 TeX points (0.398 points), or more.")
 
+(defparameter *seen-lightness-most* 80
+  "The lightest (LIGHTNESS) a thin line may be and still be seen against
+white at a glance, as an outline (OUTLINE-SHOWS-P) or as the ink of a
+drawing (SEEN-INK).")
+
 (defun outline-shows-p (shape)
   "True when the filled SHAPE's outline (MARK-STROKE) shows: at least 0.9
 opaque, dark enough to see against white (a lightness of 80 or less,
@@ -387,7 +395,7 @@ corners or more within what it is clipped to. A blend mode other than
 Normal leaves the shape no outline (MARK-OUTLINE) at all. The spans of each
 clip are worked out once for each height corners share."
   (let ((stroke (mark-stroke shape)))
-    (and stroke (>= (mark-stroke-alpha shape) 0.9) (<= (lightness stroke) 80)
+    (and stroke (>= (mark-stroke-alpha shape) 0.9) (<= (lightness stroke) *seen-lightness-most*)
          (mark-stroke-width shape) (>= (mark-stroke-width shape) *outline-least-width*)
          (let ((inside 0) (all 0)
                (spans (mapcar (lambda (clip) (cons clip (make-hash-table))) (mark-clips shape))))
@@ -409,11 +417,11 @@ clip are worked out once for each height corners share."
 
 (defun own-text-shows-p (text shape run)
   "True when TEXT, the text a filled SHAPE carries, is seen and is words or
-figures. It is drawn (not in render mode 3 or 7), not of the shape's own
+figures. It is drawn (not in render mode 3 or 7, nor in a layer that is off), not of the shape's own
 kind of colour (COVER-CLASS), at least 0.9 opaque, at least 4 points high
 and half the height of RUN, the text the shape lies over (when RUN is
 given). It holds two letters or figures or more."
-  (and (eq (mark-kind text) :text) (not (invisible-text-p text))
+  (and (eq (mark-kind text) :text) (not (invisible-text-p text)) (not (mark-hidden text))
        (mark-colour text) (not (equal (cover-class (mark-colour text)) (cover-class (mark-colour shape))))
        (>= (mark-alpha text) 0.9)
        (>= (mark-size text) (max 4 (if run (* 0.5 (mark-size run)) 0)))
@@ -499,15 +507,15 @@ hides is a line to write on (RULE-RUN-P), with a hint beside it at most
          (every (lambda (run) (or (rule-run-p run) (hint-run-p run value))) runs)
          (tight-round-p shape value :across nil))))
 
-(defun map-label-p (run shape marks runs &optional (counts (text-counts runs)) (orders (run-orders runs counts)))
+(defun map-label-p (run shape marks counts orders)
   "True when the filled SHAPE over RUN is a label laid on a map. It is a pill
 tight round its own text (TIGHT-ROUND-P), which follows it straight away
 and shows (OWN-TEXT-SHOWS-P). It lies over RUN set at the same angle as a
 street's name, written on the page three times or more, with every text
 drawn before it written three times or more too. These are names laid down
-first, under the labels, not a line of the document's body. MARKS and RUNS
-are the page's, in the order drawn, COUNTS the TEXT-COUNTS of RUNS and ORDERS
-their RUN-ORDERS."
+first, under the labels, not a line of the document's body. MARKS are the
+page's, in the order drawn, COUNTS the TEXT-COUNTS of its runs of text and
+ORDERS their RUN-ORDERS."
   (let ((label (text-after shape marks)))
     (flet ((repeated-p (m) (>= (gethash (mark-text m) counts 0) 3)))
       (and label (mark-frame label) (mark-frame run)

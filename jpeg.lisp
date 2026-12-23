@@ -50,12 +50,7 @@ when it keeps one."
 
 (defparameter *thumbnail-most-octets* 65536
   "The most octets an EXIF thumbnail may take: an EXIF lies in one segment of
-at most 64 KB, its thumbnail within it.")
-
-(defun start-of-frame-p (marker)
-  "True when MARKER, a JPEG segment's, begins a frame (SOF0 to SOF15): not
-DHT, JPG nor DAC, which share its range."
-  (and (<= #xc0 marker #xcf) (not (member marker '(#xc4 #xc8 #xcc)))))
+at most 64 KiB, its thumbnail within it.")
 
 (defun huffman-standard-p (octets start end)
   "True when every Huffman table of the DHT segment of OCTETS from START to
@@ -173,7 +168,7 @@ name tables cut short as no whole set is named."
                              (setf (svref numbered number) table)
                              (unless first-read (setf first-read table))))
                          (incf at (1+ size)))))
-             ((start-of-frame-p marker)
+             ((jpeg-frame-marker-p marker)
               (when (and (null (jpeg-layout-frame layout)) (<= (+ start 6) end))
                 (setf (jpeg-layout-frame layout) marker
                       (jpeg-layout-height layout) (octets-integer octets (+ start 1) 2 :big-endian t)

@@ -147,10 +147,8 @@ true when it lies at the same place on two pages or more, or is taller by
 half than the taller type of its page, as a stamp, a logo or a signature laid
 on the pages by software is (LAID-PIECES). BACKING is, for an :OWN region,
 what else on it agrees (BACKED-PIECES). :COPIES means characters within it
-are copies of others the same pixel for pixel. :WORDS means a word within it
-is unlike the rest both in how it looks and where it sits. :ALONE means
-nothing agrees, and it is worth a look though its blocks alone would make it
-strong."
+are copies of others the same pixel for pixel. :ALONE means nothing agrees,
+and it is worth a look though its blocks alone would make it strong."
   page picture x0 y0 x1 y1 kind strength flat (above 0) usual way (characters 1) (showing 1) laid backing)
 
 (defun counted-middle (counts)
@@ -263,9 +261,8 @@ PIECE (a BLOCK-PIECE)."
 
 (defun piece-met-p (piece reading)
   "True when another sign of READING (a SCAN-READING) meets PIECE: a
-character of a group of its copies, a word of its scans unlike the rest
-\(SCAN-PICTURE-ODD), or a region of another kind among its pieces, its box
-overlapping PIECE's."
+character of a group of its copies, or a word of its scans unlike the rest
+\(SCAN-PICTURE-ODD), its box overlapping PIECE's."
   (or (loop for (group) in (scan-reading-copies reading)
             thereis (some (lambda (g)
                             (box-meets-piece-p piece (glyph-page g) (glyph-picture g)
@@ -279,13 +276,7 @@ overlapping PIECE's."
                                            (word-box-x0 word) (word-box-y0 word)
                                            (word-box-x1 word) (word-box-y1 word))))
                     (scan-picture-odd scan)))
-            (scan-reading-scans reading))
-      (some (lambda (other)
-              (and (not (eq other piece)) (not (eq (block-piece-kind other) (block-piece-kind piece)))
-                   (box-meets-piece-p piece (block-piece-page other) (block-piece-picture other)
-                                      (block-piece-x0 other) (block-piece-y0 other)
-                                      (block-piece-x1 other) (block-piece-y1 other))))
-            (scan-reading-pieces reading))))
+            (scan-reading-scans reading))))
 
 (defun glyph-in-piece-p (piece glyph)
   "True when the middle of GLYPH lies within PIECE (a BLOCK-PIECE), on its page and picture."
@@ -298,7 +289,8 @@ JPEG's own grid (WHY :GRID), when its characters lie each a whole number of
 blocks of 8 pixels from the others across and down. They must also be all within
 one region of PIECES that carries JPEG blocks of its own, or carrying a JPEG's
 block at one placement (SUPPORTED-WAYS), two of them at least and every one
-whose blocks could be measured. A JPEG keeps the same character drawn twice on
+whose blocks could be measured, or all too narrow or low to hold a block, so
+that nothing tells a JPEG's hand from a copy. A JPEG keeps the same character drawn twice on
 its grid the same pixel for pixel, as the repeated figures of a date stamp kept
 as a JPEG and laid into a page kept without loss are. Returns COPIES."
   (let ((rows (make-array 0 :element-type 'double-float)))
@@ -308,11 +300,14 @@ as a JPEG and laid into a page kept without loss are. Returns COPIES."
                  (multiple-value-bind (scores room) (glyph-block-scores glyph rows)
                    (setf rows room)
                    (values (supported-ways scores) (some (lambda (v) (>= v 0)) scores)))
-                 (values nil nil))))
+                 (values nil nil)))
+           (blockless-p (glyph)
+             ;; true when its cut, the paper about it too, holds no block of 8 by 8 pixels
+             (and (glyph-pixels glyph)
+                  (or (< (glyph-width glyph) 8) (< (length (glyph-pixels glyph)) (* 8 (glyph-width glyph)))))))
       (dolist (c copies copies)
-        (destructuring-bind (group difference block alike strength &rest more) c
-          (declare (ignore difference block alike more))
-          (when (and (eq strength :strong)
+        (let ((group (copy-group-glyphs c)))
+          (when (and (eq (copy-group-strength c) :strong)
                      (every (lambda (g) (and (zerop (mod (- (glyph-x0 g) (glyph-x0 (first group))) 8))
                                              (zerop (mod (- (glyph-y0 g) (glyph-y0 (first group))) 8))))
                             group)
@@ -320,6 +315,7 @@ as a JPEG and laid into a page kept without loss are. Returns COPIES."
                                  (and (eq (block-piece-kind p) :own)
                                       (every (lambda (g) (glyph-in-piece-p p g)) group)))
                                pieces)
+                         (every #'blockless-p group)
                          (let ((measured (loop for g in group
                                                for (ways seen) = (multiple-value-list (ways g))
                                                when seen collect ways)))
@@ -517,7 +513,8 @@ Returns COPIES."
           (push g (gethash (picture-key g) on-page)))))
     (flet ((source-p (copy most)
              ;; one of the page's characters COPY fits best at a glance is COPY with its greys changed
-             (let ((near (sort (loop for g in (gethash (picture-key copy) on-page)
+             (let ((ink (copy-ink copy))
+                   (near (sort (loop for g in (gethash (picture-key copy) on-page)
                                      for apart = (coarse-regreyed-distance copy g)
                                      when apart collect (cons apart g))
                                #'< :key #'car)))
@@ -525,7 +522,7 @@ Returns COPIES."
                          repeat *light-sources-most*
                          do (job-check-stop)
                          thereis (and (not (same-pixels-p copy g))
-                                      (multiple-value-bind (d slope) (regreyed-distance copy g)
+                                      (multiple-value-bind (d slope) (regreyed-distance copy g :ink ink)
                                         (and d (<= (/ d slope) most)))))
                    ;; a light copy turned as well: its grain follows its source's
                    (grain-source copy (gethash (picture-key copy) on-page))))))
@@ -634,7 +631,7 @@ the line falls, or either spreads by less than 10 grey levels."
   "The offsets across and down, in pixels, at which a source is laid under a
 copy (REGREYED-DISTANCE, SOURCE-PLACEMENT).")
 
-(defun regreyed-distance (copy source &optional (turn 0) (slack 1) (colours t))
+(defun regreyed-distance (copy source &key (turn 0) (slack 1) (colours t) ink)
   "How near the ink of the character COPY comes to SOURCE's pixels with their
 greys changed by one rule for all of them, a darker grey always the darker, as
 an ink recoloured is: the least root of the mean squared difference, in grey
@@ -652,7 +649,8 @@ SLACK pixels unturned, within three turned), or the ink is under 20 pixels or
 spreads by less than 10 grey levels. A copy read in a mark too faint to be
 letters (WORD-BOX-FAINT), cut at a level of its own, may be as small as half its
 source or three pixels larger: a character made lighter until its edge is paper
-loses that edge."
+loses that edge. INK is COPY's ink (COPY-INK), for a caller that measures it
+against many; without it, it is taken here."
   (let* ((w (glyph-box-width copy)) (h (glyph-box-height copy))
          (sw (glyph-box-width source)) (sh (glyph-box-height source))
          (turned (>= (abs turn) 1/2))
@@ -665,7 +663,7 @@ loses that edge."
       (when (and (glyph-pixels copy) (glyph-pixels source)
                  (sized-p w (if turned (+ (* sw (cos radians)) (* sh (sin radians))) sw))
                  (sized-p h (if turned (+ (* sh (cos radians)) (* sw (sin radians))) sh)))
-        (let ((ink (copy-ink copy)) (best nil) (best-slope nil))
+        (let ((ink (or ink (copy-ink copy))) (best nil) (best-slope nil))
           (when (>= (length ink) 20)
             (dolist (pixels (cons (glyph-pixels source) (and colours (glyph-channels source))))
               (dolist (angle (if turned (list radians (- radians)) '(0d0)))
@@ -675,15 +673,16 @@ loses that edge."
                       (when (and d (or (null best) (< d best))) (setf best d best-slope slope))))))))
           (values best best-slope))))))
 
-(defun regreyed-copy-p (copy source most &optional (turn 0))
+(defun regreyed-copy-p (copy source most &optional (turn 0) ink)
   "True when the ink of the character COPY is SOURCE's pixels with their
 greys changed by one rule, turned TURN degrees or not: within MOST grey
 levels of it (REGREYED-DISTANCE), but not the same pixels (SAME-PIXELS-P),
-which are prints of one figure, found as copies of each other. The scanner's
+which are prints of one figure, found as copies of each other. INK is as
+REGREYED-DISTANCE takes it. The scanner's
 grain in the colours a recolouring drops is what is left; another character
 of the same size stands tens of grey levels off."
   (and (not (same-pixels-p copy source))
-       (let ((d (regreyed-distance copy source turn)))
+       (let ((d (regreyed-distance copy source :turn turn :ink ink)))
          (and d (<= d most)))))
 
 (defparameter *source-turn-most* 15
@@ -872,32 +871,21 @@ time grows with the pixels of the box."
                      (incf to)))
           (values own-grain their-grain (max 0 (- (+ left 1) columns rows))))))))
 
-(defun cut-grain-pairs (own own-across w h light theirs across rows theirs-light mx my c s
-                        &key (margin 2) (clear margin) (white 256))
-  "The fine grain of the paper of one cut beside another's laid under it
-\(CUT-GRAIN, which see for the arguments), each pixel's as (OWN'S . THEIRS),
-in a list, NIL for none; as a second value, how many of them are free."
-  (multiple-value-bind (own-grain their-grain free)
-      (cut-grain own own-across w h light theirs across rows theirs-light mx my c s
-                 :margin margin :clear clear :white white)
-    (values (map 'list #'cons own-grain their-grain) free)))
-
 (defun grain-pairs (copy source pixels radians dx dy)
   "The fine grain of the paper about COPY's ink beside SOURCE's, SOURCE laid
-under COPY turned RADIANS, DX and DY pixels off middle to middle
-\(CUT-GRAIN-PAIRS): the pixels of COPY's box two pixels or more from its ink
-\(the 25 about each all lighter than three quarters of the way from the
-darkest to the lightest grey of the box) whose 9 fall on paper of PIXELS too
-\(SOURCE's grey levels or one of its colours, lighter than three quarters of
-the way across SOURCE's box)."
+under COPY turned RADIANS, DX and DY pixels off middle to middle, as CUT-GRAIN
+gives it: COPY's grain, SOURCE's, and how many of the pixels are free. They are
+the pixels of COPY's box two pixels or more from its ink (the 25 about each all
+lighter than three quarters of the way from the darkest to the lightest grey of
+the box) whose 9 fall on paper of PIXELS too (SOURCE's grey levels or one of its
+colours, lighter than three quarters of the way across SOURCE's box)."
   (let ((across (glyph-width source)))
-    (cut-grain-pairs (glyph-pixels copy) (glyph-width copy) (glyph-box-width copy) (glyph-box-height copy)
-                     (box-light (glyph-pixels copy) (glyph-width copy) (glyph-box-width copy)
-                                (glyph-box-height copy))
-                     pixels across (floor (length pixels) across)
-                     (float (box-light pixels across (glyph-box-width source) (glyph-box-height source)) 1d0)
-                     (+ 2 (/ (glyph-box-width source) 2d0) dx) (+ 2 (/ (glyph-box-height source) 2d0) dy)
-                     (float (cos radians) 1d0) (float (sin radians) 1d0))))
+    (cut-grain (glyph-pixels copy) (glyph-width copy) (glyph-box-width copy) (glyph-box-height copy)
+               (box-light (glyph-pixels copy) (glyph-width copy) (glyph-box-width copy) (glyph-box-height copy))
+               pixels across (floor (length pixels) across)
+               (float (box-light pixels across (glyph-box-width source) (glyph-box-height source)) 1d0)
+               (+ 2 (/ (glyph-box-width source) 2d0) dx) (+ 2 (/ (glyph-box-height source) 2d0) dy)
+               (float (cos radians) 1d0) (float (sin radians) 1d0))))
 
 (defun middle-distance (numbers)
   "The middle of the distances from 0 of NUMBERS, a vector of double floats
@@ -945,21 +933,10 @@ each of APART."
                             (/ (- sab (/ (* sa sb) n)) (sqrt (* va vb)))))
                         apart)))))))))
 
-(defun clipped-correlation (pairs)
-  "The correlation, from -1 to 1, of the pairs of numbers PAIRS, each
-\(A . B), each number farther from 0 than three times the middle of its
-kind's distances from 0 counted as that far (CLIPPED-GRAIN-CORRELATIONS).
-NIL for no pairs, when half or more of either kind are 0, or when either
-does not vary."
-  (first (clipped-grain-correlations
-          (map '(simple-array double-float (*)) (lambda (p) (float (car p) 1d0)) pairs)
-          (map '(simple-array double-float (*)) (lambda (p) (float (cdr p) 1d0)) pairs)
-          '(0))))
-
 (defun shared-grain (copy source radians dx dy)
   "How closely the fine grain of the paper about the ink of the character
 COPY follows SOURCE's, SOURCE laid under it turned RADIANS, DX and DY pixels
-off middle to middle: the correlation (CLIPPED-CORRELATION) of how far each
+off middle to middle: the correlation (CLIPPED-GRAIN-CORRELATIONS) of how far each
 pixel of paper two pixels or more from COPY's ink, on paper of SOURCE too,
 lies from the middle grey of the 9 about it, in COPY and in SOURCE where it
 falls (GRAIN-PAIRS). Where SOURCE holds colours (GLYPH-CHANNELS), the
@@ -970,9 +947,9 @@ many of the pixels judged are free (GRAIN-PAIRS). NIL when fewer than
 *SHARED-GRAIN-PIXELS* pixels are judged, or either holds no grain."
   (let ((best nil) (best-n 0))
     (dolist (pixels (cons (glyph-pixels source) (glyph-channels source)))
-      (multiple-value-bind (pairs free) (grain-pairs copy source pixels radians dx dy)
-        (when (>= (length pairs) *shared-grain-pixels*)
-          (let ((r (clipped-correlation pairs)))
+      (multiple-value-bind (own theirs free) (grain-pairs copy source pixels radians dx dy)
+        (when (>= (length own) *shared-grain-pixels*)
+          (let ((r (first (clipped-grain-correlations own theirs '(0)))))
             (when (and r (or (null best) (> r best))) (setf best r best-n free))))))
     (and best (values best best-n))))
 
@@ -1155,36 +1132,19 @@ of OTHERS' words. Up to 200 of OTHERS are measured."
              (>= (median-of (mapcar #'second lines)) *stamp-ground-apart-least*))))))
 
 (defun drawn-grain-p (group page-glyphs &optional blank turn)
-  "True when the characters of GROUP, a group of copies, carry less grain than a
-scan gives. That is when the middle of how far their cores stray
-\(GLYPH-CORE-SPREAD, the median deviation of their pixels no lighter than
-halfway from the darkest to the lightest of their boxes) is under
-*STAMP-GRAIN-MOST* of the middle of how far the cores of the characters of
-PAGE-GLYPHS, those of their page in no stamp, of their size stray: as wide
-within a pixel and as tall within two, else as wide, else all of them, three at
-least. A thin stroke strays unlike a round letter, so a copied 1 is set beside
-the page's 1s and ls. Nor are they drawn when their ink is that of one of
-PAGE-GLYPHS with its greys changed, as laid or turned TURN degrees, the turn
-measured of their words, within *REGREYED-SHARE* of how far the paper within the
-page's characters strays (REGREYED-COPY-P): a character of the page recoloured,
-cut out of its paper or turned, and copied into the stamp. Nor when one of them
-carries the grain of one of PAGE-GLYPHS, turned up to *SOURCE-TURN-MOST* degrees
-\(GRAIN-SOURCE), as a copy turned as well lies off its source's ink by more than
-the scanner's grain while its grain still follows the source's. A stamp a
-program drew carries no grain of the scan; a stamp pressed on paper and scanned
-carries the page's, and so do the page's characters copied into a stamp. The
-cores of a thin face's strokes are mostly their smoothed edge, which strays as a
-scan's grain does, so they are also drawn when the paper within their boxes
-strays less than *STAMP-PAPER-GRAIN-MOST* of what the paper within the boxes of
-the page's characters does (GLYPH-PAPER-GRAIN), on a page whose paper strays by
-*STAMP-PAPER-GRAIN-LEAST* or more: a figure drawn on a clean ground keeps it
-clean, a piece of the page copied carries the page's grain on its paper. Where
-fewer than three of the page's characters hold paper within their boxes (thin
-type cut into strokes), BLANK, how far the page's blank paper strays
-\(BLANK-PAPER-NOISE), stands for theirs. Last, they are drawn when their colours
-lie on one line from an ink to a ground of their own (DRAWN-COLOURS-P), as a
-figure drawn and smoothed by a program, however its smoothing makes its core
-stray."
+  "True when the characters of GROUP, a group of copies, were drawn by a program
+and not scanned: they carry less grain than PAGE-GLYPHS, the characters of their
+page in no stamp, do. Their cores stray less (GLYPH-CORE-SPREAD,
+*STAMP-GRAIN-MOST*) than those of the page's characters nearest them in size,
+three at least; or the paper within their boxes does (GLYPH-PAPER-GRAIN,
+*STAMP-PAPER-GRAIN-MOST*), where the page's strays by *STAMP-PAPER-GRAIN-LEAST*
+or more; or their colours lie on one line from an ink to a ground
+\(DRAWN-COLOURS-P). BLANK, how far the page's blank paper strays
+\(BLANK-PAPER-NOISE), stands for the paper within the page's characters where
+fewer than three hold any. Never when they are one of PAGE-GLYPHS recoloured, as
+laid or turned TURN degrees, the turn of their words (REGREYED-COPY-P,
+*REGREYED-SHARE*), or carry the grain of one (GRAIN-SOURCE). What each measure
+was set by is in doc/measures.org."
   (flet ((size-p (g w h)
            (and (or (null h) (<= (abs (- (glyph-box-height g) h)) 2))
                 (<= (abs (- (glyph-box-width g) w)) 1))))
@@ -1203,11 +1163,12 @@ stray."
                    (and paper page (>= page *stamp-paper-grain-least*)
                         (< (median-of paper) (* *stamp-paper-grain-most* page))))
                  (drawn-colours-p group others))
-             (notany (lambda (g)
-                       (and page (not (member g group))
-                            (or (regreyed-copy-p one g (* *regreyed-share* page))
-                                (and turn (regreyed-copy-p one g (* *regreyed-share* page) turn)))))
-                     page-glyphs)
+             (let ((ink (and (glyph-pixels one) (copy-ink one))))
+               (notany (lambda (g)
+                         (and page (not (member g group))
+                              (or (regreyed-copy-p one g (* *regreyed-share* page) 0 ink)
+                                  (and turn (regreyed-copy-p one g (* *regreyed-share* page) turn ink)))))
+                       page-glyphs))
              ;; turned as well as recoloured, its ink no longer fits its source closely, but its grain still follows
              (not (grain-source one (remove-if (lambda (g) (member g group)) page-glyphs))))))))
 
@@ -1282,55 +1243,28 @@ turns its characters' line with it, however each is cut."
 the root of the summed squares of their differences."
   (sqrt (reduce #'+ (mapcar (lambda (x y) (expt (- x y) 2)) a b))))
 
-(defun backed-pieces (pieces copies scans)
+(defun backed-pieces (pieces copies)
   "PIECES (BLOCK-PIECEs of all the scanned pictures of a file), each strong
-:OWN one kept strong only when another sign agrees on its region. One sign
-is a character within it one of a group of COPIES (COPIED-GLYPHS) the same
-pixel for pixel, a strong sign, whose others lie outside it (copies all
-within it may be a stamp's repeated figures), the group not laid on by
-software. Else it is a word within it unlike the rest both in how it looks
-and where it sits, on a picture of SCANS whose grain was judged, none of its
-characters stamp-like (STAMP-LIKE-GLYPHS): a stamp drawn by software and laid
-turned or in another ink looks sharp and sits apart for the one cause that
-also explains its blocks. One that nothing else agrees on is worth a look,
-its BACKING :ALONE: a stamp, a date or a patch kept as a JPEG and laid into a
-page kept without loss by honest software carries the same blocks. So is a
-piece LAID (LAID-PIECES): such a stamp, logo or signature explains its
-blocks, its copies on other pages and its words unlike the page's alike, so
-they are no second sign. Returns PIECES."
-  (let ((stamp-like (make-hash-table :test 'eq)))
-    (flet ((stamp-like-p (scan word)
-             (let ((like (or (gethash scan stamp-like)
-                             (setf (gethash scan stamp-like)
-                                   (let ((table (make-hash-table :test 'eq)))
-                                     (dolist (g (stamp-like-glyphs (scan-picture-glyphs scan)) table)
-                                       (setf (gethash (glyph-word g) table) t)))))))
-               (gethash word like))))
-      (dolist (p pieces pieces)
-        (when (and (eq (block-piece-kind p) :own) (eq (block-piece-strength p) :strong))
-          (setf (block-piece-backing p)
-                (cond ((block-piece-laid p) :alone)
-                      ((loop for (group nil nil nil strength nil laid) in copies
-                             thereis (and (eq strength :strong) (not laid)
-                                          (some (lambda (g) (glyph-in-piece-p p g)) group)
-                                          (notevery (lambda (g) (glyph-in-piece-p p g)) group)))
-                       :copies)
-                      ((some (lambda (scan)
-                               (and (scan-picture-judged scan)
-                                    (some (lambda (odd)
-                                            (let ((word (car odd)))
-                                              (and (looks-and-sits-unlike-p (cdr odd) (scan-picture-paper scan))
-                                                   (box-in-piece-p p (page-index (scan-picture-page scan))
-                                                                   (mark-object (scan-picture-mark scan))
-                                                                   (word-box-x0 word) (word-box-y0 word)
-                                                                   (word-box-x1 word) (word-box-y1 word))
-                                                   (not (stamp-like-p scan word)))))
-                                          (scan-picture-odd scan))))
-                             scans)
-                       :words)
-                      (t :alone)))
-          (when (eq (block-piece-backing p) :alone)
-            (setf (block-piece-strength p) :look)))))))
+:OWN one kept strong only when a character within it is one of a group of
+COPIES (COPIED-GLYPHS) the same pixel for pixel, a strong sign, whose others
+lie outside it (copies all within it may be a stamp's repeated figures), the
+group not laid on by software. One that has none is worth a look, its BACKING
+:ALONE: a stamp, a date or a patch kept as a JPEG and laid into a page kept
+without loss by honest software carries the same blocks. A word within it
+unlike the page in how it looks and where it sits is no second sign, as such
+a date is drawn sharper on cleaner paper and lies a little off the line for
+the one cause that explains its blocks. So is a piece LAID (LAID-PIECES): such
+a stamp, logo or signature explains its blocks and its copies on other pages
+alike. Returns PIECES."
+  (dolist (p pieces pieces)
+    (when (and (eq (block-piece-kind p) :own) (eq (block-piece-strength p) :strong))
+      (if (and (not (block-piece-laid p))
+               (loop for (group nil nil nil strength nil laid) in copies
+                     thereis (and (eq strength :strong) (not laid)
+                                  (some (lambda (g) (glyph-in-piece-p p g)) group)
+                                  (notevery (lambda (g) (glyph-in-piece-p p g)) group))))
+          (setf (block-piece-backing p) :copies)
+          (setf (block-piece-backing p) :alone (block-piece-strength p) :look)))))
 
 (defun jpeg-pieces (glyphs &key jpeg)
   "The regions of a scanned picture, from its characters GLYPHS, whose JPEG
@@ -1451,6 +1385,18 @@ picture of fewer than 40 characters, too few to tell its blocks."
                                          (>= (* 2 measured) (- n (length inside)))) :strong)
                                    (t :look)))))))))))))))
 
+(defun joined-near (things near-p into)
+  "THINGS with those near one another made one, whatever order they come in: of
+each thing and those before it that NEAR-P, a function of the thing and another,
+is true of, INTO, a function of the same two, adds the other to the thing. A
+thing between two others so joins both."
+  (let ((out '()))
+    (dolist (thing things out)
+      (let ((near (remove-if-not (lambda (other) (funcall near-p thing other)) out)))
+        (setf out (set-difference out near))
+        (dolist (other near) (funcall into thing other))
+        (push thing out)))))
+
 (defun join-block-pieces (pieces &optional (across 3))
   "PIECES (BLOCK-PIECEs of one picture, of one kind) with those whose boxes
 touch or are within ACROSS pixels of each other across and three down made
@@ -1470,16 +1416,10 @@ for the region."
                                                (block-piece-flat a)
                                                (block-piece-flat b))
                  (block-piece-characters a) (+ (block-piece-characters a) (block-piece-characters b)))))
-    (let ((out '()))
-      (dolist (p pieces)
-        ;; P joins every region it is near, and they one another through it
-        (let ((near (remove-if-not (lambda (o) (near-p p o)) out)))
-          (setf out (set-difference out near))
-          (dolist (o near) (into p o))
-          (push p out)))
-      (sort out (lambda (a b) (or (< (block-piece-y0 a) (block-piece-y0 b))
-                                  (and (= (block-piece-y0 a) (block-piece-y0 b))
-                                       (< (block-piece-x0 a) (block-piece-x0 b)))))))))
+    (sort (joined-near pieces #'near-p #'into)
+          (lambda (a b) (or (< (block-piece-y0 a) (block-piece-y0 b))
+                            (and (= (block-piece-y0 a) (block-piece-y0 b))
+                                 (< (block-piece-x0 a) (block-piece-x0 b))))))))
 
 (defun picture-page-box (mark box width height &optional tilt)
   "The box (X0 Y0 X1 Y1) on the page of BOX, pixels of the picture MARK draws,
@@ -1539,10 +1479,9 @@ examined as a page, when that file is a JPEG."
                             "characters of one region whose blocks are flat at one placement, and far less flat a "
                             "pixel or more from it, carry a JPEG's grid of their own, which no other part of the page "
                             "does: they were saved as a JPEG on their own and laid back. Here another sign agrees on "
-                            "the same region: characters within it are copies of others the same pixel for pixel, or a "
-                            "word within it is unlike the rest both in how it looks and where it sits. Together they "
-                            "tell of a piece cut out to be changed or moved. A smooth or blurred patch of a scan is "
-                            "flat however a block sits on it."))
+                            "the same region: characters within it are copies of others the same pixel for pixel. "
+                            "Together they tell of a piece cut out to be changed or moved. A smooth or blurred patch "
+                            "of a scan is flat however a block sits on it."))
     ((:own :alone) #.(concatenate 'string "carries JPEG blocks of its own, which the rest of the scan lacks: a piece "
                                           "saved apart and laid in, or a stamp, a date or a patch kept as a JPEG and "
                                           "laid into the page by the software that made it")
@@ -1557,9 +1496,9 @@ examined as a page, when that file is a JPEG."
                             "be changed or moved is saved so; so is a stamp, a date or a patch of a scan that an "
                             "office's software keeps as a JPEG and lays into a page kept without loss, honestly, and "
                             "the pixels do not tell the two apart. Alone, it is worth a look; it is a strong sign only "
-                            "when another sign agrees on the same region, characters within it copies of others the "
-                            "same pixel for pixel, or a word within it unlike the rest both in how it looks and where "
-                            "it sits."))
+                            "when characters within it are copies of others the same pixel for pixel. A word within it "
+                            "unlike the rest in how it looks and where it sits says no more, as a date laid in so is "
+                            "drawn sharper than the page and lies a little off its line."))
     ((:own :look) #.(concatenate 'string "has a block flatter at one placement than at the others, as a JPEG's are: a "
                                          "piece saved apart and laid in, or the scan smoother there by chance")
      #.(concatenate 'string "have blocks flatter at one placement than at the others, as a JPEG's are: pieces saved "
@@ -1579,15 +1518,16 @@ examined as a page, when that file is a JPEG."
                             "and the finest detail of every block set to nothing. A region whose blocks on that grid "
                             "keep their finest detail may have been put there after the page was saved. No value of "
                             "it parts such regions on honest scans from pieces laid in, and honest scans show them "
-                            "too, so a region no other sign meets (copies, a word unlike the rest, a region of "
-                            "another kind) is for the record, its place given."))
+                            "too, so a region no other sign meets (copies, a word unlike the rest) is for the "
+                            "record, its place given."))
     ((:off-grid :look) #.(concatenate 'string "lacks the JPEG blocks the rest of the scan carries on its grid: a piece "
                                               "laid in after the scan was saved as a JPEG")
      "lack the JPEG blocks the rest of the scan carries on its grid: pieces laid in after the scan was saved as a JPEG"
      #.(concatenate 'string "A scan saved as a JPEG has its blocks of 8 by 8 pixels on one grid across the whole page, "
                             "and the finest detail of every block set to nothing. A region whose blocks on that grid "
-                            "keep their finest detail was put there after the page was saved: a piece laid in from "
-                            "elsewhere or from the page itself, or text a scanner's software stamped on afterwards.")))
+                            "keep their finest detail may have been put there after the page was saved: a piece laid "
+                            "in from elsewhere or from the page itself, or text a scanner's software stamped on "
+                            "afterwards. Honest scans show such regions too, where the scan is finer.")))
   "What is said of the regions of JPEG-PIECES, by (KIND STRENGTH), or (:OWN
 :ALONE) for a region with blocks of its own that nothing else agrees on
 \(BACKED-PIECES), or (:OFF-GRID :RECORD) for a region lacking the JPEG's

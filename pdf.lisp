@@ -20,7 +20,7 @@
   "The most octets a PDF may have to be examined.
 The file is read whole, into memory, once.
 - a size, 1 octet or more: a whole number of octets, or words such as \"1G\";
-  512 MB by default."
+  512 MiB by default."
   :values (octets 1 *))
 
 (define-package-setting *palimpsest-largest-stream* (* 64 1024 1024)
@@ -30,7 +30,7 @@ A stream is a page's content, an object stream or a cross-reference stream. A
 stream that would decode to more is read no further, nor the streams of a page
 past it, and the report says so.
 - a size, 1 octet or more: a whole number of octets, or words such as \"128M\";
-  64 MB by default."
+  64 MiB by default."
   :values (octets 1 *))
 
 (define-package-setting *palimpsest-most-decoded* (* 8 1024 1024 1024)
@@ -39,7 +39,7 @@ examined, all together.
 A stream decoded again or a page read again is counted again. Past the limit
 nothing more is decoded or read, and the report says so.
 - a size, 1 octet or more: a whole number of octets, or words such as \"16G\";
-  8 GB by default."
+  8 GiB by default."
   :values (octets 1 *))
 
 (define-package-setting *palimpsest-most-objects* 1000000
@@ -326,13 +326,27 @@ them when given; NIL for one with none."
 
 ;;; Objects
 
+(defun object-index-at (pdf at)
+  "The place among the objects of PDF-FOUND, which lie in the order of their
+offsets, of the first that begins at the octet AT of PDF or after it; how many
+there are when none does. O(log n)."
+  (let ((found (pdf-found pdf)))
+    (bisect (middle 0 (length found)) (< (pdf-indirect-get (aref found middle) :at) at))))
+
+(defmacro with-whole-arrays (&body body)
+  "Run BODY, which reads objects of a PDF, with arrays kept to as many items
+as the file may hold objects (*PALIMPSEST-MOST-OBJECTS*), not cut at the
+number the editor shows: a page tree or a list of annotations cut short would
+leave pages and annotations unread. Returns what BODY returns."
+  `(let ((*pdf-item-limit* *palimpsest-most-objects*)) ,@body))
+
 (defun object-at-offset (pdf at)
   "The object PDF's file holds at AT (a PDF-INDIRECT), read once; NIL when none begins there."
   (when (and (integerp at) (<= 0 at) (< at (length (pdf-octets pdf))))
     (multiple-value-bind (kept there) (gethash at (pdf-objects pdf))
       (if there
           kept
-          (setf (gethash at (pdf-objects pdf)) (pdf-indirect-object-at (pdf-octets pdf) at))))))
+          (setf (gethash at (pdf-objects pdf)) (with-whole-arrays (pdf-indirect-object-at (pdf-octets pdf) at)))))))
 
 (defun packed-objects (pdf stream)
   "What the object stream STREAM (a PDF-INDIRECT) holds, as three values: a
@@ -359,7 +373,9 @@ Each is read once while PDF keeps its workings (FORGET-WORKINGS)."
           (if there
               kept
               (setf (gethash key objects)
-                    (pdf-packed-object data pairs number :index index :in (pdf-indirect-get stream :number)))))))))
+                    (with-whole-arrays
+                      (pdf-packed-object data pairs number :index index
+                                                           :in (pdf-indirect-get stream :number))))))))))
 
 (defun object-source (pdf revision number)
   "Where the object NUMBER of REVISION is written, as two values: the octets
@@ -381,7 +397,7 @@ its value begins in them; NIL when it cannot be found."
 it as its octets, nothing decoded as text (PDF-RAW-VALUE-AT); NIL when it
 cannot be found."
   (multiple-value-bind (octets at) (object-source pdf revision number)
-    (and octets (values (pdf-raw-value-at octets at)))))
+    (and octets (values (with-whole-arrays (pdf-raw-value-at octets at))))))
 
 (defun raw-twin (cooked raw target &optional (depth 0))
   "The part of RAW, a value as PDF-RAW-VALUE-AT reads it, that stands where
@@ -730,10 +746,9 @@ first, as readers do; it is LINEARISED, and when its two parts disagree
             (when table
               (multiple-value-setq (entries trailer kind place problems) (read-section pdf table))))
           (unless entries
-            (let ((stream (find-if (lambda (o)
-                                     (and (<= start (pdf-indirect-get o :at) eof)
-                                          (name-p (pdf-get (pdf-indirect-get o :value) "/Type") "/XRef")))
-                                   (pdf-found pdf) :from-end t)))
+            (let ((stream (find-if (lambda (o) (name-p (pdf-get (pdf-indirect-get o :value) "/Type") "/XRef"))
+                                   (pdf-found pdf) :from-end t :start (object-index-at pdf start)
+                                                   :end (object-index-at pdf (1+ eof)))))
               (when stream
                 (multiple-value-setq (entries trailer kind place problems)
                   (read-section pdf (pdf-indirect-get stream :at))))))
@@ -808,10 +823,10 @@ first, as readers do; it is LINEARISED, and when its two parts disagree
         (if entries
             (setf (revision-entries revision) entries)
             ;; no section: each object written in the save, the last of each number
-            (loop for object across (pdf-found pdf)
-                  when (and (<= start (pdf-indirect-get object :at)) (< (pdf-indirect-get object :at) end))
-                    do (setf (gethash (pdf-indirect-get object :number) (revision-entries revision))
-                             (make-entry :used (pdf-indirect-get object :at) (pdf-indirect-get object :generation)))))
+            (loop for k from (object-index-at pdf start) below (object-index-at pdf end)
+                  for object = (aref (pdf-found pdf) k)
+                  do (setf (gethash (pdf-indirect-get object :number) (revision-entries revision))
+                           (make-entry :used (pdf-indirect-get object :at) (pdf-indirect-get object :generation)))))
         revision))))
 
 (defun merge-revisions (first second)
@@ -913,7 +928,7 @@ PDF read from within another, counted against the same limits."
                                                                (length octets))))))
       (unless (pdf-header-at octets)
         (note pdf "It does not begin with %PDF- in its first 1,024 octets: it may not be a PDF at all")))
-    (let ((*pdf-item-limit* *palimpsest-most-objects*))
+    (with-whole-arrays
       (scan-body pdf (lambda (at) (funcall progress (* 0.6 (/ at (max 1 (length octets)))))))
       (let* ((ends (multiple-value-bind (lines doubtful lying signs) (pdf-eof-lines octets (pdf-found pdf))
                      (setf (getf (pdf-cache pdf) :eofs-in-unended-streams) doubtful

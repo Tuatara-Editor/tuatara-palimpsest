@@ -571,14 +571,14 @@ TO): its entry of *SIGNATURE-DIGESTS*, else its object identifier in dots."
 (defun signed-digest (octets subfilter)
   "What the signature whose /Contents hold OCTETS, and whose /SubFilter is
 SUBFILTER (a name, or NIL), says the octets its /ByteRange covers sum to,
-read as data, as three values: the digest's octets; its algorithm
-\(DIGEST-ALGORITHM); and where it was read, in words: the signed attribute
-messageDigest of a detached signature, the message imprint of a time stamp,
-or the content of adbe.pkcs7.sha1. NIL and why, in words, when it holds no
+read as data, as three values: the digest's octets, its algorithm
+\(DIGEST-ALGORITHM) and where it was read, in words. That is the signed
+attribute messageDigest of a detached signature, the message imprint of a time
+stamp, or the content of adbe.pkcs7.sha1. NIL and why, in words, when it holds no
 digest that can be read, as a signature of no signed attributes does,
 whose digest lies only within the signature value; the words say when it
 is not read because it is large: /Contents as long as the reader keeps
-\(*PDF-STRING-READ-MOST*), or more items than DER-ITEMS reads."
+\(*PDF-STRING-LIMIT*), or more items than DER-ITEMS reads."
   (if (name-p subfilter "/adbe.x509.rsa_sha1")
       (values nil "it is a bare RSA signature value (adbe.x509.rsa_sha1), whose digest lies only within the value")
       (let* ((parts (signed-data octets)) (box (getf parts :content)))
@@ -1112,10 +1112,16 @@ EVIDENCE are given to each."
                                  (and done (subseq done 0 (min 10 (length done)))))
                                (credential-signature-words c))
                (concatenate 'string "Content credentials (C2PA) are a signed record of who made a file and how; "
-                                    "read as written, the signature not verified.")))
-        (when (credential-problem c)
-          (add :record (format nil "The content credentials of ~a could not be read wholly: ~a."
-                               what (credential-problem c))
+                                    "read as written, the signature not verified."))))
+      ;; every manifest past a limit has the same problem: one finding for them all
+      (let* ((problems (remove nil (mapcar #'credential-problem credentials)))
+             (kinds (remove-duplicates problems :test #'string= :from-end t)))
+        (when problems
+          (add :record (format nil "The content credentials of ~a could not be read wholly~@[ (~:d manifests)~]: ~
+                                    ~{~a~^; ~}~@[; and ~:d more~]."
+                               what (and (rest problems) (length problems))
+                               (subseq kinds 0 (min 5 (length kinds)))
+                               (and (> (length kinds) 5) (- (length kinds) 5)))
                "Content credentials are read as far as they make sense, within limits of size, count and depth.")))
       (let ((stores (reduce #'max credentials :key #'credential-store :initial-value 0)))
         (when (> stores 1)
@@ -1169,7 +1175,7 @@ store."
 (defun jpeg-head (pdf object)
   "The octets of the JPEG OBJECT's stream holds as the file keeps them, as
 far as they hold what it says of itself: the segments before its picture
-data, read 64 KB at first and sixteen times more each time those run past
+data, read 64 KiB at first and sixteen times more each time those run past
 what was read, to *CREDENTIALS-STORE-MOST*; the whole stream when shorter."
   (loop for most = (min 65536 *credentials-store-most*) then (min (* most 16) *credentials-store-most*)
         for head = (raw-stream pdf object most)

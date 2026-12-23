@@ -117,16 +117,24 @@ Acrobat Pro\" names both. Image generators only with GENERATORS, for a field
 that names a program: their names are words of everyday text too (draw things,
 firefly). Libraries known only to tell a PDF written anew only with LIBRARIES
 \(REWRITER-NAMED-P). A name that begins a word is read only where no letter
-follows it, so that canvas does not name Canva; within a word run together
-\(BeginExifToolUpdate) it is read."
+follows it, so that canvas does not name Canva; within a word it is read only
+where a capital letter begins it as a word run together has one
+\(BeginExifToolUpdate, GPLGhostscript), not in Exodontia for Xodo."
   (when text
-    (let ((text (string-downcase text)))
-      (labels ((places (words)
+    (let ((written text) (text (string-downcase text)))
+      (labels ((begins-p (at)
+                 ;; a name begins at AT: no letter before it, or a capital after a small one or before one
+                 (or (zerop at) (not (alpha-char-p (char written (1- at))))
+                     (and (upper-case-p (char written at))
+                          (or (lower-case-p (char written (1- at)))
+                              (and (< (1+ at) (length written)) (lower-case-p (char written (1+ at))))))))
+               (places (words)
                  (loop for at = (search words text) then (search words text :start2 (1+ at))
                        while at
-                       unless (let ((after (+ at (length words))))
-                                (and (or (zerop at) (not (alpha-char-p (char text (1- at)))))
-                                     (< after (length text)) (alpha-char-p (char text after))))
+                       unless (or (not (begins-p at))
+                                  (let ((after (+ at (length words))))
+                                    (and (or (zerop at) (not (alpha-char-p (char text (1- at)))))
+                                         (< after (length text)) (alpha-char-p (char text after)))))
                          collect at))
                (named-p (words) (and (places words) t)))
         (let ((named (remove-duplicates (remove-if-not (lambda (tool)
@@ -297,41 +305,49 @@ the ID. NIL when the mark holds, is not there, or another program is named."
                                        (offset-words (or (revision-trailer-at first) 0)) key))
                :method (and in-place :structure-by-hand))))))
 
-(defun structure-mcids (pdf revision page)
-  "Whether REVISION is a tagged PDF (its catalogue has a structure tree or
-says it is marked), and the numbers of PAGE's marked content its structure
-tree names (/MCID, directly or as a marked-content reference), in a table;
-the tree followed 100,000 entries at most. Worked out once for each
-revision and page."
-  (let ((kept (kept-for-pdf (pdf :structure-mcids) (make-hash-table :test 'equal)))
-        (key (cons (revision-index revision) (page-index page))))
-    (values-list
-     (or (gethash key kept)
-         (setf (gethash key kept)
-               (multiple-value-list
-                 (let* ((catalogue (catalogue pdf revision))
-                        (root (and catalogue (deref pdf revision (pdf-get catalogue "/StructTreeRoot"))))
-                        (marked (let ((m (deref pdf revision (pdf-get catalogue "/MarkInfo"))))
-                                  (pdf-true-p (pdf-get m "/Marked"))))
-                        (out (make-hash-table)) (seen (make-hash-table)) (budget 100000)
-                        (number (page-number page)))
-                   (labels ((walk (value pg)
-                              (when (plusp (decf budget))
-                                (cond ((pdf-ref-p value)
-                                       (unless (gethash (second value) seen)
-                                         (setf (gethash (second value) seen) t)
-                                         (walk (deref pdf revision value) pg)))
-                                      ((integerp value) (when (and pg number (eql pg number))
-                                                          (setf (gethash value out) t)))
-                                      ((pdf-dictionary-p value)
-                                       (let ((pg (or (pdf-ref-p (pdf-get value "/Pg")) pg)))
-                                         (let ((mcid (pdf-get value "/MCID")))
-                                           (when (and (integerp mcid) pg number (eql pg number))
-                                             (setf (gethash mcid out) t)))
-                                         (walk (pdf-get value "/K") pg)))
-                                      ((consp value) (dolist (item (pdf-array-items value)) (walk item pg)))))))
-                     (when root (walk (pdf-get root "/K") nil)))
-                   (values (or (and root t) marked) out))))))))
+(defparameter *structure-entries-most* 4000000
+  "The most entries of a structure tree followed (STRUCTURE-MCIDS): past them
+which marked content it names is not known, and the report says so.")
+
+(defun structure-mcids (pdf revision)
+  "What the structure tree of REVISION of PDF names, as three values: true
+when the revision is a tagged PDF (its catalogue has such a tree, or says it is
+marked), a table of the marked content it names (/MCID, directly or as a
+marked-content reference), each a key (PAGE-MCID-KEY), and true when the tree
+was followed to its end (*STRUCTURE-ENTRIES-MOST*). Followed once for each
+revision, whatever its pages: O(entries of the tree)."
+  (values-list
+   (kept-for-pdf (pdf :structure-mcids revision)
+     (let* ((catalogue (catalogue pdf revision))
+            (root (dref pdf revision catalogue "/StructTreeRoot"))
+            (marked (pdf-true-p (dref pdf revision (dref pdf revision catalogue "/MarkInfo") "/Marked")))
+            (out (make-hash-table)) (seen (make-hash-table)) (entries 0)
+            ;; what is still to follow, each (VALUE . PAGE), PAGE the object number of the page it is on
+            (waiting (and root (list (cons (pdf-get root "/K") nil)))))
+       (loop while (and waiting (< entries *structure-entries-most*))
+             do (when (zerop (mod (incf entries) 4096)) (job-check-stop))
+                (destructuring-bind (value . page) (pop waiting)
+                  (cond ((pdf-ref-p value)
+                         (unless (gethash (second value) seen)
+                           (setf (gethash (second value) seen) t)
+                           (push (cons (deref pdf revision value) page) waiting)))
+                        ((integerp value) (when page (setf (gethash (page-mcid-key page value) out) t)))
+                        ((pdf-dictionary-p value)
+                         (let ((page (or (pdf-ref-p (pdf-get value "/Pg")) page))
+                               (mcid (dref pdf revision value "/MCID")))
+                           (when (and (integerp mcid) page) (setf (gethash (page-mcid-key page mcid) out) t))
+                           (push (cons (pdf-get value "/K") page) waiting)))
+                        ((consp value)
+                         (dolist (item (reverse (pdf-array-items value))) (push (cons item page) waiting))))))
+       (when waiting
+         (note pdf "In revision ~d, its structure tree holds more than ~:d entries: the rest were not followed"
+               (1+ (revision-index revision)) *structure-entries-most*))
+       (list (or (and root t) marked) out (null waiting))))))
+
+(defun page-mcid-key (page mcid)
+  "The key the marked content MCID of the page whose object's number is PAGE is
+filed under (STRUCTURE-MCIDS)."
+  (+ (* page 4294967296) mcid))
 
 (defparameter *replacement-size* 0.05
   "How near in size, as a share of the hidden text's, the own text of a box
@@ -380,12 +396,16 @@ and holding (MAKER-MARKS-MISSING-P), and no program named that edits PDFs
   "How the structure tree of PAGE in REVISION of PDF names the box BOX and
 its own text OWN: :TAGGED when the page is tagged and the tree names the
 marked content of each (STRUCTURE-MCIDS), :UNTAGGED for an untagged page or
-none given, NIL when the page is tagged and one of them is outside it, as a
-box appended to a page is."
+none given, :UNKNOWN when each is marked content and the tree was too large to
+be followed to where it may name them, NIL when the page is tagged and one of
+them is outside it, as a box appended to a page is."
   (if page
-      (multiple-value-bind (tagged mcids) (structure-mcids pdf revision page)
-        (cond ((not tagged) :untagged)
-              ((every (lambda (m) (and (mark-mcid m) (gethash (mark-mcid m) mcids))) (cons box own)) :tagged)))
+      (multiple-value-bind (tagged mcids whole) (structure-mcids pdf revision)
+        (let ((number (page-number page)) (marks (cons box own)))
+          (cond ((not tagged) :untagged)
+                ((notevery #'mark-mcid marks) nil)
+                ((and number (every (lambda (m) (gethash (page-mcid-key number (mark-mcid m)) mcids)) marks)) :tagged)
+                ((not whole) :unknown))))
       :untagged))
 
 (defun block-alone-p (mark marks keep-p)
@@ -433,7 +453,8 @@ drawn in (MARK-BLOCK). The file reads as its maker wrote it
 \(FILE-AS-WRITTEN-P) and names a program that makes PDFs. On a tagged PAGE
 the structure tree names the box and its text (BOX-TAGGING); there they may
 be drawn in a block of their own over covered text in blocks of its own
-\(CELLS-ALONE-P), and set in another font kept in the file. A box laid over
+\(CELLS-ALONE-P), and set in another font kept in the file; a tree too large to
+be followed to its end tells nothing against them. A box laid over
 text by a PDF editor fails one of these: it comes in a later save, in a
 content stream of its own, with an editor named, the /ID written again, or
 its text in a font of the editor's own. A forger who passes them all still
@@ -443,7 +464,7 @@ leaves the finding naming the text hidden under the box, worth a look."
                 within))
          (hidden (or hidden (mapcar (lambda (run) (list run 0 1)) covered)))
          (tagging (box-tagging pdf revision page box own))
-         (alone (and (eq tagging :tagged) (cells-alone-p box own covered (marks-of pdf revision page))))
+         (alone (and (member tagging '(:tagged :unknown)) (cells-alone-p box own covered (marks-of pdf revision page))))
          (blocks (remove nil (mapcar #'mark-block covered))))
     (and own (mark-source box) tagging (not (later-source-p pdf revision box))
          (own-text-as-made-p own covered hidden alone)

@@ -18,16 +18,16 @@
   "The most octets the revisions of one PDF, each written out as a PDF of its
 own, may take together.
 Revisions past it are listed as not written, as they are when the drive would
-keep less than 1 GB free.
+keep less than 1 GiB free.
 - a size, 1 octet or more: a whole number of octets, or words such as \"4G\";
-  2 GB by default."
+  2 GiB by default."
   :values (octets 1 *))
 
 (define-package-setting *palimpsest-largest-shown* (* 1024 1024)
   "The most octets of an object's stream shown by
 \\<palimpsest-mode>\\[palimpsest-show-object].
 - a size, 1 octet or more: a whole number of octets, or words such as \"2M\";
-  1 MB by default."
+  1 MiB by default."
   :values (octets 1 *))
 
 (defparameter *palimpsest-version* "1.0"
@@ -114,8 +114,12 @@ NAME (START-JOB-THREAD); NIL, with why said, when one runs already."
   "The PDF at PATH being examined for BUFFER, its revisions written to
 DIRECTORY, a job: PHASE, what it does now, PROGRESS, how far it has got from 0
 to 1; ANALYSIS, what it found; REFERENCES, the paths of the known-genuine
-files it is set beside (\\<palimpsest-mode>\\[palimpsest-compare-genuine])."
-  path directory references (phase "Reading the PDF") (progress 0) analysis)
+files it is set beside (\\<palimpsest-mode>\\[palimpsest-compare-genuine]);
+SLOW, the page slow to draw last told of and when, (PAGE . TIME), changed by
+the job's thread alone (JOB-SLOW-PAGE); SLOW-TOLD, how many times you were
+told of one; SKIPS, the files made to ask for pages to be skipped, deleted
+when the job ends."
+  path directory references (phase "Reading the PDF") (progress 0) analysis slow (slow-told 0) (skips '()))
 
 (setf (documentation 'palimpsest-job-p 'function) "True when OBJECT is a PALIMPSEST-JOB.")
 
@@ -136,26 +140,113 @@ FROM to TO, its phase PHASE (*SHUT-IN-PROGRESS*)."
   (lambda (fraction)
     (funcall *shut-in-progress* (list phase (float (+ from (* (- to from) (min 1 (max 0 fraction)))))))))
 
+(defparameter *slow-page-kept* 5
+  "How many seconds a page last told of as slow to draw counts as slow still:
+it is told of again each second or so while it is drawn (SLOW-PAGE-WATCH), so
+one drawn, skipped or given up is forgotten by itself.")
+
+(defparameter *slow-pages-told-most* 20
+  "How many times you are told of a page slow to draw while one file is
+examined; those after are not told of, and can be skipped all the same.")
+
+(defun job-slow-page (job)
+  "The number, counting from 1, of the page JOB, a PALIMPSEST-JOB, draws that
+is slow to draw now; NIL when there is none."
+  (let ((slow (palimpsest-job-slow job)))
+    (and slow (job-running-p job)
+         (< (- (get-internal-real-time) (cdr slow)) (* *slow-page-kept* internal-time-units-per-second))
+         (car slow))))
+
+(defun take-progress (job value)
+  "Take in VALUE, which the work shut in examining JOB's file told on its way,
+on JOB's thread: (PHASE SHARE), what it does now and how far it has got, or
+\(\"slow page\" PAGE PAGES), a page slow to draw among PAGES, kept for
+PALIMPSEST-SKIP-SLOW-PAGE and told in a notification when it is a new one, at
+most *SLOW-PAGES-TOLD-MOST* times. The file may have led that work astray, so
+what is neither is let go, and the file is named as JOB has it."
+  (when (and (consp value) (null (cdr (last value))) (stringp (first value)))
+    (destructuring-bind (what &optional number pages &rest more) value
+      (cond ((equal what "slow page")
+             (when (and (integerp number) (integerp pages) (null more)
+                        (<= 1 number pages *palimpsest-most-objects*))
+               (let ((new (not (eql number (job-slow-page job)))))
+                 (setf (palimpsest-job-slow job) (cons number (get-internal-real-time)))
+                 (when (and new (< (palimpsest-job-slow-told job) *slow-pages-told-most*))
+                   (incf (palimpsest-job-slow-told job))
+                   (notify "A page is slow to draw"
+                           (format nil "Page ~d of ~a: M-x palimpsest-skip-slow-page skips it (worth a look); else ~
+                                        it is drawn up to ~a."
+                                   number (native-file-name (palimpsest-job-path job))
+                                   (duration-words *palimpsest-draw-seconds*))
+                           :source "Palimpsest")))))
+            ((realp number)
+             (setf (palimpsest-job-phase job) (shorten-string what 60 :one-line t)
+                   (palimpsest-job-progress job) (max 0 (min 1 number))))))))
+
+(defun slow-drawings ()
+  "The pages slow to draw now of the files being examined, each (JOB PAGE)."
+  (loop for buffer in *palimpsest-reports*
+        append (loop for job in (jobs-of buffer :running t)
+                     for page = (and (palimpsest-job-p job) (job-slow-page job))
+                     when page
+                       collect (list job page))))
+
+(defun skip-slow-drawing ()
+  "Ask for a page slow to draw (SLOW-DRAWINGS) to be left undrawn, its white
+shapes then worth a look: the only one, or of several the one you choose in
+the minibuffer, by file and page. The work drawing it sees the file made for
+that (SKIP-FILE) within a second or so; the page is skipped in every save of the
+file that is slow to draw it. Its (FILE PAGE), or NIL when none is slow or
+the one chosen no longer is. Every other step of the examination goes on."
+  (let* ((slow (slow-drawings))
+         (chosen (if (rest slow)
+                     (completing-read-value
+                      "Skip drawing: "
+                      (loop for (job page) in slow
+                            collect (make-candidate (format nil "page ~d of ~a" page
+                                                            (native-file-name (palimpsest-job-path job)))
+                                                    :value (list job page)))
+                      :require-match t)
+                     (first slow))))
+    (when (consp chosen)
+      (destructuring-bind (job page) chosen
+        (when (eql page (job-slow-page job))
+          ;; one there already asks the same, whatever it is; a new one is never made through a link
+          (let ((file (skip-file (palimpsest-job-directory job) page)))
+            (unless (path-kind file :follow nil)
+              (push file (palimpsest-job-skips job))
+              (write-new-file file "")))
+          (list (native-file-name (palimpsest-job-path job)) page))))))
+
+(define-command palimpsest-skip-slow-page ()
+  "Stop drawing a page palimpsest told you is slow to draw, asking which
+when several are: its white shapes laid over text that may be a drawing's
+are left worth a look, the finding saying they were skipped while slow to
+draw. Every other step of the examination goes on."
+  (let ((skipped (skip-slow-drawing)))
+    (if skipped
+        (message "Skipping the drawing of page ~d of ~a" (second skipped) (first skipped))
+        (message "No page is slow to draw now"))))
+
 (defun examine (job)
   "What a job examining a file does: the file examined in a Tuatara of its own
 shut in (EXAMINE-SHUT-IN), and the report made from what that sent back
-\(TAKE-EXAMINED); when it ran out of memory or time, a report saying so."
+\(TAKE-EXAMINED); when it ran out of memory or time, a report saying so.
+What asked for a page to be skipped is deleted however it ends, so the file
+examined again beside others skips none by itself."
   (let* ((path (palimpsest-job-path job))
          (directory (palimpsest-job-directory job))
          (analysis (make-analysis :path path :name (native-file-name path) :directory directory
                                   :place (report-place path))))
-    (handler-case
-        (take-examined analysis (shut-in 'examine-shut-in (cons path (palimpsest-job-references job)) directory
-                                         (format nil "The check of ~a" (analysis-name analysis))
-                                         :arguments (list :place (analysis-place analysis))
-                                         :progress (lambda (value)
-                                                     (when (and (consp value) (stringp (first value))
-                                                                (realp (second value)))
-                                                       (setf (palimpsest-job-phase job)
-                                                             (shorten-string (first value) 60 :one-line t)
-                                                             (palimpsest-job-progress job)
-                                                             (max 0 (min 1 (second value))))))))
-      (check-stopped (condition) (setf (analysis-stopped analysis) (check-stopped-words condition))))
+    (unwind-protect
+         (handler-case
+             (take-examined analysis (shut-in 'examine-shut-in (cons path (palimpsest-job-references job)) directory
+                                              (format nil "The check of ~a" (analysis-name analysis))
+                                              :arguments (list :place (analysis-place analysis))
+                                              :progress (lambda (value) (take-progress job value))))
+           (check-stopped (condition) (setf (analysis-stopped analysis) (check-stopped-words condition))))
+      (dolist (file (palimpsest-job-skips job))
+        (ignore-errors (delete-tree file))))
     (setf (analysis-shown analysis) (shown-text (shown-pieces analysis))
           (palimpsest-job-analysis job) analysis)))
 
@@ -210,7 +301,8 @@ are those it is examined by (SHUT-IN)."
   (call-with-settings
    settings
    (lambda ()
-     (let* ((analysis (examine-file (first paths) directory :place place :references (rest paths)))
+     (let* ((*skips-directory* directory)
+            (analysis (examine-file (first paths) directory :place place :references (rest paths)))
             (pdf (analysis-pdf analysis))
             (picture (analysis-picture analysis)))
        (list (analysis-size analysis)
@@ -313,9 +405,14 @@ as :SAVED, and (\"keys\" NAME) where a line of *REPORT-KEY-LINES* goes, as
 
 (defun summary-line (label value &optional face)
   "The pieces of a line of a report's summary saying VALUE of LABEL, VALUE in
-FACE; none when VALUE is NIL."
+FACE and on that one line whatever the file wrote in it (ONE-LINE-TEXT); none
+when VALUE is NIL."
   (and value (list (cons (format nil "  ~12a" label) :list-label)
-                   (if face (cons (format nil "~a~%" value) face) (format nil "~a~%" value)))))
+                   (let ((text (format nil "~a~%" (one-line-text value)))) (if face (cons text face) text)))))
+
+(defun title-piece (analysis)
+  "The first line of the report on ANALYSIS, naming its file, a piece."
+  (cons (format nil "Palimpsest: ~a~%" (one-line-text (analysis-name analysis))) :heading))
 
 (defparameter *report-key-lines*
   '(("summary" . "\\<palimpsest-mode>\\[push-button] on a link opens it; \\[palimpsest-show-object] shows an object.")
@@ -331,7 +428,7 @@ there, your own bindings among them (SHOWN-PIECES).")
 examining sent back, with where it was saved, once it was; or, when examining
 stopped, a report saying why."
   (if (analysis-stopped analysis)
-      (append (list (cons (format nil "Palimpsest: ~a~%" (analysis-name analysis)) :heading)
+      (append (list (title-piece analysis)
                     (format nil "Read from the file's octets alone: nothing in it was run, and the file was not ~
                                  changed.~%")
                     (cons (format nil "~%* Summary~%") :heading))
@@ -365,7 +462,7 @@ free space allow."
                                      "not written: the revisions together would pass *palimpsest-largest-written*"))
                                   ((and free (< free (+ end (expt 2 30))))
                                    (list nil nil
-                                     "not written: the drive of the cache directory would keep less than 1 GB free"))
+                                     "not written: the drive of the cache directory would keep less than 1 GiB free"))
                                   (t (incf written end)
                                      (let ((file (path-join directory (format nil "revision-~d.pdf" k)))
                                            (log (path-join directory (format nil "revision-~d.log" k))))
@@ -419,16 +516,17 @@ by hand, what it adds, changes and frees, and how it differs from the
 revision before, as text to keep (KEPT-TEXT). The same file gives the same
 log but for its date line."
   (let* ((pdf (analysis-pdf analysis)) (octets (pdf-octets pdf)) (k (1+ (revision-index revision)))
+         (name (one-line-text (analysis-name analysis)))
          (before (and (> k 1) (aref (pdf-revisions pdf) (- k 2))))
          (account (nth (revision-index revision) (analysis-accounts analysis))))
     (kept-text
      (with-output-to-string (s)
        (format s "Palimpsest log of ~a of ~a~%~a~%~%"
                (revision-name revision)
-               (analysis-name analysis)
+               name
                (make-string 60 :initial-element #\=))
        (format s "Source file:  ~a~%Size:         ~:d octets (~a)~%SHA-256:      ~a~%"
-               (analysis-name analysis)
+               name
                (analysis-size analysis)
                (hex-offset (analysis-size analysis)) (or (analysis-sha256 analysis) "(could not be summed)"))
        (format s "Written:      ~a~%" (format-time "%F %T %z" (get-universal-time)))
@@ -498,7 +596,7 @@ log but for its date line."
                     (when check (format s "    Check: ~a~%" (check-label check))))
                   (when (finding-objects f)
                     (format s "    Objects: ~{~d~^, ~}~%"
-                            (subseq (finding-objects f) 0 (min 50 (length (finding-objects f))))))
+                            (capped-lines (finding-objects f) 50)))
                   (when (finding-rule f) (format s "    Rule: ~a~%" (finding-rule f)))
                   (when (finding-details f)
                     (format s "    Details:~%")
@@ -682,7 +780,7 @@ summary of the file and of what was found, and the checks run (CHECKS-PIECES)."
          (picture (analysis-picture analysis)))
     (collecting-pieces (put)
       (flet ((line (label value &optional face) (mapc #'put (summary-line label value face))))
-        (put (format nil "Palimpsest: ~a~%" (analysis-name analysis)) :heading)
+        (put (title-piece analysis))
         (put (format nil "Read from the file's octets alone: nothing in it was run, and the file was not changed.~%"))
         (unless picture
           (put "" nil (list :keys "summary")))
@@ -790,7 +888,16 @@ files, index, trailer, objects, problems and changed pages; none for a
 picture file."
   (let ((pdf (analysis-pdf analysis)) (picture (analysis-picture analysis)))
     (collecting-pieces (put)
-      (flet ((line (label value &optional face) (mapc #'put (summary-line label value face))))
+      (flet ((line (label value &optional face) (mapc #'put (summary-line label value face)))
+             (changes (things most entry)
+               ;; a line for each of the first MOST of THINGS, ENTRY giving true for one added and its words, and
+               ;; how many more there are
+               (loop for thing in things repeat most
+                     do (multiple-value-bind (added-p words) (funcall entry thing)
+                          (put (format nil "    ~:[-~;+~] ~a~%" added-p words) (if added-p :diff.plus :diff.minus))))
+               (when (> (length things) most)
+                 (put (format nil "    and ~:d more~%" (- (length things) most)) :list-note)))
+             (written (change) (values (eq (first change) :added) (shorten-string (second change) 120 :one-line t))))
         (unless picture (put (heading-piece "* Revisions")))
         (loop for revision across (if picture #() (pdf-revisions pdf))
               for account in (analysis-accounts analysis)
@@ -832,10 +939,11 @@ picture file."
                              (changed (info-text pdf revision "/ModDate"))
                              (producer (info-text pdf revision "/Producer")))
                          (and (or made changed producer)
-                              (format nil "~@[made ~a~]~@[, changed ~a~]~@[, by ~a~]"
-                                      (and made (pdf-date-words made))
-                                      (and changed (pdf-date-words changed))
-                                      producer))))
+                              (format nil "~{~a~^, ~}"
+                                      (remove nil (list (and made (format nil "made ~a" (pdf-date-words made)))
+                                                        (and changed
+                                                             (format nil "changed ~a" (pdf-date-words changed)))
+                                                        (and producer (format nil "by ~a" producer))))))))
                  (dolist (part (list (list "Adds" (revision-added revision) revision)
                                      (list "Changes" (revision-changed revision) revision)
                                      (list "Frees"
@@ -859,24 +967,16 @@ picture file."
                    (let ((page (page-change-page change)))
                      (when (page-change-text change)
                        (put (format nil "  Page ~d, its text:~%" (1+ (page-index page))) :strong)
-                       (loop for (kind text) in (page-change-text change) repeat 60
-                             do (put (format nil "    ~:[-~;+~] ~a~%" (eq kind :added)
-                                             (shorten-string text 120 :one-line t))
-                                     (if (eq kind :added) :diff.plus :diff.minus))))
+                       (changes (page-change-text change) 60 #'written))
                      (when (page-change-annotations change)
                        (put (format nil "  Page ~d, what is laid over it (annotations):~%" (1+ (page-index page)))
                             :strong)
-                       (loop for (kind text) in (page-change-annotations change) repeat 40
-                             do (put (format nil "    ~:[-~;+~] ~a~%" (eq kind :added)
-                                             (shorten-string text 120 :one-line t))
-                                     (if (eq kind :added) :diff.plus :diff.minus))))
+                       (changes (page-change-annotations change) 40 #'written))
                      (when (or (page-change-added change) (page-change-removed change))
                        (put (format nil "  Page ~d, what it draws:~%" (1+ (page-index page))) :strong)
-                       (loop for m in (page-change-added change) repeat 40
-                             do (put (format nil "    + ~a~%" (mark-words page m)) :diff.plus))
-                       (loop for m in (page-change-removed change) repeat 40
-                             do (put (format nil "    - ~a~%" (mark-words (or (page-change-old change) page) m))
-                                     :diff.minus)))))
+                       (changes (page-change-added change) 40 (lambda (m) (values t (mark-words page m))))
+                       (changes (page-change-removed change) 40
+                                (lambda (m) (values nil (mark-words (or (page-change-old change) page) m)))))))
                  (dolist (page (account-gone account))
                    (put (format nil "  Page ~d of the revision before is gone.~%" (1+ (page-index page)))
                         :warning)))))))
@@ -985,8 +1085,13 @@ was last saved to, else in the home directory."
 (defun target-refusal (target &rest also)
   "Why nothing of a report's may be written as TARGET, a native name, nor as
 the files ALSO beside it, in words: TARGET's directory may not be written in
-\(DIRECTORY-REFUSAL), or some of them are there already; NIL when they may."
+\(DIRECTORY-REFUSAL), two of them have one name, or some of them are there
+already; NIL when they may."
   (or (directory-refusal (parent-path target))
+      (let ((twice (loop for (path . more) on (cons target also)
+                         when (member path more :test #'string=) return path)))
+        (and twice (format nil "~a would be the name of two of the files written: give another name"
+                           (native-file-name twice))))
       (let ((there (loop for path in (cons target also)
                          when (path-kind path :follow nil) collect (native-file-name path))))
         (and there
@@ -1084,8 +1189,8 @@ report itself as NAME-revision-report.txt, to a directory asked for (made when
 it is not there): the work to keep, as the report's own copies go when it is
 closed. Each copy's SHA-256 is checked against its original, and the report ends
 with where each copy is and its sum; beside it NAME-fingerprint.txt, the file's
-fingerprint, which \\[palimpsest-group-cases] sets beside others'. Never the
-PDF's own directory, nor the package's own directory in the cache; a file there
+fingerprint, which \\[palimpsest-group-cases] sets beside others'. Never an
+evidence directory, nor the package's own directory in the cache; a file there
 already is never written over: nothing is saved, and which are there is said.
 Copied in the background."
   (let* ((buffer (current-buffer))
@@ -1252,7 +1357,7 @@ shown."
          (place nil))
     (values
      (with-output-to-string (s)
-      (format s "Object ~d of ~a, as ~a has it~%~%" number (escape-key-marks (analysis-name analysis))
+      (format s "Object ~d of ~a, as ~a has it~%~%" number (escape-key-marks (one-line-text (analysis-name analysis)))
                 (revision-name revision))
       (if (null object)
           (format s "It is not in this revision.~%")
@@ -1289,7 +1394,8 @@ shown."
                     (if (or hex (binary-head-p data end))
                         (progn (setf place (list "hex" (file-position s)))
                                (format s "In hex: ~a~%"
-                                       (escape-key-marks (object-stream-name analysis (revision-index revision) number))))
+                                       (escape-key-marks
+                                        (object-stream-name analysis (revision-index revision) number))))
                         (progn (setf place (list "text" (file-position s)))
                                (format s "~a~%" (octets-latin-1 data :end end))))
                     (when (< end (length data))
@@ -1445,7 +1551,6 @@ it, on point's line; NIL when there is none."
          (column (length (buffer-string buffer :start start :end point)))
          (before nil))
     (cl-ppcre:do-scans (s e starts ends "\\d+" line nil)
-      (declare (ignore starts ends))
       (cond ((> s column) (return))
             ((< column e) (return-from number-at-point (parse-integer line :start s :end e)))
             ((<= column (1+ e)) (setf before (cons s e)))))

@@ -466,17 +466,19 @@ page, are for the record."
          (scan (page-check-scan check))
          (scanned (and scan (mark-object scan)
                        (multiple-value-list (picture-made (picture-jpeg-sections pdf revision scan))))))
-    (when (or made (first scanned))
+    (when (or latest (first scanned))
       (let* ((own (page-own-dates check))
              (all-day (and latest (latest-day (fourth latest) (fifth latest))))
              (made-day (and made (latest-day (fourth made) (fifth made))))
-             (after-all (and made (remove-if-not (lambda (d) (> (first d) all-day)) own)))
+             (after-all (and latest (remove-if-not (lambda (d) (> (first d) all-day)) own)))
              (after-made (and made (remove-if-not (lambda (d) (< made-day (first d) (1+ all-day))) own)))
              (drawn (remove-if (lambda (d) (or (fifth d) (sixth d))) after-all))
              (general (remove-if (lambda (d) (or (fifth d) (not (sixth d)))) after-all))
              (recognised (remove-if-not #'fifth after-all))
-             (file-words (and made (format nil "made ~a~:[~;, the latest date ~:*~a~]" (file-date-words made)
-                                           (and (not (eq made latest)) (file-date-words latest)))))
+             (file-words (cond (made (format nil "made ~a~:[~;, the latest date ~:*~a~]" (file-date-words made)
+                                             (and (not (eq made latest)) (file-date-words latest))))
+                               (latest (format nil "the latest date ~a, with none of when it was made"
+                                               (file-date-words latest)))))
              (rule #.(concatenate 'string "A program writes a document's date at or before it saves the file; a date "
                                           "the document gives as its own (after Fakturadatum, Invoice date, Datum, "
                                           "Date, or a letter's date line) later than the latest day any time zone "

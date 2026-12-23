@@ -69,6 +69,12 @@ within 4 pixels of one another, for a region of copied paper to be named
 keys. A page at 300 dpi holds up to about a million near its words; a page
 holding more is not searched, and the report says so.")
 
+(defparameter *copied-paper-pairs-most* 2000000
+  "The most pairs of matching blocks one picture's copied paper is sought among
+\(COPIED-PAPER), as a bound on the memory taken: about 250 MB. A patch copied
+gives one for each of its pixels; paper printed with a pattern gives many more,
+and is not judged, and the report says so.")
+
 (defparameter *copied-paper-exact* 1/4
   "How far apart, at most, in grey levels, two blocks of paper may lie, the
 root of the mean square of their pixels' difference with each block's mean
@@ -142,7 +148,8 @@ are named as one (MERGED-REGIONS). Paper pieced together from many places, as a
 content-aware fill builds it, is named too (PATCHED-REGIONS). :TOO-MANY instead
 when more than *COPIED-PAPER-BLOCKS-MOST* blocks are to be searched, and
 :TOO-LARGE for a picture of 2^27 pixels or more, whose places the search
-cannot number. Each region's distance is the mean of its own blocks'. As more
+cannot number, and :REPEATS when more than *COPIED-PAPER-PAIRS-MOST* pairs of
+blocks match, as on a patterned ground. Each region's distance is the mean of its own blocks'. As more
 values, how many blocks were searched (0 for a page not searched) and the
 page's grain (NIL when no paper was found to measure it on)."
   (declare (type grey-pixels grey) (type fixnum width height level))
@@ -282,16 +289,17 @@ several times faster than SORT on the millions of keys of a page."
 (defun copied-regions (keys grey width height grain)
   "The regions of copied paper COPIED-PAPER gives, from KEYS, the sorted keys
 of the blocks of GREY (WIDTH by HEIGHT) searched, each a block's key above
-its index in GREY's 27 lowest bits, GRAIN the page's grain."
+its index in GREY's 27 lowest bits, GRAIN the page's grain; :REPEATS when more
+than *COPIED-PAPER-PAIRS-MOST* pairs of them match."
   (declare (type (simple-array fixnum (*)) keys) (type grey-pixels grey) (type fixnum width height))
   (let* ((tolerance (max (cdr *copied-paper-tolerance*) (* (car *copied-paper-tolerance*) grain)))
          (limit (floor (* 4096 tolerance tolerance)))
          (exact (floor (* 4096 *copied-paper-exact* *copied-paper-exact*)))
-         (same '())
+         (same '()) (pairs 0)
          (votes (make-hash-table))
          (n (length keys))
          (places (1- (ash 1 27))))
-    (declare (type fixnum n limit exact places))
+    (declare (type fixnum n limit exact places pairs))
     (flet ((apart (a b)
              ;; 4096 times the mean square of the pixels' difference, each block's mean taken out
              (declare (type fixnum a b) (optimize speed))
@@ -327,6 +335,8 @@ its index in GREY's 27 lowest bits, GRAIN the page's grain."
                                              (when (and (<= d exact) (plusp (mod dx 8)) (plusp (mod dy 8)))
                                                (push (list pa pb dx dy) same))
                                              (when (<= d limit)
+                                               (when (> (incf pairs) *copied-paper-pairs-most*)
+                                                 (return-from copied-regions :repeats))
                                                (let ((entry (or (gethash (+ (* dy 2 width) dx width) votes)
                                                                 (setf (gethash (+ (* dy 2 width) dx width) votes)
                                                                       (list (cons dx dy))))))
@@ -396,27 +406,23 @@ one shift it was laid at; one patch copied whole matches at one shift
 within 8 pixels of one another made one, its blocks theirs together and its
 distance their mean: the pieces of one patch the bands about the words or
 its plainer blocks cut apart, named once."
-  (let ((out '()))
-    (dolist (r regions out)
-      (let ((near (find-if (lambda (o)
-                             (and (= (copied-region-dx o) (copied-region-dx r))
-                                  (= (copied-region-dy o) (copied-region-dy r))
-                                  (<= (copied-region-x0 o) (+ (copied-region-x1 r) 8))
-                                  (<= (copied-region-x0 r) (+ (copied-region-x1 o) 8))
-                                  (<= (copied-region-y0 o) (+ (copied-region-y1 r) 8))
-                                  (<= (copied-region-y0 r) (+ (copied-region-y1 o) 8))))
-                           out)))
-        (if near
-            (let ((blocks (+ (copied-region-blocks near) (copied-region-blocks r))))
-              (setf (copied-region-distance near) (/ (+ (* (copied-region-distance near) (copied-region-blocks near))
-                                                        (* (copied-region-distance r) (copied-region-blocks r)))
-                                                     blocks)
-                    (copied-region-blocks near) blocks
-                    (copied-region-x0 near) (min (copied-region-x0 near) (copied-region-x0 r))
-                    (copied-region-y0 near) (min (copied-region-y0 near) (copied-region-y0 r))
-                    (copied-region-x1 near) (max (copied-region-x1 near) (copied-region-x1 r))
-                    (copied-region-y1 near) (max (copied-region-y1 near) (copied-region-y1 r))))
-            (push r out))))))
+  (joined-near regions
+               (lambda (r o)
+                 (and (= (copied-region-dx o) (copied-region-dx r)) (= (copied-region-dy o) (copied-region-dy r))
+                      (<= (copied-region-x0 o) (+ (copied-region-x1 r) 8))
+                      (<= (copied-region-x0 r) (+ (copied-region-x1 o) 8))
+                      (<= (copied-region-y0 o) (+ (copied-region-y1 r) 8))
+                      (<= (copied-region-y0 r) (+ (copied-region-y1 o) 8))))
+               (lambda (r o)
+                 (let ((blocks (+ (copied-region-blocks r) (copied-region-blocks o))))
+                   (setf (copied-region-distance r) (/ (+ (* (copied-region-distance r) (copied-region-blocks r))
+                                                          (* (copied-region-distance o) (copied-region-blocks o)))
+                                                       blocks)
+                         (copied-region-blocks r) blocks
+                         (copied-region-x0 r) (min (copied-region-x0 r) (copied-region-x0 o))
+                         (copied-region-y0 r) (min (copied-region-y0 r) (copied-region-y0 o))
+                         (copied-region-x1 r) (max (copied-region-x1 r) (copied-region-x1 o))
+                         (copied-region-y1 r) (max (copied-region-y1 r) (copied-region-y1 o)))))))
 
 (defun joined-blocks (places width &optional (reach 4))
   "PLACES, the indices of blocks in a picture WIDTH wide, in groups: a list
@@ -440,7 +446,7 @@ through every block joined to one of its own, however far that takes it."
   "The regions of copied paper (COPIED-PAPER) of the scanned picture MARK
 draws in REVISION of PDF, whose grey levels are GREY (WIDTH by HEIGHT), its
 WORDS read with their lines falling TILT, its ink darker than LEVEL: a list
-of COPIED-REGIONs, :TOO-MANY for a picture too large to search, or the
+of COPIED-REGIONs, :TOO-MANY, :TOO-LARGE or :REPEATS for one not searched, or the
 condition measuring it failed with. NIL, not searched, when the picture is
 kept as a JPEG or a JPEG 2000 (PICTURE-LOSSY-P), whose requantised blocks
 of a copy no longer match. A picture once saved as a JPEG and kept without
@@ -480,6 +486,15 @@ strong: a form's printed pattern repeating at one shift can match too."
                             :rule (concatenate 'string "Setting every block of a page's paper beside every other "
                                                "takes time as their pairs do; a page of more than the most blocks "
                                                "allowed is left unsearched rather than searched in part.")
+                            :revision (revision-index revision) :page page)
+                     out))
+              ((eq regions :repeats)
+               (push (found :record (format nil "Page ~d was not searched for paper copied from elsewhere on it: ~
+                                                 its paper near the words repeats, more than ~:d pairs of its ~
+                                                 blocks alike."
+                                            page *copied-paper-pairs-most*)
+                            :rule (concatenate 'string "Paper printed with a pattern or a screen is alike at many "
+                                               "places, and a patch copied on it cannot be told from the pattern.")
                             :revision (revision-index revision) :page page)
                      out))
               (regions

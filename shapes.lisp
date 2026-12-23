@@ -70,19 +70,23 @@ pixel is ink when most of the nine points spread over it fall on ink."
          (level (car (svref (glyph-inks glyph) 1)))
          (wide (max 1 (min *shape-widest* (round (* w scale)))))
          (tall (max 1 (round (* h scale))))
-         (rows (make-array tall)))
+         (rows (make-array tall)) (columns (make-array (* 3 wide) :element-type 'fixnum)))
     (declare (type grey-pixels pixels) (type fixnum across w h level wide tall))
+    ;; the column of the scan each of the three points of each scaled pixel falls on, its row found below
+    (dotimes (i wide)
+      (dotimes (a 3)
+        (setf (aref columns (+ (* 3 i) a)) (min (1- w) (floor (/ (+ i (/ (+ a 0.5) 3)) scale))))))
     (dotimes (j tall (values rows wide))
-      (let ((row 0))
-        (dotimes (i wide)
-          (let ((inked 0))
-            (dotimes (b 3)
+      (let ((row 0) (counts (make-array wide :element-type 'fixnum :initial-element 0)))
+        (declare (dynamic-extent counts))
+        (dotimes (b 3)
+          ;; within its cut (GLYPH-CUT) the box begins two pixels in
+          (let ((start (+ 2 (* across (+ 2 (min (1- h) (floor (/ (+ j (/ (+ b 0.5) 3)) scale))))))))
+            (declare (type fixnum start))
+            (dotimes (i wide)
               (dotimes (a 3)
-                (let ((x (min (1- w) (floor (/ (+ i (/ (+ a 0.5) 3)) scale))))
-                      (y (min (1- h) (floor (/ (+ j (/ (+ b 0.5) 3)) scale)))))
-                  ;; within its cut (GLYPH-CUT) the box begins two pixels in
-                  (when (< (aref pixels (+ (* (+ 2 y) across) 2 x)) level) (incf inked)))))
-            (when (>= inked 5) (setf row (logior row (ash 1 i))))))
+                (when (< (aref pixels (+ start (aref columns (+ (* 3 i) a)))) level) (incf (aref counts i)))))))
+        (dotimes (i wide) (when (>= (aref counts i) 5) (setf row (logior row (ash 1 i)))))
         (setf (svref rows j) row)))))
 
 (defun pixel-reach (scale)
@@ -783,7 +787,7 @@ in the font object FONT."
                          (overlaid-page-text pdf revision page font open-state close-state overlay)
                          :generation (page-generation page))))))))
 
-(defun shapes-copy (analysis revision target &key (cancel (list nil)) (progress (constantly nil)) (not-judged :unknown))
+(defun shapes-copy (analysis revision target &key (progress (constantly nil)) (not-judged :unknown))
   "Write to TARGET the revision REVISION of ANALYSIS's PDF with one save more
 setting pages of shapes before its own. For each scanned page, its
 characters of one size are set side by side (PAGE-SHAPES), grouped by shape
@@ -797,8 +801,8 @@ again. What is not drawn, past *SHAPES-SHOWN-MOST*,
 *SHAPES-GROUPS-SHOWN-MOST* and *SHAPES-ALONE-SHOWN-MOST*, or not read, past
 *SCAN-CHARACTERS-MOST* and *SCAN-CHARACTERS-IN-ALL*, is said. PROGRESS, a
 function of the part done from 0 to 1. Returns TARGET; :NONE when REVISION
-has no scanned page; NIL when stopped by CANCEL, nothing written; an error
-saying why when no copy can be made."
+has no scanned page; an error saying why when no copy can be made. A job
+drawing it that is stopped writes nothing."
   (let ((pdf (analysis-pdf analysis)))
     (let ((refusal (or (copy-refusal revision) (page-tree-refusal pdf revision))))
       (when refusal (error "~a" refusal)))
@@ -820,8 +824,7 @@ saying why when no copy can be made."
         (sheet-new-page sheet)
         (shapes-introduction sheet analysis revision)
         (loop for (picture page) in pictures for k from 1
-              do (when (car cancel) (return-from shapes-copy nil))
-                 (job-check-stop)
+              do (job-check-stop)
                  (funcall progress (/ (1- k) (length pictures)))
                  ;; the characters alone read again, none of the measures of the page the examination made
                  (loop for (scan mark) in (scan-picture-reads pdf revision picture page :characters-only t)
@@ -831,7 +834,7 @@ saying why when no copy can be made."
                             (shapes-of-page sheet scan mark page cut overlays not-judged))))
         (sheet-new-page sheet)
         (funcall progress 1)
-        (when (car cancel) (return-from shapes-copy nil))
+        (job-check-stop)
         ;; the pages of shapes before the document's own, under a new top of the page tree; its catalogue and the
         ;; old top written again as they were, but for where they point
         (let ((kids (write-shape-pages save sheet font new-top))

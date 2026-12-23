@@ -4,8 +4,7 @@
 ;;;; A page scanned in one go has one ink, one blur and one paper throughout.
 ;;;; Its picture is read as grey levels, made black and white at the level
 ;;;; that best parts ink from paper, cut into lines and the lines into words;
-;;;; each word's ink, edges and paper are measured, and the words unlike all
-;;;; the rest named: pasted into the scan, or printed over it.
+;;;; each word's ink, edges and paper are measured.
 
 (in-package #:palimpsest)
 
@@ -240,36 +239,254 @@ from a PDF of the picture alone (BILEVEL-PDF), never in the editor itself."
     (multiple-value-bind (globals named) (jbig2-globals pdf revision parameters)
       (when (and named (null globals))
         (return-from bilevel-samples (values nil (format nil "the symbols its ~a shares cannot be read" name))))
-    ;; the PDF is shown to the program as a file of its own, from a file in memory
+    (multiple-value-bind (output start refused)
+        (pdftoppm-pixels (bilevel-pdf width height filter kept data globals)
+                         '("-gray" "-r" "72" "-aa" "no" "-aaVector" "no") "P5" :width width :height height
+                         :most (* width height))
+      (if output
+          (let* ((row (ceiling width 8))
+                 (samples (make-array (* row height) :element-type '(unsigned-byte 8) :initial-element 0)))
+            (declare (type (simple-array (unsigned-byte 8) (*)) samples) (type fixnum row start))
+            (dotimes (y height)
+              (dotimes (x width)
+                (when (>= (aref output (+ start (* y width) x)) 128)
+                  (setf (ldb (byte 1 (- 7 (mod x 8))) (aref samples (+ (* y row) (ash x -3)))) 1))))
+            (values samples nil))
+          (values nil (format nil "its ~a could not be read: ~a" name refused)))))))
+
+(defun slow-page-watch (page pages)
+  "A function for SANDBOX-RUN's :WATCH while page PAGE of PAGES is drawn: past
+*PALIMPSEST-SLOW-PAGE-SECONDS* it says each time it is called that the page is
+slow (*SHUT-IN-PROGRESS*), a report left out being made good by the next, and
+gives :SKIPPED once SKIP-FILE is there."
+  (let ((slow (+ (get-internal-real-time) (* *palimpsest-slow-page-seconds* internal-time-units-per-second)))
+        (skip (and *skips-directory* (skip-file *skips-directory* page))))
+    (lambda ()
+      (when (> (get-internal-real-time) slow)
+        (cond ((and skip (path-kind skip :follow nil)) :skipped)
+              (t (funcall *shut-in-progress* (list "slow page" page pages))
+                 nil))))))
+
+(defparameter *page-drawn-resolution* 288
+  "The resolution, in pixels an inch, a page is drawn at (DRAWN-PAGE): four
+pixels a point, so that a line half a point wide is drawn solid.")
+
+(defparameter *page-drawn-finely* 576
+  "The resolution, in pixels an inch, the area round a white shape is drawn
+at again before the shape is called a strong sign (DRAWING-RING-CAUSE):
+eight pixels a point, so that a round dot half a point across is ink of some
+width, not one dark pixel.")
+
+(defparameter *page-drawn-pixels-most* 9000000
+  "The most pixels one picture of a page holds (DRAWN-PAGE). A page larger
+than that at the resolution asked for is drawn in pieces (PAGE-DRAWN); an
+area larger still is drawn at a resolution lower, to keep within it.")
+
+(defun pdftoppm-pixels (octets arguments kind &key width height (most (* 1024 1024)) seconds any-errors watch)
+  "The pixels Poppler's pdftoppm draws of OCTETS, a PDF shown to it as a file
+of its own from a file in memory, run in the sandbox (SANDBOX-RUN) with
+ARGUMENTS for at most SECONDS (NIL: as long as the sandbox lets any program
+run): a picture of KIND, \"P5\" (grey, an octet a pixel) or \"P6\" (red,
+green and blue), WIDTH by HEIGHT pixels when they are given, of at most MOST
+pixels. Four values: the octets it printed, where its pixels start in them,
+NIL, and the width and height of the picture; or NIL, NIL and in words why
+not, for a program that failed, ran out of time, gave no picture or one of
+another size, or said it met an error (it draws blank what it cannot
+read). With ANY-ERRORS, a picture it gives after errors is taken. WATCH,
+when given, is called while it runs, as SANDBOX-RUN calls it: :SKIPPED
+from it stops the program, the reason then \"skipped while slow to
+draw\"."
+  (let ((channels (if (equal kind "P6") 3 1)))
     (multiple-value-bind (output outcome said)
-        (call-with-memory-file "palimpsest-picture" (bilevel-pdf width height filter kept data globals)
+        (call-with-memory-file "palimpsest-picture" octets
                                (lambda (fd)
-                                 (sandbox-run "pdftoppm" '("-gray" "-r" "72" "-aa" "no" "-aaVector" "no"
-                                                           "/tmp/picture.pdf")
-                                              :files (list (cons "/tmp/picture.pdf" fd))
-                                              :output-limit (+ 64 (* width height)) :cancel *sandbox-cancel*)))
-      (let* ((header (and (eq outcome :done) (format nil "P5~%~d ~d~%255~%" width height)))
-             (start (and header (length header))))
-        (if (and header (= (length output) (+ start (* width height)))
-                 ;; a picture it could not decode it draws blank, saying why
-                 (not (search "Error" (or said "")))
-                 (equal header (map 'string #'code-char (subseq output 0 start))))
-            (let* ((row (ceiling width 8))
-                   (samples (make-array (* row height) :element-type '(unsigned-byte 8) :initial-element 0)))
-              (declare (type (simple-array (unsigned-byte 8) (*)) samples) (type fixnum row start))
-              (dotimes (y height)
-                (dotimes (x width)
-                  (when (>= (aref output (+ start (* y width) x)) 128)
-                    (setf (ldb (byte 1 (- 7 (mod x 8))) (aref samples (+ (* y row) (ash x -3)))) 1))))
-              (values samples nil))
-            (values nil (format nil "its ~a could not be read~@[: ~a~]" name
-                                (if (eq outcome :done)
-                                    (let ((line (find "Error" (uiop:split-string (or said "") :separator '(#\Newline))
-                                                      :test #'search)))
-                                      (if line
-                                          (escape-controls (string-trim " " line))
-                                          "pdftoppm gave no picture of its size"))
-                                    (sandbox-outcome-words outcome said :label "pdftoppm"))))))))))
+                                 (apply #'sandbox-run "pdftoppm" (append arguments '("/tmp/picture.pdf"))
+                                        :files (list (cons "/tmp/picture.pdf" fd))
+                                        :output-limit (+ 64 (* most channels))
+                                        :cancel *sandbox-cancel*
+                                        (append (and seconds (list :seconds seconds))
+                                                (and watch (list :watch watch))))))
+      (let* ((lines (and (eq outcome :done) (picture-header-lines output)))
+             (start (and lines (fourth lines)))
+             (wide (and lines (first lines))) (high (and lines (second lines)))
+             (error (find-if (lambda (line) (search "Error" line))
+                             (uiop:split-string (or said "") :separator '(#\Newline)))))
+        (if (and lines (equal (third lines) kind)
+                 (or (null width) (eql wide width)) (or (null height) (eql high height))
+                 (= (length output) (+ start (* wide high channels)))
+                 (or any-errors (not error)))
+            (values output start nil wide high)
+            (values nil nil (if (eq outcome :done)
+                                (if error
+                                    (escape-controls (string-trim " " error))
+                                    "pdftoppm gave no picture")
+                                (case outcome
+                                  (:skipped "skipped while slow to draw")
+                                  (:timeout (if seconds
+                                                (format nil "pdftoppm did not draw it within ~a"
+                                                        (duration-words seconds))
+                                                (sandbox-outcome-words outcome said :label "pdftoppm")))
+                                  (t (sandbox-outcome-words outcome said :label "pdftoppm"))))))))))
+
+(defun duration-words (seconds)
+  "SECONDS as words: \"two minutes\" for 120, \"45 seconds\" for 45."
+  (if (and (>= seconds 60) (zerop (mod seconds 60)))
+      (format nil "~r minute~:p" (floor seconds 60))
+      (format nil "~d second~:p" seconds)))
+
+(defun picture-header-lines (octets)
+  "The header of OCTETS, a picture as pdftoppm prints it (\"P6\", a new line,
+the width and height, a new line, \"255\" and a new line), as a list
+\(WIDTH HEIGHT KIND START), START where its pixels begin; NIL when it has none."
+  (let* ((end (min (length octets) 64))
+         (text (map 'string #'code-char (subseq octets 0 end)))
+         (lines (uiop:split-string text :separator '(#\Newline))))
+    (when (and (>= (length lines) 4) (string= (third lines) "255"))
+      (let ((size (uiop:split-string (second lines) :separator " ")))
+        (when (= (length size) 2)
+          (let ((wide (ignore-errors (parse-integer (first size))))
+                (high (ignore-errors (parse-integer (second size)))))
+            (when (and wide high (plusp wide) (plusp high))
+              (list wide high (first lines)
+                    (+ (length (first lines)) (length (second lines)) (length (third lines)) 3)))))))))
+
+(defstruct (drawn-page (:constructor make-drawn-page (page pixels start width height left top across down scale))
+                       (:copier nil) (:predicate nil))
+  "A PAGE, or an area of it, as pdftoppm drew it (DRAWN-PAGE): its PIXELS,
+octets of red, green and blue by rows from the top, beginning at START,
+WIDTH by HEIGHT of them, the page turned by its /Rotate as it is shown. The
+area's top left pixel is LEFT across and TOP down in the whole page, drawn
+ACROSS by DOWN pixels at SCALE pixels a point."
+  page pixels start width height left top across down scale)
+
+(defun drawn-cell (drawn x y)
+  "The column and row of the pixel of DRAWN, a DRAWN-PAGE, the point X Y of
+its page lies in, as a cons; NIL when it lies outside what was drawn."
+  (multiple-value-bind (right low) (shown-place (drawn-page-page drawn) x y)
+    (let ((column (- (floor (* right (drawn-page-across drawn))) (drawn-page-left drawn)))
+          (row (- (floor (* low (drawn-page-down drawn))) (drawn-page-top drawn))))
+      (and (< -1 column (drawn-page-width drawn)) (< -1 row (drawn-page-height drawn)) (cons column row)))))
+
+(defun drawn-page (pdf revision page &key (resolution *page-drawn-resolution*) box (seconds *palimpsest-draw-seconds*)
+                                     without)
+  "PAGE as REVISION of PDF draws it, from the file as that save left it, by
+pdftoppm in the sandbox (PDFTOPPM-PIXELS), turned by its /Rotate as it is
+shown, at RESOLUTION pixels an inch: the whole page, or with BOX, (X0 Y0 X1
+Y1) on the page, only the area it covers, at a resolution lower when that is
+more than *PAGE-DRAWN-PIXELS-MOST* pixels. A DRAWN-PAGE, or NIL and in words
+why not. A picture pdftoppm gives after errors in the file is taken, drawn as
+far as it could; layers a reader hides as the file is viewed are left out, and
+so is the text of WITHOUT, a list of the page's text marks (VIEWED-COPY). Takes
+one run of pdftoppm, of at most SECONDS; past *PALIMPSEST-SLOW-PAGE-SECONDS* you
+are told the page is slow and may skip it (SLOW-PAGE-WATCH,
+PALIMPSEST-SKIP-SLOW-PAGE)."
+  (destructuring-bind (x0 y0 x1 y1) (page-media page)
+    (let* ((turned (oddp (mod (round (or (page-rotate page) 0) 90) 4)))
+           (wide (if turned (- y1 y0) (- x1 x0))) (high (if turned (- x1 x0) (- y1 y0)))
+           (corners (and box (destructuring-bind (a b c d) box
+                               (loop for (x y) in (list (list a b) (list c b) (list a d) (list c d))
+                                     collect (multiple-value-list (shown-place page x y))))))
+           (part (if corners
+                     (list (max 0 (reduce #'min corners :key #'first)) (max 0 (reduce #'min corners :key #'second))
+                           (min 1 (reduce #'max corners :key #'first)) (min 1 (reduce #'max corners :key #'second)))
+                     (list 0 0 1 1)))
+           (points (max 1 (* (- (third part) (first part)) wide (- (fourth part) (second part)) high)))
+           (resolution (min resolution (* 72 (sqrt (/ *page-drawn-pixels-most* points)))))
+           (scale (/ resolution 72))
+           (across (max 1 (round (* wide scale)))) (down (max 1 (round (* high scale))))
+           (left (floor (* (first part) across))) (top (floor (* (second part) down)))
+           (crop (and box (list "-x" (princ-to-string left) "-y" (princ-to-string top)
+                                "-W" (princ-to-string (max 1 (- (ceiling (* (third part) across)) left)))
+                                "-H" (princ-to-string (max 1 (- (ceiling (* (fourth part) down)) top)))))))
+      (multiple-value-bind (copy why) (viewed-copy pdf revision without)
+        (unless copy (return-from drawn-page (values nil why)))
+        (multiple-value-bind (output start refused width height)
+            (pdftoppm-pixels copy
+                             (append (list "-f" (princ-to-string (1+ (page-index page)))
+                                           "-l" (princ-to-string (1+ (page-index page)))
+                                           "-r" (format nil "~,3f" resolution))
+                                     crop)
+                             "P6"
+                             :most (+ *page-drawn-pixels-most* (* 4 (ceiling (sqrt *page-drawn-pixels-most*))))
+                             :seconds seconds :any-errors t
+                             :watch (slow-page-watch (1+ (page-index page)) (length (pages-of pdf revision))))
+          (cond ((null output) (values nil refused))
+                ;; the whole page: its own size as drawn says where each point lies
+                ((null box) (make-drawn-page page output start width height 0 0 width height
+                                             (/ (max width height) (max 1 wide high))))
+                (t (make-drawn-page page output start width height left top across down scale))))))))
+
+(defun viewed-copy (pdf revision &optional without)
+  "The octets of REVISION of PDF as a reader shows them on screen: the file
+as that save left it, and a save more when something of it is to be left out.
+A layer (optional content group) shown as the file opens but hidden by its
+/Usage /View /ViewState /OFF in a reader that applies /OCProperties /D /AS on
+viewing, as Acrobat does, is listed off as the file opens
+\(VIEW-HIDDEN-LAYERS). The text of WITHOUT, a list of text marks, is not
+painted (TEXT-UNPAINTED); everything else stays where it was. An encrypted
+file is taken as it is. NIL and in words why, when the text cannot be left
+out. Takes time in proportion to the file and the streams WITHOUT is in."
+  (let* ((octets (pdf-octets pdf))
+         (hidden (hidden-layers pdf revision))
+         (viewed (view-hidden-layers pdf revision))
+         (root (pdf-get (revision-trailer revision) "/Root"))
+         (catalogue (and (not (subsetp viewed hidden)) (pdf-ref-p root)
+                         (object-text-with
+                          pdf revision (pdf-ref-p root)
+                          (list (cons "/OCProperties"
+                                      (format nil "<< /OCGs ~a /D << /BaseState /ON /OFF [~{~d 0 R~^ ~}] >> >>"
+                                              (pdf-value-text
+                                               (pdf-get (dref pdf revision (catalogue pdf revision) "/OCProperties")
+                                                        "/OCGs"))
+                                              (union hidden viewed)))))))
+         (streams (and without (text-unpainted pdf revision without))))
+    (cond ((or (copy-refusal revision) (not (or catalogue without)))
+           (if (revision-latest revision)
+               octets
+               (subseq octets 0 (min (length octets) (revision-end revision)))))
+          ((and without (null streams)) (values nil "the text under the shape could not be left out of the drawing"))
+          (t (let ((save (make-copy-save pdf revision)) (info (first-free-number pdf)))
+               (when catalogue (save-object save (pdf-ref-p root) catalogue :generation (or (third root) 0)))
+               (loop for (number dictionary data generation) in streams
+                     do (save-object save number (list dictionary (format nil "~%stream~%") data
+                                                       (format nil "~%endstream"))
+                                     :generation generation))
+               (save-object save info "<< >>")
+               (copy-save-ended pdf save revision (1+ info) info)
+               (subseq (copy-save-octets save) 0 (copy-save-fill save)))))))
+
+(defun text-unpainted (pdf revision marks)
+  "The streams of REVISION that show the text MARKS, written so that it is not
+painted, each a list of its object number, its dictionary as text, its octets
+and its generation: a text render mode that paints nothing (3 Tr, or 7 Tr for
+text clipped to) is set before each operator showing them and the mode it had
+after it, so that all else is drawn as it was. NIL when one of the streams
+cannot be written so."
+  (let ((streams (make-hash-table)))
+    (dolist (m marks)
+      (destructuring-bind ((from-number . from) to-number . to) (mark-shown m)
+        (push (list from 1 (if (< (mark-mode m) 4) 3 7)) (gethash from-number streams))
+        (push (list to 0 (mark-mode m)) (gethash to-number streams))))
+    (flet ((before-p (a b)
+             ;; the mode set back after one operator before that set for the next
+             (or (< (first a) (first b)) (and (= (first a) (first b)) (< (second a) (second b))))))
+      (loop for number being the hash-keys of streams using (hash-value modes)
+            for object = (revision-object pdf revision number)
+            for data = (and object (stream-data pdf object))
+            for pieces = (let ((at 0) (pieces '()))
+                           ;; a form drawn twice shows its text by the same operators
+                           (loop for (one next) on (sort modes #'before-p)
+                                 unless (or (null data) (equal one next))
+                                   do (push (subseq data at (first one)) pieces)
+                                      (push (format nil "~%~d Tr~%" (third one)) pieces)
+                                      (setf at (first one)))
+                           (nreverse (cons (subseq data at) pieces)))
+            for text = (and data (object-text-with
+                                  pdf revision number
+                                  (list (cons "/Length" (princ-to-string (reduce #'+ pieces :key #'length)))
+                                        '("/Filter" . "null") '("/DecodeParms" . "null"))))
+            unless text do (return nil)
+            collect (list number text pieces (or (pdf-indirect-get object :generation) 0))))))
 
 (defun jbig2-globals (pdf revision parameters)
   "The octets of the segments a JBIG2 picture shares with others, kept in the
@@ -353,6 +570,13 @@ bits, when they do not say."
   "The picture file examined as one scanned page while its findings are
 made, a PICTURE-FILE; NIL while a PDF's are. The page's checks then read its
 pixels, call it the picture and name no object or picture number.")
+
+(defun pictures-evidence (pdf revision objects)
+  "The evidence of each picture of OBJECTS, object numbers in REVISION of PDF
+\(OBJECT-EVIDENCE), one after another; none while a picture file is
+examined (*PICTURE-FILE*), whose picture is the whole file."
+  (unless *picture-file*
+    (loop for object in objects append (object-evidence pdf revision object))))
 
 (defun picture-one-bit-p (pdf revision number)
   "True when the picture object NUMBER of REVISION is kept one bit a pixel:
@@ -619,11 +843,7 @@ paper, for each pixel of ink (a scan's blur, which a crisp print lacks).
 PAPER and NOISE are the mean grey of the paper inside its box and how far the
 paper strays from that. BASELINE is the row its letters stand on
 \(WORD-BASELINE). SLOPE is how far that row falls across its width, for each
-pixel across (NIL for a word too short to tell). OFFSET is how far, in
-pixels, it stands below (above, when less than 0) its line, for a word
-UNLIKE-WORDS sets apart by where it sits. TURN is how far, in degrees, it is
-turned clockwise against its line, for one it sets apart so. Both are 0 for
-any other, and both are what its report says. CUT is true when its line was
+pixel across (NIL for a word too short to tell). CUT is true when its line was
 cut from lines set so close they touched (SPLIT-LINES), its baseline and turn
 then being no measure of where it sits. LONE is true for a mark narrower than
 its line is tall, standing apart from the words about it (a figure alone in a
@@ -633,7 +853,7 @@ beside others for copies, but it is no word set beside its line
 read in, 0 for a page read whole. FAINT is true for a mark too faint to be
 letters whose characters were cut at a level of its own (FAINT-GLYPHS): they
 are set beside others for copies, but it is no word."
-  x0 y0 x1 y1 (ink 0) (edges 0) (paper 0) (noise 0) (baseline 0) slope (offset 0) (turn 0) cut lone (column 0)
+  x0 y0 x1 y1 (ink 0) (edges 0) (paper 0) (noise 0) (baseline 0) slope cut lone (column 0)
   faint)
 
 (defun ink-runs (counts least gap)

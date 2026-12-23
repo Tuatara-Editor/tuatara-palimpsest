@@ -27,8 +27,9 @@ background.
 ## What it needs
 
 - Tuatara 0.90.71 or later.
-- bubblewrap, ImageMagick (or GraphicsMagick) and poppler, to read scanned
-  pages and to draw pages. Nothing else reads PDFs.
+- bubblewrap, for every file: it shuts in the work on each one.
+- ImageMagick (or GraphicsMagick) and poppler, to read scanned pages and picture
+  files and to draw pages. A PDF without scans is examined without them.
 
 | System | Command |
 |---|---|

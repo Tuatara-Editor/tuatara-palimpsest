@@ -8,10 +8,10 @@ what each check looks for and how to read a report; this file gives the numbers.
 
 * How to read the figures
 
-A figure in brackets after a name, as in *scan-neighbours* (3), is the value of
-the setting of that name in the code. Distances are in pixels, points, grey
-levels or degrees as each entry says. A grey level runs from 0 (black) to 255
-(white). A "share" is a fraction of 1.
+A figure in brackets after a name, as in =*scan-neighbours*= (3), is the value
+that name has in the code. Distances are in pixels, points, grey levels or
+degrees as each entry says. A grey level runs from 0 (black) to 255 (white). A
+"share" is a fraction of 1.
 
 Every measure has a least or a most, and none of them is a verdict by itself. A
 value was set so that it names the changes of the forged files measured without
@@ -25,8 +25,10 @@ the verdict.
 
 - STRONG :: evidence an honest program does not leave: pixels the same to the
   grey level where no scanner makes them so, a white shape over text, a file
-  that contradicts itself, or two measures apart from each other that agree on
-  one place.
+  that contradicts itself, or one of two pairs of measures apart from each other
+  that agree on one place: JPEG blocks of a region's own with a copied character
+  in it, or a region lacking the page's JPEG traces with a copied character or
+  one off its line.
 - Worth a look :: a sign that editing leaves and that some honest files show
   too. The finding names the honest causes, and says how many honest files of
   the set measured show it.
@@ -43,8 +45,10 @@ them and then checked on files held back.
 
 ** The honest files
 
-The honest set holds 1,445 files (*honest-files-measured*). They are of four
-kinds.
+The honest set holds 1,445 files (=*honest-files-measured*=). They are of four
+kinds. The set has grown: the first honest run read 977 files and the second
+1,331, and a figure counted on either says so. Further honest PDFs read for one
+question each, up to 15,475 of them, are no part of it.
 
 - Real scans: public scans, office scans from five makers' machines at 150 to
   600 dots an inch, and pages photographed with a phone or scanned at home. 292
@@ -53,19 +57,23 @@ kinds.
 - Files written by programs: manuals, test pages, reference cards, forms of tax
   authorities and courts, reports and books written by Distiller, pdfTeX,
   LuaTeX, groff, Ghostscript, Cairo, CUPS, Word, InDesign, LibreOffice and
-  others. Some 15,000 further PDFs were read for one question each, as noted.
+  others.
 - Made-up honest scans: pages of text and tables of figures in several faces,
   sizes and weights, scanned or photographed by program, with each of five
   effects (none, bold, lit unevenly, turned, clipped), saved in six ways (PNG,
   JPEG of quality 92 and 75, JPEG in a PDF, text recognition over a JPEG and
   over a lossless page), and with grain of 0 to 7 grey levels.
 - Honest changes: files saved again by qpdf, pdftk, mutool, pikepdf and
-  Ghostscript with nothing changed (651), forms filled in, notes added, and 228
-  signed files made in twelve honest ways with an invented key.
+  Ghostscript, with nothing changed or joined, stamped and laid under one
+  another (651), forms filled in, notes added, and 228 signed files made in
+  twelve honest ways with an invented key. The 651 and the 228 are sets of their
+  own, apart from the 1,445.
 
-Of the 1,445, none draws a strong sign. Among the 651 files saved again, one
-does: a page drawn under another by qpdf. The kinds of finding worth a look that
-honest files show are in the table at the end of this section.
+Of the 1,445, none draws a strong sign, nor do the 228 signed files, nor the 651
+files saved again: a page qpdf laid under another, whose logo covers the lower
+page's text, is worth a look with its cause named, the white of a drawing. The
+kinds of finding worth a look that honest files show are in the table at the end
+of this section.
 
 ** The forged files
 
@@ -90,8 +98,8 @@ honest files show are in the table at the end of this section.
   (letters, invoices, forms, receipts, statements, memos, certificates, identity
   cards) in four looks, and 50 printed or saved copies of 20 of them.
 
-Of the 72 made-up forgeries, 38 are found at the changed place, 8 of them
-strong. Of the 41 real-based, 16 are found at the place. Of the 266 hand-set
+Of the 72 made-up forgeries, 40 are found at the changed place, 8 of them
+strong. Of the 41 real-based, 18 are found at the place. Of the 266 hand-set
 places, 68 are found, 8 strong. In the held-back set, 36 of 87 forgeries are
 found at the place with the figures here; with known-genuine files beside them,
 37. The rest are not found at the place, which is the other half of the picture:
@@ -101,7 +109,7 @@ leaves no trace, shows nothing of what was changed.
 ** Honest findings worth a look
 
 Honest files show worth-a-look signs, and the report says so in the finding. The
-counts of the 1,445 files (*honest-files-measured*) of the kinds a finding may
+counts of the 1,445 files (=*honest-files-measured*=) of the kinds a finding may
 carry are these. A count is the number of files with one such finding.
 
 | Kind                                                     | Files |
@@ -133,12 +141,12 @@ without such a sentence.
 
 A scanned page is a picture. The checks read its pixels in a sandbox. A page is
 not read when it is too large: the longest side of a picture is at most 16384
-pixels (*largest-picture-side*), a page holds at most 20000 words
-(*scan-words-most*) and 40000 characters (*scan-characters-most*) to be set
+pixels (=*largest-picture-side*=), a page holds at most 20000 words
+(=*scan-words-most*=) and 40000 characters (=*scan-characters-most*=) to be set
 beside one another, and a file's pictures together at most 300000 characters
-(*scan-characters-in-all*). At least 1/2 (*scan-read-least*) of the characters a
-page is reckoned to hold must be judged before the report says how few were.
-Past a limit the report says what was left out.
+(=*scan-characters-in-all*=). At least 1/2 (=*scan-read-least*=) of the
+characters a page is reckoned to hold must be judged before the report says how
+few were. Past a limit the report says what was left out.
 
 ** Pages kept as one bit a pixel
 
@@ -146,7 +154,7 @@ A page kept as fax (CCITT) or as JBIG2 holds one black and one white. Its
 pictures are drawn as a stencil, so that every pixel is the picture's own; drawn
 as greys, a program smooths them. The level between black and white is the
 middle of the levels on which no pixel lies. A picture holding at most
-*black-and-white-most* (4) grey levels is judged as black and white; a page of
+=*black-and-white-most*= (4) grey levels is judged as black and white; a page of
 eight bits that holds more is judged as any other page. On such a page honest
 prints of one character come out the same pixel for pixel: up to 89 pairs and
 groups a page on pages kept as fax and 180 to 338 on pages kept as JBIG2, whose
@@ -154,33 +162,33 @@ coder prints every character of one shape from one print. No size or likeness
 parts a character copied from an honest one. A word's place is not judged on
 such a page, only how it is turned.
 
-On a page kept as fax, a run of at least *black-and-white-run-least* (3)
+On a page kept as fax, a run of at least =*black-and-white-run-least*= (3)
 characters from one line that are the same pixel for pixel as as many others,
 each at the same offset, is a word or figure copied within the page, and is
 worth a look. Honest pages gave at most two. A shape printed alike more than
-*black-and-white-group-most* (8) times, as a dot or a bar is, tells nothing.
+=*black-and-white-group-most*= (8) times, as a dot or a bar is, tells nothing.
 Pages kept as JBIG2 are not searched.
 
 ** Words unlike their neighbours
 
-Each word is set beside the *scan-neighbours* (3) words on each side of it in
+Each word is set beside the =*scan-neighbours*= (3) words on each side of it in
 its line, and its place is read against the shape of the line taken from the
-*scan-lines-about* (2) lines above and below. A word is named when it differs
+=*scan-lines-about*= (2) lines above and below. A word is named when it differs
 from them by at least a least, and by more than a multiple of how far the page's
 words typically differ from theirs. A page of fewer than 12 words is not judged:
 the first words of a page are its heading, set apart honestly.
 
-| What is measured          | Least         | Times the page's own spread |
-|---------------------------+---------------+-----------------------------|
-| baseline, in pixels       | 1.5           | 5                           |
-| turn, in degrees          | 1.5           | 4                           |
-| ink, in grey levels       | 30            | 6                           |
-| edges, in pixels          | 0.25          | 6                           |
-| paper's noise, grey levels| 4             | 6                           |
-| a character's foot, pixels| 0.25          | 26.0                        |
+| What is measured           | Least | Times the page's own spread |
+|----------------------------+-------+-----------------------------|
+| baseline, in pixels        | 1.5   | 5                           |
+| turn, in degrees           | 1.5   | 4                           |
+| ink, in grey levels        | 30    | 6                           |
+| edges, in pixels           | 0.25  | 6                           |
+| paper's noise, grey levels | 4     | 6                           |
+| a character's foot, pixels | 0.25  | 26.0                        |
 
-These are the values of *scan-measures*. Where a word sits (baseline, turn, the
-foot of a character) and how it looks (ink, edges, paper) are told apart.
+These are the values of =*scan-measures*=. Where a word sits (baseline, turn,
+the foot of a character) and how it looks (ink, edges, paper) are told apart.
 
 On the honest pictures the words named came to about 350 by where they sit,
 about 80 by ink, 140 by edges, 190 by paper, and none turned, of 30,288. With
@@ -193,7 +201,7 @@ agree on a word (it looks unlike its line and sits off it) are said in the
 finding, and it stays worth a look.
 
 A word off its line by its baseline alone stays worth a look up to
-*baseline-alone-most* (5) pixels. A word pasted by hand lay up to about five
+=*baseline-alone-most*= (5) pixels. A word pasted by hand lay up to about five
 pixels off; honest words so named lay 4.6 pixels off in the middle, and further
 for headings and superscripts. Words further off are for the record. The same
 bound holds for a character off its line where it backs another sign (a region
@@ -208,31 +216,32 @@ sits; the line is then named by its edges or paper.
 
 *** Context bounds
 
-- *scan-column-mates* (6): the words over and under a word at the end of its
+- =*scan-column-mates*= (6): the words over and under a word at the end of its
   line it is set beside in a column.
-- *scan-widest-word* (5): a word wider than this many times the page's typical
+- =*scan-widest-word*= (5): a word wider than this many times the page's typical
   word is lines run together or a rule, and is not judged.
-- *scan-column-rows* (5): the fewest words one under another that make a column
-  set apart together.
-- *scan-region-lines* (6): the most lines a region of words set apart may span.
-- *scan-bow-lines* (6): the fewest lines of text that tell a page's bow is
+- =*scan-column-rows*= (5): the fewest words one under another that make a
+  column set apart together.
+- =*scan-region-lines*= (6): the most lines a region of words set apart may
+  span.
+- =*scan-bow-lines*= (6): the fewest lines of text that tell a page's bow is
   shared by all its lines.
-- *scan-region-paper* (2): grey levels by which the paper of a block of lines
+- =*scan-region-paper*= (2): grey levels by which the paper of a block of lines
   set apart must differ from the lines about it for the block to be named.
-- *band-least* (6): grey levels by which a band of rows must differ from the
+- =*band-least*= (6): grey levels by which a band of rows must differ from the
   paper above and below it. Three made-up forms had a shaded header row of about
   20 levels; no real document had a band. A band is worth a look at most.
-- *scan-row-share* (9/10): how much of a look's least a word alone on its line
+- =*scan-row-share*= (9/10): how much of a look's least a word alone on its line
   must differ from the words of its row. A quarter of all words in 328 honest
   files stood alone on a line, in pages photographed with a phone.
-- *scan-row-taller-most* (2): how much taller the words of a row may be than the
-  least tall of them.
-- *character-neighbours* (5): characters on each side of a character that give
+- =*scan-row-taller-most*= (2): how much taller the words of a row may be than
+  the least tall of them.
+- =*character-neighbours*= (5): characters on each side of a character that give
   its line's foot. A character set 0.3 to 2 pixels off was named in 11 of 55
   places; honest, about one word in 260.
-- *character-prints-least* (4): the fewest prints of a shape for its foot to be
-  judged.
-- *coloured-ink-least* (80): how far apart a pixel's strongest and weakest of
+- =*character-prints-least*= (4): the fewest prints of a shape for its foot to
+  be judged.
+- =*coloured-ink-least*= (80): how far apart a pixel's strongest and weakest of
   red, green and blue must lie for it to be read by its darkest colour.
 
 Honest scans show each of these signs: a heading, a line printed in another
@@ -241,16 +250,16 @@ honest files counts them.
 
 ** Pages drawn by a program
 
-A page that is one picture and whose blank paper strays by *rendered-paper-most*
-(0.05) grey levels or less, with at least *rendered-half-tones-least* (1/20) of
-the pixels round its characters greys between black and white, was drawn by a
-program from text. A born-digital page drawn at 150 dots an inch gave 0.0 and
-0.22. An honest letter gave 1.42; the same scans denoised, 8.6; with contrast
-raised until paper and ink clip, 0.085 and 2.71. One office copier's page whose
-paper it had whitened to one grey (0.00) was named; the finding names that among
-its honest causes. A page drawn and then saved as a JPEG is not named: its paper
-strays by the JPEG's rounding. A scanner set to black and white leaves no
-half-tones.
+A page that is one picture and whose blank paper strays by
+=*rendered-paper-most*= (0.05) grey levels or less, with at least
+=*rendered-half-tones-least*= (1/20) of the pixels round its characters greys
+between black and white, was drawn by a program from text. A born-digital page
+drawn at 150 dots an inch gave 0.0 and 0.22. An honest letter gave 1.42; the
+same scans denoised, 8.6; with contrast raised until paper and ink clip, 0.085
+and 2.71. One office copier's page whose paper it had whitened to one grey
+(0.00) was named; the finding names that among its honest causes. A page drawn
+and then saved as a JPEG is not named: its paper strays by the JPEG's rounding.
+A scanner set to black and white leaves no half-tones.
 
 ** Characters copied, grain and all
 
@@ -258,37 +267,37 @@ A scanner never prints a character twice alike. Each character is set beside the
 others of its shape, by their ink and by the grain of the paper within and about
 it.
 
-- *alike-within* (30): how unlike, in grey levels, two prints may be and count
+- =*alike-within*= (30): how unlike, in grey levels, two prints may be and count
   as alike.
-- *judged-alike-least* (4): how unlike characters of one shape must typically be
-  on the page for it to be judged by their likeness at all. Honest pages gave 17
-  to 19 on made-up scans, and honest characters strayed by 5 or more. Under 4,
-  prints of a page drawn, made black and white or smoothed look like copies of
-  one another.
-- *uneven-within* (60): on a phone's photograph, light, focus and sharpening
+- =*judged-alike-least*= (4): how unlike characters of one shape must typically
+  be on the page for it to be judged by their likeness at all. Honest pages gave
+  17 to 19 on made-up scans, and honest characters strayed by 5 or more. Under
+  4, prints of a page drawn, made black and white or smoothed look like copies
+  of one another.
+- =*uneven-within*= (60): on a phone's photograph, light, focus and sharpening
   change each print, and few prints come within 30 grey levels of another. Such
   a page is judged at 60. Its likenesses (29 to 66) were no different among
   bands of four lines than across the page, so a region's likeness tells no more
   than the page's.
-- *glyph-least-shape* (1/3): the least shape a character must have for the
+- =*glyph-least-shape*= (1/3): the least shape a character must have for the
   likeness of its ink alone to tell a copy. Of 782 pairs on real pages alike
   enough to be copies, 560 were strokes alone. With the least at a third, 198
   were named worth a look; 14 fewer than at a quarter; the forged files kept 97
   of 149.
-- *glyph-peers-most* (300): the most prints of one character set beside one
+- =*glyph-peers-most*= (300): the most prints of one character set beside one
   another.
-- *backed-stroke-times* (4): two strokes alone are named copies only where
+- =*backed-stroke-times*= (4): two strokes alone are named copies only where
   another sign stands at one of them, and each lies this many times nearer the
   other than prints typically come.
-- *near-pairs-page-most* (5): a page that names more groups of near characters
+- =*near-pairs-page-most*= (5): a page that names more groups of near characters
   has prints that come alike as a whole; they are for the record. The fullest
   forged page whose finding rested on near characters alone named 3.
-- *exact-grain-least* (1): how alike, at least, in grey levels, characters of
+- =*exact-grain-least*= (1): how alike, at least, in grey levels, characters of
   one shape must typically be, when they are too alike to be judged by their
   likeness, for them to be sought for copies the same pixel for pixel. Prints
   that differ by this much carry grain of their own.
 
-**Strength.** Characters the same pixel for pixel, with the grain of their ink
+*Strength.* Characters the same pixel for pixel, with the grain of their ink
 too, on a page whose grey levels are not stepped alike and whose making does not
 lay prints alike, are strong. Characters nearer one another than prints are stay
 worth a look. Pairs holding a piece cut at a neck, pairs in running text and the
@@ -303,29 +312,30 @@ sign for copies. A made-up page typed with little grain, halved, kept as a JPEG
 of quality 60 and enlarged again gave 68, 10 and 4 characters "copies" on three
 pages; nothing was copied.
 
-- *grid-moves-least* (8): on a page drawn and saved straight as a JPEG, a pair
+- =*grid-moves-least*= (8): on a page drawn and saved straight as a JPEG, a pair
   the same on the JPEG's grid must lie at this many moves or more besides its
   own, for the page to be one that repeats its prints at many places.
-- *alike-near-most* (1/4), *alike-signs-least* (3): pairs of prints that are not
-  the same but lie nearer than a quarter of how alike the page's prints of one
-  shape typically are, together with the groups the same pixel for pixel, number
-  three or more. Pairs a whole number of blocks apart on a JPEG's grid do not
-  count.
-- *alike-groups-least* (10) and *alike-groups-share* (1/20): groups the same
+- =*alike-near-most*= (1/4), =*alike-signs-least*= (3): pairs of prints that are
+  not the same but lie nearer than a quarter of how alike the page's prints of
+  one shape typically are, together with the groups the same pixel for pixel,
+  number three or more. Pairs a whole number of blocks apart on a JPEG's grid do
+  not count.
+- =*alike-groups-least*= (10) and =*alike-groups-share*= (1/20): groups the same
   pixel for pixel that lie at more than ten moves and hold a twentieth of the
   judged characters.
-- *doubled-share-least* (1/12): a page made larger by the nearest pixel repeats
-  one column or row in twelve; a page made 11/10 times as large, one in eleven.
-- *ruled-grid-least* (4): a page drawn over a grid every 8 or 16 pixels, without
-  grain, is told by its blank paper. Such pages gave 0 to 0.38 where honest
-  scans give more.
-- *ruled-grain-most* (1/2): the most the paper may stray when measured pixel by
-  pixel along a line.
-- *likeness-same-most* (1/2): the most share of ink two prints may share, grey
+- =*doubled-share-least*= (1/12): a page made larger by the nearest pixel
+  repeats one column or row in twelve; a page made 11/10 times as large, one in
+  eleven.
+- =*ruled-grid-least*= (4): a page drawn over a grid every 8 or 16 pixels,
+  without grain, is told by its blank paper. Such pages gave 0 to 0.38 where
+  honest scans give more.
+- =*ruled-grain-most*= (1/2): the most the paper may stray when measured pixel
+  by pixel along a line.
+- =*likeness-same-most*= (1/2): the most share of ink two prints may share, grey
   level for grey level, for a page to be a scan. Made black and white and then
   smoothed, nearest prints shared 0.82 to 0.94; 185 real scanned pictures gave
   0.02 to 0.09.
-- *near-twin-share* (0.8): characters nearly the same pixel for pixel as an
+- =*near-twin-share*= (0.8): characters nearly the same pixel for pixel as an
   earlier page, four in five, make a page kept twice.
 
 A page with none of the signs is judged as a scan. A page that has one is not
@@ -339,19 +349,21 @@ save with the page's own steps makes of another print laid over it. Decoded and
 saved again with the same steps a JPEG comes back as it was, so a character
 copied from elsewhere is what that save makes of the copy.
 
-- *resaved-copy-most* (1/2): the share of how far the character lies from the
+- =*resaved-copy-most*= (1/2): the share of how far the character lies from the
   save's result against how far it lies from the print.
-- *resaved-copy-least* (2): grey levels by which a character and another must
+- =*resaved-copy-least*= (2): grey levels by which a character and another must
   differ over its box.
-- *resaved-alike-most* (1/4): the share of how alike the page's own prints of
+- =*resaved-alike-most*= (1/4): the share of how alike the page's own prints of
   one shape are within which the character must lie.
-- *resaved-ink-least* (100): the least ink, in pixels, of a character taken.
+- =*resaved-ink-least*= (100): the least ink, in pixels, of a character taken.
   Strokes of 33 to 69 pixels came near by chance.
-- *resaved-controls* (4) and *resaved-controls-within* (30): other prints laid
-  over a character as its source was, to see whether the steps alone explain it.
-- *resaved-page-sample* (60), *resaved-page-least* (20) and *resaved-page-most*
-  (1/50): the page is judged only when of 60 characters set beside their nearest
-  print no more than a fiftieth come so. Fewer than 20 tell nothing.
+- =*resaved-controls*= (4) and =*resaved-controls-within*= (30): other prints
+  laid over a character as its source was, to see whether the steps alone
+  explain it.
+- =*resaved-page-sample*= (60), =*resaved-page-least*= (20) and
+  =*resaved-page-most*= (1/50): the page is judged only when of 60 characters
+  set beside their nearest print no more than a fiftieth come so. Fewer than 20
+  tell nothing.
 
 A copy saved by an encoder that rounds otherwise than the trial save, at
 middling quality, may be missed. The finding is worth a look.
@@ -361,33 +373,33 @@ middling quality, may be missed. The finding is worth a look.
 A copy given another ink keeps the grain and shape of its source, every grey
 changed by one rule. A recoloured copy is read by its darkest colour.
 
-- *regreyed-copy-near* (1/3), *regreyed-copy-slope* (3/2),
-  *regreyed-copy-sample* (20) and *regreyed-copy-trials* (2): a character is set
-  beside the two (*regreyed-copy-trials*) of its size whose greys follow its own
-  most closely, laid on a line through the grey, moved by up to a pixel and a
-  half. Two are named when the difference is a third (*regreyed-copy-near*) or
-  less of how near the page's characters typically come so, and one is 3/2 times
-  as dark as the other or more. The page must give at least 20 characters set
-  beside their nearest so. On honest files pairs came as near as 0.14 but each
-  of nearly the other's darkness (0.89 to 1.07); a copy made blue came to 0.22,
-  3.29 times as dark. On 36 honest forms printed in two inks, none came nearer
-  than 0.42.
-- *regreyed-share* (1): how far the paper within a copy's figures may lie from
+- =*regreyed-copy-near*= (1/3), =*regreyed-copy-slope*= (3/2),
+  =*regreyed-copy-sample*= (20) and =*regreyed-copy-trials*= (2): a character is
+  set beside the two (=*regreyed-copy-trials*=) of its size whose greys follow
+  its own most closely, laid on a line through the grey, moved by up to a pixel
+  and a half. Two are named when the difference is a third
+  (=*regreyed-copy-near*=) or less of how near the page's characters typically
+  come so, and one is 3/2 times as dark as the other or more. The page must give
+  at least 20 characters set beside their nearest so. On honest files pairs came
+  as near as 0.14 but each of nearly the other's darkness (0.89 to 1.07); a copy
+  made blue came to 0.22, 3.29 times as dark. On 36 honest forms printed in two
+  inks, none came nearer than 0.42.
+- =*regreyed-share*= (1): how far the paper within a copy's figures may lie from
   its source's greys, as a share of how far the paper within them typically
   lies.
-- *shared-grain-least* (3/4): the least correlation of a recoloured and turned
+- =*shared-grain-least*= (3/4): the least correlation of a recoloured and turned
   copy's fine grain with its source's, which turn is sought up to
-  *source-turn-most* (15) degrees either way; *shared-grain-pixels* (16) pixels
-  of paper at least two pixels from ink must be there, so round letters and
-  figures of 40 pixels or more. Copies in body type, copies turned 10 degrees or
-  more and copies cut out of their paper are missed this way and named as a
-  stamp drawn by software where they lie in one.
-- *shared-grain-margin* (3/10): how much more closely than the grain of the next
-  character it fits the copy's grain must follow.
-- *grain-candidates-most* (40) and *grain-sources-most* (5): how many characters
-  a copy's source is sought among, and how many of those its ink fits best are
-  set beside it for their grain. Each more is another chance of a grain alike by
-  chance.
+  =*source-turn-most*= (15) degrees either way; =*shared-grain-pixels*= (16)
+  pixels of paper at least two pixels from ink must be there, so round letters
+  and figures of 40 pixels or more. Copies in body type, copies turned 10
+  degrees or more and copies cut out of their paper are missed this way and
+  named as a stamp drawn by software where they lie in one.
+- =*shared-grain-margin*= (3/10): how much more closely than the grain of the
+  next character it fits the copy's grain must follow.
+- =*grain-candidates-most*= (40) and =*grain-sources-most*= (5): how many
+  characters a copy's source is sought among, and how many of those its ink fits
+  best are set beside it for their grain. Each more is another chance of a grain
+  alike by chance.
 
 A copy lighter than the text by 60 to 100 grey levels is read again at a level
 of its own.
@@ -397,26 +409,26 @@ of its own.
 A stamp is drawn by a program or pressed. A rubber stamp pressed and scanned
 never prints a figure twice the same pixel for pixel; a drawn one may.
 
-- *stamp-ink-apart* (60): how far apart its ink must lie in colour from the
+- =*stamp-ink-apart*= (60): how far apart its ink must lie in colour from the
   page's characters (the root of the summed squares of the differences of red,
   green and blue, each 0 to 255), and also four times as far as those characters
   lie from it. The text of 153 real honest colour pictures strays by 5.1
   typically, 17.5 on one in ten, 48.7 at most.
-- *stamp-turn-least* (19/2): the least turn, in degrees, against the page's
+- =*stamp-turn-least*= (19/2): the least turn, in degrees, against the page's
   lines. 83 of 211 real pictures hold a word turned 10 degrees or more.
-- *stamp-characters-most* (2000): a picture of more has no stamp told.
-- *stamp-grain-most* (0.6), *stamp-paper-grain-least* (1) and
-  *stamp-paper-grain-most* (1/5): a stamp drawn by software has cores that stray
-  by less than 0.6 of how far a scanner's do, and paper within its figures that
-  strays by under a fifth of the page's. On made-up pages the paper strays by 0
-  to 0.4 and the cores by 13 to 30; scanned paper not made white strays by
+- =*stamp-characters-most*= (2000): a picture of more has no stamp told.
+- =*stamp-grain-most*= (0.6), =*stamp-paper-grain-least*= (1) and
+  =*stamp-paper-grain-most*= (1/5): a stamp drawn by software has cores that
+  stray by less than 0.6 of how far a scanner's do, and paper within its figures
+  that strays by under a fifth of the page's. On made-up pages the paper strays
+  by 0 to 0.4 and the cores by 13 to 30; scanned paper not made white strays by
   nearly 1 or more.
-- *stamp-colour-line-most* (3/2) and *stamp-ground-apart-least* (8): a program
-  that draws a figure in one ink and smooths it into its ground leaves every
-  colour of ink and edge on one line from the ink to the ground, within 3/2; the
-  colours of stamps' figures lie 0.33 to 1.03 from such a line, the page's
-  characters 1.7 to 12, copies that keep their own colours 4.2 to 10.7. The ink
-  and the ground must lie 8 grey levels apart.
+- =*stamp-colour-line-most*= (3/2) and =*stamp-ground-apart-least*= (8): a
+  program that draws a figure in one ink and smooths it into its ground leaves
+  every colour of ink and edge on one line from the ink to the ground, within
+  3/2; the colours of stamps' figures lie 0.33 to 1.03 from such a line, the
+  page's characters 1.7 to 12, copies that keep their own colours 4.2 to 10.7.
+  The ink and the ground must lie 8 grey levels apart.
 
 A stamp drawn by software on a page whose ink strays by 6 grey levels or more is
 named copies and is strong; scanners leave 1 to 3, where it is worth a look at
@@ -427,7 +439,7 @@ most.
 Text typed onto a scanned page with a picture editor's text tool is drawn in one
 flat ink while every character a scanner prints strays by some grey levels.
 
-- *light-sources-most* (40): how many characters, at most, a light copy is set
+- =*light-sources-most*= (40): how many characters, at most, a light copy is set
   beside for its source.
 - Words without grain: of 720 honest made-up pages none had fewer than 216
   characters measured and 676 had 2 percent or fewer without grain; 28 had 2 to
@@ -436,7 +448,7 @@ flat ink while every character a scanner prints strays by some grey levels.
   Forged pages held 3.1 percent at most.
 - The strips of a page joined from strips that are the same: at most 11 of one
   number on a page with grain, 291 to 333 on pages drawn by a program.
-  *strip-window-most* (64) and *strips-decoded-most* (128) bound the search.
+  =*strip-window-most*= (64) and =*strips-decoded-most*= (128) bound the search.
 
 Findings are worth a look.
 
@@ -445,20 +457,20 @@ Findings are worth a look.
 A JPEG holds blocks of 8 by 8 pixels. A piece laid in after the page was saved
 lacks the blocks the page carries; a piece cut from another JPEG keeps its own.
 
-- *block-flat-within* (0.75): how near nothing, in grey levels, a frequency of a
-  block must lie to count as flat; a JPEG sets the finest to nothing.
-- *block-grid-least* (20): how many of a block's 28 finest frequencies must
+- =*block-flat-within*= (0.75): how near nothing, in grey levels, a frequency of
+  a block must lie to count as flat; a JPEG sets the finest to nothing.
+- =*block-grid-least*= (20): how many of a block's 28 finest frequencies must
   typically be flat in a picture's characters, at the grid, for the picture to
   carry a JPEG's grid. Whole made-up pages saved as JPEGs of quality 50 to 95
   had 22 to 28; real pictures kept without loss typically 0 (one, 6).
-- *block-grid-above* (8): how many more flat at the grid than at other places.
-- *block-smooth-least* (14): a picture flat at 14 or more everywhere is not
+- =*block-grid-above*= (8): how many more flat at the grid than at other places.
+- =*block-smooth-least*= (14): a picture flat at 14 or more everywhere is not
   searched for pieces.
-- *block-piece-least* (20), *block-piece-above* (12): how many flat at a
+- =*block-piece-least*= (20), =*block-piece-above*= (12): how many flat at a
   placement, and how many more than at other placements, for a character to
   carry a block there. A word saved as a JPEG of its own and laid back: 26 to 28
   flat, 20 to 28 more.
-- *block-off-grid-most* (8): the most flat at the grid for a character to lack
+- =*block-off-grid-most*= (8): the most flat at the grid for a character to lack
   the grid the rest has. A word cut from a JPEG and laid off the grid: none
   flat, named every time.
 
@@ -467,26 +479,29 @@ but on two pages of one office scan, where regions of 3 to 6 characters (a logo
 or a signature kept as a picture) carry blocks 19 to 24 more flat than elsewhere
 as forged words do. No value parts them.
 
-**Strength.** A region carrying JPEG blocks of its own is strong only when
-another sign agrees on it. A region lacking the page's blocks is worth a look
-where another sign meets it, for the record alone.
+*Strength.* A region carrying JPEG blocks of its own is strong only when a
+character in it is a copy, pixel for pixel, of one outside it: a date drawn by a
+program, kept as a JPEG and laid 2 or 4 pixels low into a soft scan, also has a
+word unlike the page in how it looks and where it sits, in 9 of 40 cases tried
+at qualities 75 to 93, with nothing cut or moved. A region lacking the page's
+blocks is worth a look where another sign meets it, for the record alone.
 
 *** A picture once a JPEG, kept without loss
 
 A JPEG leaves every frequency of its blocks near a whole number, however fine
 its quality.
 
-- *history-blocks* (2000): blocks measured at each of the 64 places the grid can
-  begin.
-- *history-sigmas-least* (5): how many standard deviations the frequencies must
-  stand off spread evenly, where they lie nearest whole numbers, for the traces
-  to be told at all.
-- *history-least* (2): how far from nothing a frequency of a block must lie to
+- =*history-blocks*= (2000): blocks measured at each of the 64 places the grid
+  can begin.
+- =*history-sigmas-least*= (5): how many standard deviations the frequencies
+  must stand off spread evenly, where they lie nearest whole numbers, for the
+  traces to be told at all.
+- =*history-least*= (2): how far from nothing a frequency of a block must lie to
   be set beside whole numbers.
-- *history-lattice-least* (0.08): the mean cosine of a whole turn times a
+- =*history-lattice-least*= (0.08): the mean cosine of a whole turn times a
   picture's frequencies, from which it was once saved as a JPEG.
-- *history-rational* (0 4 32 36): the frequencies left out, the block's mean and
-  those that a picture of whole grey levels puts on multiples of an eighth.
+- =*history-rational*= (0 4 32 36): the frequencies left out, the block's mean
+  and those that a picture of whole grey levels puts on multiples of an eighth.
 
 Never saved as JPEGs were 96 made-up scans, and 94 pages made faint or stepped
 without a JPEG. A page of little ink, one of few grey levels or one with too few
@@ -494,19 +509,19 @@ blocks cannot be told either way.
 
 *** Regions lacking the traces
 
-The page is cut into tiles of *trace-tile* (16) pixels on its grid of blocks.
+The page is cut into tiles of =*trace-tile*= (16) pixels on its grid of blocks.
 
-- *trace-tile-least* (2): how many standard deviations a tile must fall short of
-  the page to join a region.
-- *lattice-region-least* (10): how many standard deviations a region of a
+- =*trace-tile-least*= (2): how many standard deviations a tile must fall short
+  of the page to join a region.
+- =*lattice-region-least*= (10): how many standard deviations a region of a
   picture kept without loss but once a JPEG must stand below the page.
-- *requantised-region-least* (9) and *requantised-steps-least* (30): for a JPEG
-  saved twice, how far a region must stand above the page in its share of values
-  on the first save's empty steps; at least 30 steps of the lowest
-  *requantised-tile-frequencies* (15) must be read.
-- *trace-regions-most* (10): regions kept for one picture.
-- *trace-backing-reach* (12): pixels. A region is strong where a copy or a word
-  off its line stands within it.
+- =*requantised-region-least*= (9) and =*requantised-steps-least*= (30): for a
+  JPEG saved twice, how far a region must stand above the page in its share of
+  values on the first save's empty steps; at least 30 steps of the lowest
+  =*requantised-tile-frequencies*= (15) must be read.
+- =*trace-regions-most*= (10): regions kept for one picture.
+- =*trace-backing-reach*= (12): pixels. A region is strong where a copy or a
+  word off its line stands within it.
 
 Measured on the made-up and real-based forgeries, the honest sets, 228 honest
 pages made faint or stepped and 22 honest pages saved as JPEGs twice with no
@@ -528,17 +543,17 @@ finding is made.
 The blank paper of a tile of a scan strays by the scanner's grain. Paper painted
 over, or filled with a flat colour, strays by far less.
 
-- *flat-share* (0.05): the largest share of the page's grain a tile's blank
+- =*flat-share*= (0.05): the largest share of the page's grain a tile's blank
   paper may keep and count as painted over.
-- *flat-grain-least* (1): the least grain the tiles of a page must keep in the
+- =*flat-grain-least*= (1): the least grain the tiles of a page must keep in the
   middle.
-- *flat-tiles-least* (3): the fewest tiles a region of paper painted over must
+- =*flat-tiles-least*= (3): the fewest tiles a region of paper painted over must
   hold.
-- *flat-pieces-most* (0.002): the most separate pieces of smooth paper per tile.
-  A page holding more is not judged and the report says so for the record.
-- *flat-ink-reach* (3): pixels from ink within which paper is not measured.
-- *flat-white-paper* (246): the grey level from which a page's paper is so near
-  white that a scanner may have clipped some of it to white; a region whose
+- =*flat-pieces-most*= (0.002): the most separate pieces of smooth paper per
+  tile. A page holding more is not judged and the report says so for the record.
+- =*flat-ink-reach*= (3): pixels from ink within which paper is not measured.
+- =*flat-white-paper*= (246): the grey level from which a page's paper is so
+  near white that a scanner may have clipped some of it to white; a region whose
   paper is half white or more is not taken as painted over on such a page.
 
 A page with paper whitened by software gives nothing. 284 pages with a white
@@ -552,27 +567,27 @@ strong.
 A later save that writes a page's picture again leaves the pictures it replaced
 in the file.
 
-- *rewritten-times* (4): how many times as far apart as tiles of like content
+- =*rewritten-times*= (4): how many times as far apart as tiles of like content
   typically lie a tile must lie from the earlier picture for a save to have
   changed it.
-- *rewritten-least* (1): the least, in grey levels, taken for how far apart
+- =*rewritten-least*= (1): the least, in grey levels, taken for how far apart
   tiles of like content typically lie; rounding alone moves a pixel by one.
-- *rewritten-spreads* (2 4 8 16 32 48 64), *rewritten-ink-spread* (16) and
-  *rewritten-alike-least* (32): the grey levels that part tiles by how far their
-  pixels stray, how far the pixels of a tile of ink stray, and how many tiles of
-  one kind must say how far apart tiles of that kind lie.
-- *rewritten-weak-times* (6) and *rewritten-weak-most* (2): a region at 6 times
-  is named without the rest, and up to two regions just over *rewritten-times*
-  of two pictures of a page are named.
-- *rewritten-reach* (5): pixels each way a save's move of a picture is looked
+- =*rewritten-spreads*= (2 4 8 16 32 48 64), =*rewritten-ink-spread*= (16) and
+  =*rewritten-alike-least*= (32): the grey levels that part tiles by how far
+  their pixels stray, how far the pixels of a tile of ink stray, and how many
+  tiles of one kind must say how far apart tiles of that kind lie.
+- =*rewritten-weak-times*= (6) and =*rewritten-weak-most*= (2): a region at 6
+  times is named without the rest, and up to two regions just over
+  =*rewritten-times*= of two pictures of a page are named.
+- =*rewritten-reach*= (5): pixels each way a save's move of a picture is looked
   for.
-- *rewritten-grain-kept* (1/8): the share of the earlier picture's grain at
+- =*rewritten-grain-kept*= (1/8): the share of the earlier picture's grain at
   least that the paper of a changed region keeps.
-- *rewritten-sample* (256) and *rewritten-agree-least* (2/3): the most tiles of
-  ink laid over the earlier picture to settle the move, and the share that must
-  lie nearest it at one shift. Fewer, and the page was scanned again, turned or
-  drawn anew, which tells of no place.
-- *rewritten-pixels-most* (100000000): pixels of earlier pictures read.
+- =*rewritten-sample*= (256) and =*rewritten-agree-least*= (2/3): the most tiles
+  of ink laid over the earlier picture to settle the move, and the share that
+  must lie nearest it at one shift. Fewer, and the page was scanned again,
+  turned or drawn anew, which tells of no place.
+- =*rewritten-pixels-most*= (100000000): pixels of earlier pictures read.
 
 The finding is worth a look, never more.
 
@@ -581,27 +596,31 @@ The finding is worth a look, never more.
 A region of copied paper is paper the same, pixel for pixel, as paper at another
 place on the page. It is found by blocks of 8 by 8 pixels matched at one shift.
 
-- *copied-paper-blocks-least* (16): the fewest matching blocks joined within 4
+- =*copied-paper-blocks-least*= (16): the fewest matching blocks joined within 4
   pixels. Of 199 honest pages, 10 gave regions of 8 blocks or more, 2 of 12 and
   none of 16.
-- *copied-paper-grain-least* (1): the least grain of paper for a page to be
-  searched; *copied-paper-block-grain* (1/2): the share of that grain a block
+- =*copied-paper-grain-least*= (1): the least grain of paper for a page to be
+  searched; =*copied-paper-block-grain*= (1/2): the share of that grain a block
   must keep.
-- *copied-paper-step* (0.375 1.5): the step, as a share of the page's grain and
-  a least in grey levels, to which a block's coarse key is rounded.
-- *copied-paper-tolerance* (0.6 0.8): how far apart two blocks may lie and still
-  match, as a share of the page's grain or grey levels, whichever is more.
-- *copied-paper-key-most* (12): the most blocks of one key set beside one
+- =*copied-paper-step*= (0.375 1.5): the step, as a share of the page's grain
+  and a least in grey levels, to which a block's coarse key is rounded.
+- =*copied-paper-tolerance*= (0.6 0.8): how far apart two blocks may lie and
+  still match, as a share of the page's grain or grey levels, whichever is more.
+- =*copied-paper-key-most*= (12): the most blocks of one key set beside one
   another; more alike in the key is a pattern repeating, a form's print or a
   screen.
-- *copied-paper-exact* (1/4): how far apart, in grey levels, two blocks may lie
-  to be the same pixels copied and kept without loss since. Honest grain lies a
-  grey level apart or more.
-- *copied-paper-blocks-most* (3000000): the most blocks one picture is searched
-  with.
-- *copied-regions-most* (10): the most regions named.
-- *patched-paper-pieces-least* (6), *patched-paper-shifts-least* (4) and
-  *patched-paper-reach* (64): a content-aware fill lays small pieces of paper
+- =*copied-paper-exact*= (1/4): how far apart, in grey levels, two blocks may
+  lie to be the same pixels copied and kept without loss since. Honest grain
+  lies a grey level apart or more.
+- =*copied-paper-blocks-most*= (3000000): the most blocks one picture is
+  searched with.
+- =*copied-paper-pairs-most*= (2000000): the most pairs of blocks alike one
+  picture may hold and be judged. A patch copied gives a pair for each of its
+  pixels; a tile repeated over a page gives hundreds for each block, and took
+  1.4 GB on a picture of 1200 by 1200 pixels.
+- =*copied-regions-most*= (10): the most regions named.
+- =*patched-paper-pieces-least*= (6), =*patched-paper-shifts-least*= (4) and
+  =*patched-paper-reach*= (64): a content-aware fill lays small pieces of paper
   from many places, each matching at its own shift; six pieces at four shifts or
   more, within 64 pixels.
 
@@ -615,17 +634,17 @@ scanning again, or making the picture larger or smaller; most generated pictures
 that reach a document are so changed, so a picture with no such finding is not
 thereby taken from life.
 
-- *generator-grid-least* (4): how far above chance the pattern must stand once
+- =*generator-grid-least*= (4): how far above chance the pattern must stand once
   what runs along rows and columns is taken out.
-- *generator-grid-effect* (0.075 0.15): the least and the most the pattern may
+- =*generator-grid-effect*= (0.075 0.15): the least and the most the pattern may
   be, as a share of the flat pixels' own offsets. A dither or a half-tone screen
   on grey paper is far stronger and is not named; one made faint enough to pass
   for a decoder's pattern would be.
-- *generator-grid-share* (4/5): how much of the pattern must change along rows
+- =*generator-grid-share*= (4/5): how much of the pattern must change along rows
   and columns at once.
-- *generator-grid-flat-least* (2000): the fewest flat pixels at each of the 64
+- =*generator-grid-flat-least*= (2000): the fewest flat pixels at each of the 64
   places.
-- *generator-grid-noise-least* (1.5): the least noise of the flat pixels.
+- =*generator-grid-noise-least*= (1.5): the least noise of the flat pixels.
 
 Measured on 68 pages and 50 copies, and 134 honest files. Peaks of the spectrum
 at the 8 and 16 pixel periods, the pattern at 16 by 16 pixels, and differences
@@ -639,32 +658,33 @@ tell either. A missing finding says nothing. Worth a look.
 A signature or a stamp that is the same on two pages is told by laying the marks
 over each other.
 
-- *mark-cell* (4): pixels square of the cells in which ink marks are found.
-- *mark-least-type* (2): how many times the height of the page's type a mark
+- =*mark-cell*= (4): pixels square of the cells in which ink marks are found.
+- =*mark-least-type*= (2): how many times the height of the page's type a mark
   must be.
-- *mark-pixels-most* (600000), *marks-page-most* (16) and *marks-pixels-in-all*
-  (40000000): bounds on what is kept.
-- *mark-margin* (4) pixels of paper kept about the box of the ink; *mark-ring*
-  (64 256): the pixels outside its ink, and the number of grey levels, at which
-  a mark's paper is sampled to tell two places of one scan from a mark copied.
-- *same-mark-ink-least* (0.97 0.97): the least share of the pixels inked in
+- =*mark-pixels-most*= (600000), =*marks-page-most*= (16) and
+  =*marks-pixels-in-all*= (40000000): bounds on what is kept.
+- =*mark-margin*= (4) pixels of paper kept about the box of the ink;
+  =*mark-ring*= (64 256): the pixels outside its ink, and the number of grey
+  levels, at which a mark's paper is sampled to tell two places of one scan from
+  a mark copied.
+- =*same-mark-ink-least*= (0.97 0.97): the least share of the pixels inked in
   either that are inked in both, for marks kept without loss and for marks after
   a JPEG.
-- *same-mark-spread-most* (1 15): the most grey levels the pixels inked in both
-  may stray from each other, the mean difference taken out.
-- *mark-coarse-most* (640), *mark-candidates-most* (64), *mark-tries-each* (4),
-  *mark-tries-most* (4000) and *mark-pixels-read-most* (2000000000): the
-  search's bounds.
-- *repeated-picture-least* (16 24 12) and *repeated-pictures-listed* (20): the
-  least size of a picture set beside the others drawn the same, and the most
+- =*same-mark-spread-most*= (1 15): the most grey levels the pixels inked in
+  both may stray from each other, the mean difference taken out.
+- =*mark-coarse-most*= (640), =*mark-candidates-most*= (64), =*mark-tries-each*=
+  (4), =*mark-tries-most*= (4000) and =*mark-pixels-read-most*= (2000000000):
+  the search's bounds.
+- =*repeated-picture-least*= (16 24 12) and =*repeated-pictures-listed*= (20):
+  the least size of a picture set beside the others drawn the same, and the most
   listed.
-- *mark-pairs-listed* (20): the most pairs of marks the finding lists.
+- =*mark-pairs-listed*= (20): the most pairs of marks the finding lists.
 
 A copied mark, kept without loss, shares 1.00 of its ink and spreads by 0. A
 signed-again honest signature shares less and strays more; the least are set
-between the two. A mark laid on another page and found is worth a look. A pair
-is strong only where the mark is the same pixel for pixel on two pages that are
-not one sheet twice.
+between the two. The same mark on two pages is worth a look and never strong,
+pixel for pixel too, as an office's logo or letterhead is honestly the same on
+every page.
 
 *** At another size or turn
 
@@ -672,30 +692,31 @@ A mark lifted, made larger or smaller or turned is not the same pixel for pixel.
 What it keeps is the grain of its paper, resampled with it. Two honest prints of
 one shape share the shape and not the grain, so a pair is named only on both.
 
-- *form-rings* (6), *form-reach* (2.4), *form-sectors* (64) and *form-waves*
-  (8): the rings about a mark's middle that its ink is counted in, how far they
-  reach, the sectors each is cut into and the waves it is summed up by. The form
-  is 48 numbers, set beside others.
-- *fit-coarse-across* (64) and *fit-share-worth* (0.35): the coarse layer a fit
-  begins on, and the share from which it is followed to the finest.
-- *turned-share-least* (0.6): the least share of ink two marks must share at the
-  best size and turn.
-- *turned-form-most* (0.8), *turned-size-most* (2), *turned-ink-least* (300),
-  *turned-tries-each* (2) and *turned-marks-most* (1500): the search's bounds.
-- *turned-pixels-read-most* (1000000000): the search stops after reading this
+- =*form-rings*= (6), =*form-reach*= (2.4), =*form-sectors*= (64) and
+  =*form-waves*= (8): the rings about a mark's middle that its ink is counted
+  in, how far they reach, the sectors each is cut into and the waves it is
+  summed up by. The form is 48 numbers, set beside others.
+- =*fit-coarse-across*= (64) and =*fit-share-worth*= (0.35): the coarse layer a
+  fit begins on, and the share from which it is followed to the finest.
+- =*turned-share-least*= (0.6): the least share of ink two marks must share at
+  the best size and turn.
+- =*turned-form-most*= (0.8), =*turned-size-most*= (2), =*turned-ink-least*=
+  (300), =*turned-tries-each*= (2) and =*turned-marks-most*= (1500): the
+  search's bounds.
+- =*turned-pixels-read-most*= (1000000000): the search stops after reading this
   many pixels and says how many pairs it left.
-- *grain-clear* (4 8): how many pixels clear of ink a pixel of paper must lie to
-  be asked for its grain, in a picture kept without loss and after a JPEG.
-- *grain-faint* (4 8): how far under the paper of a mark a pixel counts as ink,
-  in spreads of the paper and in grey levels at least.
-- *grain-pixels-least* (64): the fewest pixels of paper measured.
-- *turned-grain-least* (0.1 3.5 0.6 1000): how closely the grain must follow,
+- =*grain-clear*= (4 8): how many pixels clear of ink a pixel of paper must lie
+  to be asked for its grain, in a picture kept without loss and after a JPEG.
+- =*grain-faint*= (4 8): how far under the paper of a mark a pixel counts as
+  ink, in spreads of the paper and in grey levels at least.
+- =*grain-pixels-least*= (64): the fewest pixels of paper measured.
+- =*turned-grain-least*= (0.1 3.5 0.6 1000): how closely the grain must follow,
   how many times as closely as by chance, how much more for each tenfold of
   pixels, and over how many pixels of paper at least.
-- *turned-lossy-least* (0.05 6): the same where either mark is of a picture kept
-  as a JPEG: the grain need follow only 0.05, when it does so 6 times as closely
-  as by chance.
-- *turned-same-most* (0.02 0.3): a pair within this size and fewer degrees of
+- =*turned-lossy-least*= (0.05 6): the same where either mark is of a picture
+  kept as a JPEG: the grain need follow only 0.05, when it does so 6 times as
+  closely as by chance.
+- =*turned-same-most*= (0.02 0.3): a pair within this size and fewer degrees of
   turn is left to the search for marks the same pixel for pixel.
 
 Honest pairs followed up to 0.13 with a clearance of 2 pixels, and up to 0.29
@@ -709,12 +730,12 @@ shapes fit and the grain follows. Worth a look.
 
 A page kept or scanned twice carries its marks, paper and grain twice. The page
 tells it: the words and rules of the one lie over the other's as the marks do.
-*one-sheet-least* (0.55 200 8 1), *one-sheet-held* (0.8 0.3), *one-sheet-slack*
-(0.4 0.006 2) and *one-sheet-marks* (6 0.01 0.01 1/4) set how closely the pages
-about the two marks must follow each other, over how many cells, how far from
-the marks' own fit the pages' fit is sought (0.4 degrees, 0.006 of the size) and
-how together the fit of two pairs of marks must move. A sheet twice is not a
-copied mark.
+=*one-sheet-least*= (0.55 200 8 1), =*one-sheet-held*= (0.8 0.3),
+=*one-sheet-slack*= (0.4 0.006 2) and =*one-sheet-marks*= (6 0.01 0.01 1/4) set
+how closely the pages about the two marks must follow each other, over how many
+cells, how far from the marks' own fit the pages' fit is sought (0.4 degrees,
+0.006 of the size) and how together the fit of two pairs of marks must move. A
+sheet twice is not a copied mark.
 
 *** Pictures with a ground of their own
 
@@ -727,30 +748,31 @@ not taken as forged.
 The width of an ink edge, between a fifth and four fifths of the way from paper
 to ink, tells a scan's detail.
 
-- *edge-sharpest* (0.6): the least width an edge of ink can have, a step from
+- =*edge-sharpest*= (0.6): the least width an edge of ink can have, a step from
   paper to ink within a single pixel, as a page drawn by a program or a black
   and white scan has. Pages made half as large gave 0.6 to 1.0.
-- *edge-scanned-widest* (2): pixels. 209 pages scanned on flatbed and office
+- =*edge-scanned-widest*= (2): pixels. 209 pages scanned on flatbed and office
   machines at 150 to 600 dots an inch: 0.8 to 1.9 pixels on 206 of them. Three,
   2.3 to 4.4, were made larger or blurred. 389 photographed with a phone: 0.7 to
   2.9, 2.0 in the middle; the 164 above 2.0 are named as holding the detail of a
   lower resolution.
-- *edge-resolution-spread* (1.9): the widest middle width of the edges of pages
-  scanned at the resolution of their pixels, from which the resolution is named.
-- *edges-least* (1000): the fewest edges for a page to be told. Honest pages of
-  text have 30,000 or more; a photograph or a drawing from none to a few
+- =*edge-resolution-spread*= (1.9): the widest middle width of the edges of
+  pages scanned at the resolution of their pixels, from which the resolution is
+  named.
+- =*edges-least*= (1000): the fewest edges for a page to be told. Honest pages
+  of text have 30,000 or more; a photograph or a drawing from none to a few
   hundred.
-- *repeat-share* (9/10): the share of the changes of 8 grey levels or more from
-  one pixel to the next that must fall on one place in every K pixels for a
+- =*repeat-share*= (9/10): the share of the changes of 8 grey levels or more
+  from one pixel to the next that must fall on one place in every K pixels for a
   picture to be taken as made K times larger by repeating its pixels.
-- *default-densities* (72 96): the densities a JPEG may say that tell nothing of
-  how it was scanned.
+- =*default-densities*= (72 96): the densities a JPEG may say that tell nothing
+  of how it was scanned.
 
-Worth a look; for the record where the file says so.
+For the record.
 
 ** Pages kept as JBIG2
 
-JBIG2 prints each character of one shape from one print; *jbig2-segments-most*
+JBIG2 prints each character of one shape from one print; =*jbig2-segments-most*=
 (100000) bounds what is read. Copies are not searched for there. A text layer
 written on top of the symbols is measured beside them.
 
@@ -759,20 +781,20 @@ written on top of the symbols is measured beside them.
 A scan with text recognition has invisible text over the picture. Each word of
 it is set beside the ink under it.
 
-- *layer-words-listed* (20): the most words listed, each, over blank paper and
+- =*layer-words-listed*= (20): the most words listed, each, over blank paper and
   of ink with no word of the layer.
-- *layer-feet* (0.3), *layer-margin* (0.1): how far below its baseline a word of
-  the layer is taken to reach, and how far about it ink is looked for, in
-  heights of the word.
-- *layer-contrast-least* (40): how many grey levels the paper must be lighter
+- =*layer-feet*= (0.3), =*layer-margin*= (0.1): how far below its baseline a
+  word of the layer is taken to reach, and how far about it ink is looked for,
+  in heights of the word.
+- =*layer-contrast-least*= (40): how many grey levels the paper must be lighter
   than the level of ink for the layer to be set against the pixels.
-- *layer-word-height-least* (10): the least height, in pixels, of a word of the
-  layer set against the pixels.
-- *layer-gap-most* (1.5): how far apart, in heights of the layer's characters, a
-  word of ink with no word of the layer may stand from the words on either side
-  of it for it to be named: a word space, not a drawing or a logo beside the
-  text.
-- *misnamed-runs-shown* (6): runs of characters copying as others quoted.
+- =*layer-word-height-least*= (10): the least height, in pixels, of a word of
+  the layer set against the pixels.
+- =*layer-gap-most*= (1.5): how far apart, in heights of the layer's characters,
+  a word of ink with no word of the layer may stand from the words on either
+  side of it for it to be named: a word space, not a drawing or a logo beside
+  the text.
+- =*misnamed-runs-shown*= (6): runs of characters copying as others quoted.
 
 Worth a look; for the record where the file draws no text.
 
@@ -795,24 +817,24 @@ to 289 octets in nine of 51 system PDFs).
 
 ** White space within the saves
 
-*hidden-white-least* (64): the fewest octets a run of white space that mixes its
-kinds must hold to be named. 13,874 honest PDFs were measured outside the data
-of the streams: none held a run with eight or more of its kinds mixed. Runs that
-carry data are strong.
+=*hidden-white-least*= (64): the fewest octets a run of white space that mixes
+its kinds must hold to be named. 13,874 honest PDFs were measured outside the
+data of the streams: none held a run with eight or more of its kinds mixed. Runs
+that carry data are strong.
 
 ** Saves hidden in streams
 
-*most-inferred-saves* (5): the most saves inferred within streams, read and set
-beside the save they lie in.
+=*most-inferred-saves*= (5): the most saves inferred within streams, read and
+set beside the save they lie in.
 
 ** Entries, depth and sizes
 
 The limits of what is read, stated in the report where one is reached:
-*most-entries* (5000000) entries of a cross-reference section,
-*decoded-cache-limit* (268435456) octets of decoded stream kept,
-*most-operators* (2000000) operators of a page, and *most-operators-in-all*
-(50000000) in a file, *most-marks-kept* (1000000), and *line-end-points-most*
-(10000) places a line-ending change is searched for.
+=*most-entries*= (5000000) entries of a cross-reference section,
+=*decoded-cache-limit*= (268435456) octets of decoded stream kept,
+=*most-operators*= (2000000) operators of a page, and =*most-operators-in-all*=
+(50000000) in a file, =*most-marks-kept*= (1000000), and
+=*line-end-points-most*= (10000) places a line-ending change is searched for.
 
 ** Pages written again by qpdf
 
@@ -822,9 +844,9 @@ spelling of its strings: qpdf copies each content stream octet for octet when
 saving a file, and spells every string by one rule when it writes a stream from
 its parsed tokens.
 
-- *anew-strings-least* (8): the fewest strings of a page spelled as qpdf spells
-  them and as its maker does not.
-- *anew-maker-share* (20): of the strings of one spelling class on the pages
+- =*anew-strings-least*= (8): the fewest strings of a page spelled as qpdf
+  spells them and as its maker does not.
+- =*anew-maker-share*= (20): of the strings of one spelling class on the pages
   made with a page, at most one in this many may be spelled as qpdf spells them.
 
 No honest file of the 1,445 draws it. The finding is for a page whose content
@@ -844,94 +866,97 @@ A signature signs a digest of the octets its byte range covers. Changed in
 place, those octets no longer sum to it. Each signature's signed octets are
 summed again and compared with the digest it signed; a signature whose octets no
 longer sum to it is strong. Of 274 forged files made from the signed honest
-ones, 255 are strong (the 19 summed by SHA-1 are not, as SHA-1 is not summed
-yet). Of the 228 honest signed files, 216 meet their digest and 36 by SHA-1, 12
-by SHA-384 and 12 without signed attributes are not checked. Sixty honest files
-are strong for two causes the digest does not touch: a widget of a form filled
-after a certification taken for an annotation, and a page written again with its
-media box rounded. *box-tolerance* (1/100): how far, in points, a number of a
-page's boxes may move in a save and be called the same; *filled-field-keys*,
-*first-appearance-keys* and *page-boxes* name the keys a filled form or a reader
-may change.
+ones, 57 changed in place are strong. 200 are worth a look, most of them written
+again whole after the change, which moves every octet so that the range no
+longer fits the file; 17 signed by SHA-1, which is not summed yet, show nothing
+of the change in their signature. The 228 honest signed files hold 276
+signatures: 216 meet their digest, and 48 by SHA-1 or SHA-384 and 12 without
+signed attributes are not checked. None of the 228 is strong. Two honest causes
+the digest does not touch are let pass: a widget of a form filled after a
+certification, and a page written again with its media box rounded.
+=*box-tolerance*= (1/100): how far, in points, a number of a page's boxes may
+move in a save and be called the same; =*filled-field-keys*=,
+=*first-appearance-keys*= and =*page-boxes*= name the keys a filled form or a
+reader may change.
 
 ** Pitch and widths of fonts
 
 A figure is placed by its font's widths. One whose steps are moved by
-*pitch-off-least* (30) thousandths of the size or more, at least
-*pitch-stretch-least* (3) in a row and all the same way, is placed unlike its
-font; the rest of the line must hold *pitch-rest-least* (12) steps, 0.9
-(*pitch-rest-agreeing*) of them placed by their font's widths, and
-*pitch-font-agreeing* (0.5) of the font's own steps elsewhere on the page.
-*widths-unlike-least* (5) thousandths: two widths of one character differ by
-that much. *widths-shared-least* (6): the fewest characters two fonts of one
-name must give widths for. *same-name-uses-most* (50): the most kinds of use of
-fonts of one name set beside one another. *column-edge-slack* (0.3) points and
-*column-rows-least* (4): the most apart the right edges of figures may be to
-stand in one column; at least four rows, three set alike and the one set apart.
-Worth a look, never strong.
+=*pitch-off-least*= (30) thousandths of the size or more, at least
+=*pitch-stretch-least*= (3) in a row and all the same way, is placed unlike its
+font; the rest of the line must hold =*pitch-rest-least*= (12) steps, 0.9
+(=*pitch-rest-agreeing*=) of them placed by their font's widths, and
+=*pitch-font-agreeing*= (0.5) of the font's own steps elsewhere on the page.
+=*widths-unlike-least*= (5) thousandths: two widths of one character differ by
+that much. =*widths-shared-least*= (6): the fewest characters two fonts of one
+name must give widths for. =*same-name-uses-most*= (50): the most kinds of use
+of fonts of one name set beside one another. =*column-edge-slack*= (0.3) points
+and =*column-rows-least*= (4): the most apart the right edges of figures may be
+to stand in one column; at least four rows, three set alike and the one set
+apart. Worth a look, never strong.
 
 ** Fonts in subsets
 
-A font in several subsets was worth a look on 20 of 1,331 of the honest files.
-What a producer writes: some number subsets from AAAAAA, some do not, some set
-two subsets in one line (a simple and a composite font). The finding lists the
-lines that set text in two subsets.
+A font in several subsets was worth a look on 20 of the 1,331 honest files of
+the second run. What a producer writes: some number subsets from AAAAAA, some do
+not, some set two subsets in one line (a simple and a composite font). The
+finding lists the lines that set text in two subsets.
 
 ** Text set to pass for the line's own
 
-*layout-habit-most* (2): the most lines, runs and figures set apart a file's
+=*layout-habit-most*= (2): the most lines, runs and figures set apart a file's
 pages may name in all for each to stay worth a look; a file naming more sets
-text so by habit and they join one note for the record. Of 1,331 honest files,
-one named 3, five 4, four 5, two 6, 7 and 8 one each, 11 named 10 to 19 and 46
-named 20 or more; no count parts three forged figures from an honest five. What
-the honest ones name is lines off an edge, runs off a baseline, superscripts and
-footnote numbers. A figure in another font within 15 percent of its line's size
-and a tenth of the size from its baseline, and a cell in another font at its
-column's size, are set to pass for the line's own and are a finding of their
-own.
+text so by habit and they join one note for the record. Of the 1,331 honest
+files of the second run, one named 3, five 4, four 5, two 6, 7 and 8 one each,
+11 named 10 to 19 and 46 named 20 or more; no count parts three forged figures
+from an honest five. What the honest ones name is lines off an edge, runs off a
+baseline, superscripts and footnote numbers. A figure in another font within 15
+percent of its line's size and a tenth of the size from its baseline, and a cell
+in another font at its column's size, are set to pass for the line's own and are
+a finding of their own.
 
 * The page content checks
 
 ** Shapes over text
 
 A shape that covers text is strong when it is white, whatever its outline
-(*outline-least-width* (0.35) points is the least width of a visible outline).
+(=*outline-least-width*= (0.35) points is the least width of a visible outline).
 The shapes covering text in the honest files read were wholly opaque: a
 spreadsheet's white text box laid over a cell, and LibreOffice text boxes, so no
 opacity parts honest from not. The white shapes of the made-up files are pure
-white. *white-text-shows-under* (90): the most lightness a shading may have for
-white text on it to be seen. *coverage-row* (0.5) points: the rows a filled
-shape's coverage is summed in.
+white. =*white-text-shows-under*= (90): the most lightness a shading may have
+for white text on it to be seen. =*coverage-row*= (0.5) points: the rows a
+filled shape's coverage is summed in.
 
 ** Background words
 
-*light-least* (55): the least lightness of text taken as light. Watermarks read
-lie at 70.9 to 91.1 (one at 53.4, told by its turn alone); text is set at 0 to
-32.5. *background-turn* (10): degrees a background word is turned by from the
-page's text, which the watermarks read are by 30 to 60; the lines of a page lie
-within a degree. *background-size* (1.25): how many times larger than the type
-most set. *run-bucket* (36) points and *character-most-steps* (100) bound the
-search.
+=*light-least*= (55): the least lightness of text taken as light. Watermarks
+read lie at 70.9 to 91.1 (one at 53.4, told by its turn alone); text is set at 0
+to 32.5. =*background-turn*= (10): degrees a background word is turned by from
+the page's text, which the watermarks read are by 30 to 60; the lines of a page
+lie within a degree. =*background-size*= (1.25): how many times larger than the
+type most set. =*run-bucket*= (36) points and =*character-most-steps*= (100)
+bound the search.
 
 ** Unseen text and text set over text
 
-*hidden-letters-least* (3): hidden text of fewer than three letters or figures
+=*hidden-letters-least*= (3): hidden text of fewer than three letters or figures
 is the specks of a text recognition layer, a mark left by a program, or nothing,
-and is for the record. *line-unlike-least* (3): the fewest letters or figures a
-run of text must show to be told apart from its line. *baseline-least* (0.2)
+and is for the record. =*line-unlike-least*= (3): the fewest letters or figures
+a run of text must show to be told apart from its line. =*baseline-least*= (0.2)
 points: of 73 runs of text in a changed box beside other runs of their line, 69
 sat on the line's baseline to 0.005 points and 4 were 0.7 to 1.8 off; no tool
-left an offset between, and 65 honest runs lie under 0.25. *replacement-size*
-(0.05) and *replacement-baseline* (1): new text over old with LibreOffice or a
+left an offset between, and 65 honest runs lie under 0.25. =*replacement-size*=
+(0.05) and =*replacement-baseline*= (1): new text over old with LibreOffice or a
 script has the old one's size to the hundredth of a point and lies 0 to 0.51
 points off the old line; honest text boxes lie 1.55 to 3.77 points off.
-*prose-words-least* (5): a line of this many words is running text. A sign of a
-kind honest files show too lies there as a note.
+=*prose-words-least*= (5): a line of this many words is running text. A sign of
+a kind honest files show too lies there as a note.
 
 ** Annotations, appended marks
 
-*appended-marks-listed* (6): the most places listed of what a later save draws.
-It bounds a list and parts nothing honest from forged.
+=*appended-marks-listed*= (6): the most places listed of what a later save
+draws. It bounds a list and parts nothing honest from forged.
 
 ** Words a chatbot leaves
 
@@ -944,12 +969,12 @@ writing is not weighed.
 A rule reads the page's own text; a scanned page without a text layer is not
 checked. None is strong.
 
-- *sum-slack* (51): how far, in hundredths, figures may be from adding or
+- =*sum-slack*= (51): how far, in hundredths, figures may be from adding or
   multiplying up and still agree, a rounding to whole units and no more.
-- *column-amounts-least* (4): a total and three amounts at least.
-- *balance-rows-least* (4): the fewest rows a statement's balance must follow
+- =*column-amounts-least*= (4): a total and three amounts at least.
+- =*balance-rows-least*= (4): the fewest rows a statement's balance must follow
   from the row before.
-- *document-figure-pages* (50): the most pages whose figures are set against
+- =*document-figure-pages*= (50): the most pages whose figures are set against
   each other.
 
 On the held-back set the total rule names 5 forgeries at the changed figure and
@@ -959,21 +984,21 @@ organisation number, a bank number) are checked where a number is labelled.
 
 * Dates and the file's account of itself
 
-- *picture-dates-apart* (60): the most seconds two dates of a picture's
+- =*picture-dates-apart*= (60): the most seconds two dates of a picture's
   metadata, made and changed, may lie apart and agree. A PNG's time is universal
   and an EXIF date names no zone, so the two are set beside each other within 26
-  hours (*picture-zones-apart* (93600)).
+  hours (=*picture-zones-apart*= (93600)).
 - Document dates: the 10 honest files that give both dates in both places give
   them to the second, none gave a change before it was made, and the newest date
   was 5 seconds before it was read. A made-up file edited gave dates 11.7 and 46
   days apart and a change 25 hours before it was made. A minute leaves room for
   a program that writes the two at different moments; a day, for a time zone
   written wrong.
-- *text-date-years* (1980 2099): the years a date in a page's text is taken
-  with. *own-date-general-labels* ("datum" "date"): a date after a label that
-  says no more than that is not weighed against the file's dates. Of 977 honest
-  files, 1 was worth a look before and 0 now; of 43 files whose dates were set
-  back a year, 0.
+- =*text-date-years*= (1980 2099): the years a date in a page's text is taken
+  with. =*own-date-general-labels*= ("datum" "date"): a date after a label that
+  says no more than that is not weighed against the file's dates. Of the 977
+  files of the first honest run, 1 was worth a look before and 0 now; of 43
+  files whose dates were set back a year, 0.
 - Fonts dated later: 7 honest files gave both a document and a font date; their
   fonts were changed 4.3 days to 8 years before their document; a made-up file
   with a font put in later dates it 18.7 days after.
@@ -982,24 +1007,24 @@ organisation number, a bank number) are checked where a number is labelled.
 
 What a file says is read as written, not measured against a value.
 
-- *cbor-depth-most* (24), *cbor-items-most* (200000), *cbor-text-most* (4096),
-  *jumbf-depth-most* (8), *jumbf-boxes-most* (10000), *der-depth-most* (32),
-  *der-items-most* (64), *oid-octets-most* (32): limits of what is read; a
-  credential past one is reported as such.
-- *credentials-detailed* (20): the most manifests a finding gives lines for.
-- *generator-text-cut* (400): a PNG text called parameters of at least this many
-  characters counts as holding a generator's settings without its marks. The
-  note keeps 500 characters of a PNG's text, so a prompt longer than about 450
-  hides them.
-- *thumbnail-most-pixels* (320), *thumbnail-largest-pixels* (1024) and
-  *thumbnail-most-octets* (65536): an EXIF thumbnail is read only when it is
-  that small. *thumbnail-cell-least* (20), *thumbnail-cell-share* (2/5),
-  *thumbnail-alike-least* (4/5) and *thumbnail-flat* (4): a cell differs when
-  its mean difference is 20 grey levels or more and two fifths of the cells'
-  spread; a thumbnail is unlike its picture as a whole under a correlation of
-  4/5. On 55 honest pictures of one camera the likeness was 0.966 to 0.98; with
-  a sixth of the picture changed, 0.83 to 0.97; with a sixteenth, 0.97 to 0.98
-  and the cells told it.
+- =*cbor-depth-most*= (24), =*cbor-items-most*= (200000), =*cbor-text-most*=
+  (4096), =*jumbf-depth-most*= (8), =*jumbf-boxes-most*= (10000),
+  =*der-depth-most*= (32), =*der-items-most*= (64), =*oid-octets-most*= (32):
+  limits of what is read; a credential past one is reported as such.
+- =*credentials-detailed*= (20): the most manifests a finding gives lines for.
+- =*generator-text-cut*= (400): a PNG text called parameters of at least this
+  many characters counts as holding a generator's settings without its marks.
+  The note keeps 500 characters of a PNG's text, so a prompt longer than about
+  450 hides them.
+- =*thumbnail-most-pixels*= (320), =*thumbnail-largest-pixels*= (1024) and
+  =*thumbnail-most-octets*= (65536): an EXIF thumbnail is read only when it is
+  that small. =*thumbnail-cell-least*= (20), =*thumbnail-cell-share*= (2/5),
+  =*thumbnail-alike-least*= (4/5) and =*thumbnail-flat*= (4): a cell differs
+  when its mean difference is 20 grey levels or more and two fifths of the
+  cells' spread; a thumbnail is unlike its picture as a whole under a
+  correlation of 4/5. On 55 honest pictures of one camera the likeness was 0.966
+  to 0.98; with a sixth of the picture changed, 0.83 to 0.97; with a sixteenth,
+  0.97 to 0.98 and the cells told it.
 
 A picture whose credentials say trainedAlgorithmicMedia is worth a look: of 20
 pictures of the standard's reference library one made by an image service was,
@@ -1016,17 +1041,17 @@ baseline stay worth a look.
 For a JPEG the measure of the second save is the share of values that lie on the
 steps the first save left empty.
 
-- *requantised-look* (1): the measure from which a second save is named, for the
-  record, as it names no place. Saved once: 82 real scans and phone pictures,
-  the largest 0.47 (a printed half-tone catalogue 0.43), and 56 pictures made
-  without a grid of their own, the largest 0.30. Saved twice, coarser first: 1.1
-  or more, up to 4.3 (29 of 41 measured); saved finer first, under 0.8, not
-  told.
-- *requantised-frequencies* (15), *requantised-largest* (30),
-  *requantised-blocks-most* (60000) and *requantised-counted-least* (100): how
-  many of the lowest frequencies, how many steps from nothing, how many blocks
-  are read, and the least count a step is judged on.
-- *requantised-corner-off* (0.15): how far from its steps, at most, a JPEG's
+- =*requantised-look*= (1): the measure from which a second save is named, for
+  the record, as it names no place. Saved once: 82 real scans and phone
+  pictures, the largest 0.47 (a printed half-tone catalogue 0.43), and 56
+  pictures made without a grid of their own, the largest 0.30. Saved twice,
+  coarser first: 1.1 or more, up to 4.3 (29 of 41 measured); saved finer first,
+  under 0.8, not told.
+- =*requantised-frequencies*= (15), =*requantised-largest*= (30),
+  =*requantised-blocks-most*= (60000) and =*requantised-counted-least*= (100):
+  how many of the lowest frequencies, how many steps from nothing, how many
+  blocks are read, and the least count a step is judged on.
+- =*requantised-corner-off*= (0.15): how far from its steps, at most, a JPEG's
   frequencies may lie on the grid from its corner for the grid to be taken there
   without trying the other 63 places.
 
@@ -1035,9 +1060,9 @@ steps the first save left empty.
 Given files known to be the issuer's, a questioned file is set beside them and a
 finding is made for each of 19 habits in which it stands apart from all of them.
 
-- *references-most* (12): the most files a questioned file is set beside.
-- *edge-slack* (0.75): how far, in points, a run of text may lie from an edge of
-  a reference's run and still be at it. A run is off the grid when it neither
+- =*references-most*= (12): the most files a questioned file is set beside.
+- =*edge-slack*= (0.75): how far, in points, a run of text may lie from an edge
+  of a reference's run and still be at it. A run is off the grid when it neither
   begins nor ends where one of a genuine file does. The questioned file is named
   above twice the largest share of off-grid runs among the genuine files, and a
   fiftieth.
@@ -1051,21 +1076,22 @@ references, 60 are worth a look by this check alone; of 17 controls, 14, because
 a control written again by mutool or qpdf under LibreOffice's name draws the
 same finding as a forgery so written. Of 153 genuine files set beside others, 17
 are worth a look, 10 of them LibreOffice sources set beside sources of other
-kinds and 7 of the 143 beside documents of their own issuer, for a size, a font,
-a picture or a line the one document lacks. With references, the held-back set
-gave 37 at the place, 45 elsewhere only and 5 missed, against 36, 29 and 22. Not
-measured: genuine documents of real issuers over years, where templates change.
+kinds and 7 of the 143 beside one document of their own issuer, for a size, a
+font, a picture or a line the one document lacks. With references, the held-back
+set gave 37 at the place, 45 elsewhere only and 5 missed, against 36, 29 and 22.
+Not measured: genuine documents of real issuers over years, where templates
+change.
 
 * The cases
 
 Files that share a way of editing are grouped.
 
-- *cases-alike* (1/2): how alike two fingerprints must be for their files to be
-  one case.
-- *cases-prints-most* (2000): the most fingerprints grouped.
-- *cases-pairs-shown* (30): the most pairs of one case whose likeness the list
+- =*cases-alike*= (1/2): how alike two fingerprints must be for their files to
+  be one case.
+- =*cases-prints-most*= (2000): the most fingerprints grouped.
+- =*cases-pairs-shown*= (30): the most pairs of one case whose likeness the list
   shows.
-- *fingerprint-traits-most* (200): the most traits read from one fingerprint.
+- =*fingerprint-traits-most*= (200): the most traits read from one fingerprint.
 
 Among 62 PDFs made by programs, 121 pairs share a way of editing and either a
 second way or a tool; 66 of them are alike to a half or more, up to 0.71 for

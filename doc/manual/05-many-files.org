@@ -112,11 +112,11 @@ beside it, read only; a file or directory on another machine is read into copies
 here first, in the background. When PDFs are marked as masters in a rimu list
 (~C-c *~), from any directories, =Beside the 3 PDFs marked as masters?= comes
 first, with their names: ~y~ takes them, ~n~ asks for a file or directory as
-above. The report's summary then lists them under
-=Set beside=, and =* Checks= has a row =Beside known-genuine files=. Run
-~C-c g~ again to set the file beside other documents; with ~C-u~ it is examined
-alone again. A file that is no PDF, and the examined file itself, are left out,
-and the summary says so.
+above. The report's summary then lists them under =Set beside=, and =* Checks=
+has a row =Beside known-genuine files=. Run ~C-c g~ again to set the file beside
+other documents; with ~C-u~ it is examined alone again. A file that is no PDF,
+and the examined file itself, are left out, and the summary says so. In the
+report of a picture file the command is refused.
 
 #+table: commands palimpsest-compare-genuine
 
@@ -124,23 +124,25 @@ What is read from each file is what a system keeps the same from one document
 to the next:
 
 #+caption: Table 5.2. The habits read from the genuine files.
-| Habit                         | What is read                                              |
-|-------------------------------+-----------------------------------------------------------|
-| The program                   | Producer and creator, with their versions                 |
-| The first lines               | The PDF version and the comment under the first line      |
-| The cross-reference section   | A table or a stream, objects packed in streams or not     |
-| The order of the objects      | Numbers rising or not, where the catalogue and the        |
-|                               | document information stand                                |
-| The trailer                   | Its keys, and whether the two parts of the /ID are alike  |
-| Content and fonts             | How page content is packed; each font's kind, whether it  |
-|                               | is embedded, how subsets are tagged; the text operators   |
-| What the file says of itself  | The fields of the document information, the form of the   |
-|                               | creation date, the XMP                                    |
-| The saves                     | Saved once, or again after it was made                    |
-| The page                      | Its size, the fonts and sizes of its text, how pictures   |
-|                               | are kept (filter, colours, JPEG tables)                   |
-| The grid                      | Where runs of text begin and end across the page: the     |
-|                               | margins and the columns                                   |
+| Habit                       | What is read                                   |
+|-----------------------------+------------------------------------------------|
+| The program                 | Producer and creator, with their versions      |
+| The first lines             | The PDF version and the comment under it       |
+| The cross-reference section | A table or a stream, objects packed or not     |
+| The order of the objects    | Numbers rising or not, where the catalogue and |
+|                             | the document information stand                 |
+| The trailer                 | Its keys, whether the two parts of /ID are     |
+|                             | alike                                          |
+| Content and fonts           | How page content is packed; each font's kind,  |
+|                             | embedding and subset tag; the text operators   |
+| What it says of itself      | The fields of the document information, the    |
+|                             | form of the creation date, the XMP             |
+| The saves                   | Saved once, or again after it was made         |
+| The page                    | Its size, the fonts and sizes of its text, how |
+|                             | pictures are kept (filter, colours, JPEG       |
+|                             | tables)                                        |
+| The grid                    | Where runs of text begin and end across the    |
+|                             | page: the margins and the columns              |
 
 A finding is made for a habit in which the examined file stands apart from
 every genuine file, and says what they do and what it does instead. Where the
@@ -189,7 +191,7 @@ machine: the JPEG tables and the scanner's way of writing the PDF are habits
 too. The examined file's pixels are not set beside the genuine files' pixels.
 
 Measured on 81 forged files made by another hand, each beside genuine documents
-of its issuer: the comparison names 60 of them. It names none of 143 genuine
-documents set beside others of their issuer and template, and after a software
-update at the issuer it says only that the version differs, for the record.
-Chapter 9 has the figures and what stays unseen.
+of its issuer: the comparison names 60 of them. Of 143 genuine documents it
+names 7 set beside one other of their issuer and template, and none set beside
+several. After a software update at the issuer it says only that the version
+differs, for the record. Chapter 9 has the figures and what stays unseen.

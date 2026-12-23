@@ -180,10 +180,11 @@ own rule."
 
 (defun check-offsets (pdf)
   "Cross-reference entries that do not point at the object they name. Worth a
-look when a named object is written elsewhere in the file (an entry moved off
-it) or in a later save; for the record when, in the first save, every named
-object is written nowhere, as the empty slots some programs (cairo, Quartz)
-leave in their index."
+look when a named object is written elsewhere in the save or before it (an
+entry moved off it), or the save is a later one; for the record when, in the
+first save, every named object is written nowhere in it, as the empty slots
+some programs (cairo, Quartz) leave in their index. A later save that writes
+an object into such a slot is named beside it."
   (let ((out '()))
     (loop for revision across (pdf-revisions pdf)
           do (let ((wrong '()))
@@ -207,16 +208,25 @@ leave in their index."
                                           (revision-name revision) (length wrong))
                                   (format nil "In ~a, ~d cross-reference entr~:@p ~:*~[~;does~:;do~] not point at ~
                                                the object ~:*~[~;it names~:;they name~], which ~:*~[~;is~:;are~] ~
-                                               written nowhere in the file: slots the program left in its index, ~
+                                               written nowhere in this save: slots the program left in its index, ~
                                                as some programs do."
                                           (revision-name revision) (length wrong)))
                               :rule (concatenate 'string "Each entry of a cross-reference section gives the offset "
                                                          "where its object's NUMBER GENERATION obj begins. An entry "
-                                                         "whose object is written nowhere in the file is an empty "
-                                                         "slot, which some programs leave in the index of their first "
-                                                         "save; an entry that misses an object written elsewhere in "
-                                                         "the file, or in a later save, is an edit or a repair.")
+                                                         "whose object is written nowhere in the first save is an "
+                                                         "empty slot, which some programs leave in its index; an "
+                                                         "entry that misses an object written elsewhere in its save, "
+                                                         "or an entry of a later save that misses, is an edit or a "
+                                                         "repair.")
                               :revision (revision-index revision) :objects (mapcar #'first wrong)
+                              :details (loop for (number nil nil real) in wrong
+                                             for later = (and (null real)
+                                                              (found-object pdf number (length (pdf-octets pdf))))
+                                             when later
+                                               collect (format nil "object ~d is first written in a later save, at ~a"
+                                                               number (offset-words (pdf-indirect-get later :at)))
+                                                 into named
+                                             finally (return (subseq named 0 (min 20 (length named)))))
                               :evidence (loop for (number entry object real) in wrong repeat 20
                                               append (cons (format nil "Object ~d ~d is listed at ~a, where ~:[no ~
                                                                         object begins~;~:*object ~a begins~]~@[; ~
@@ -235,8 +245,7 @@ leave in their index."
                                                              "  the octets there"
                                                              (pdf-octets pdf)
                                                              (entry-place entry)
-                                                             (min (length (pdf-octets pdf))
-                                                                  (+ (entry-place entry) 16)))))
+                                                             (+ (entry-place entry) 16))))
                               :steps (list (format nil "Read the cross-reference section at ~a; for each object named ~
                                                         here go to the offset its entry gives."
                                                    (offset-words (or (revision-xref-at revision) 0))))
@@ -270,9 +279,11 @@ leave in their index."
                (dolist (number (sort (loop for n being the hash-keys of (revision-entries revision) collect n) #'<))
                  (let ((entry (gethash number (revision-entries revision))))
                    (cond ((eq (entry-kind entry) :free) (setf (gethash number freed) t))
-                         ((eq (entry-kind entry) :used)
-                          (let ((previous (gethash number last-generation)))
-                            (when (and previous (gethash number freed) (<= (entry-generation entry) previous))
+                         ;; an object kept in an object stream is of generation 0 always
+                         ((member (entry-kind entry) '(:used :packed))
+                          (let ((previous (gethash number last-generation))
+                                (generation (if (eq (entry-kind entry) :packed) 0 (entry-generation entry))))
+                            (when (and previous (gethash number freed) (<= generation previous))
                               (push (found :look (format nil "Object ~d was freed and used again in ~a without its ~
                                                               generation number going up, as the format asks."
                                                          number (revision-name revision))
@@ -282,7 +293,7 @@ leave in their index."
                                            :evidence (object-evidence pdf revision number) :method :structure-by-hand)
                                     out))
                             (remhash number freed)
-                            (setf (gethash number last-generation) (entry-generation entry)))))))))
+                            (setf (gethash number last-generation) generation))))))))
     out))
 
 (defun hint-stream-p (pdf object)
@@ -431,14 +442,11 @@ when each is an outline item whose later copy only adds its links to the
 earlier (COPY-ADDED-TO-P)."
   (loop with found = (pdf-found pdf)
         for revision across (pdf-revisions pdf)
-        append (let ((seen (make-hash-table)) (twice '())
-                     ;; the objects are in the order of their offsets: the first of this save's
-                     (first (bisect (middle 0 (length found))
-                              (< (pdf-indirect-get (aref found middle) :at) (revision-start revision)))))
+        append (let ((seen (make-hash-table)) (twice '()))
                  (job-check-stop)
-                 (loop for k from first below (length found)
+                 (loop for k from (object-index-at pdf (revision-start revision))
+                         below (object-index-at pdf (revision-end revision))
                        for o = (aref found k)
-                       while (< (pdf-indirect-get o :at) (revision-end revision))
                        do (let ((earlier (gethash (pdf-indirect-get o :number) seen)))
                             (if earlier
                                 (push (list (pdf-indirect-get o :number) earlier o) twice)
@@ -467,7 +475,7 @@ earlier (COPY-ADDED-TO-P)."
 
 (defun tail-lines (octets start)
   "The lines of OCTETS from START to the end, as strings, blank lines left
-out; NIL when they are more than 1 KB, or an octet is other than printable
+out; NIL when they are more than 1 KiB, or an octet is other than printable
 ASCII, a space, a tab, a line end or the escape that begins a printer's
 universal exit."
   (when (<= (- (length octets) start) 1024)
@@ -510,7 +518,7 @@ them."
 
 (defun honest-tail-kind (octets start)
   "What OCTETS from START to the end are, when they have the shape of what
-honest programs write after a PDF's last %%EOF, in 1 KB at most of lines of
+honest programs write after a PDF's last %%EOF, in 1 KiB at most of lines of
 printable text (TAIL-LINES). :BANNER stands for the instructions of a
 printing system's banner page as CUPS writes them, a line %%#PDF-BANNER and
 lines of %% and a key, each once, with a value of the kind CUPS reads, Show
@@ -649,7 +657,7 @@ with a line end and a Ctrl-Z are short data;
 sentence, worth a look, as one octet repeated to a block and ending in a
 Ctrl-Z or two is;
 for white space alone, nothing for four octets or fewer of line ends and
-spaces, as a mail program adding a line end leaves; :LONG for 1 KB or more,
+spaces, as a mail program adding a line end leaves; :LONG for 1 KiB or more,
 more than Adobe's readers look past for %%EOF, strong; :WHITE for anything
 between, worth a look."
   (let* ((size (- (length octets) start))
@@ -754,28 +762,40 @@ objects, within them, in a stream's padding, about the cross-reference
 section and the trailer. Each is (START END), in the order written. The
 data of its streams (STREAM-DATA-SPANS) is passed over, and so is that of a
 stream whose end was never found, from its stream keyword to the endstream
-after it, and what strings and comments hold."
+after it, and what strings and comments hold. A bracket that opens a string
+not closed where the next object begins is one octet passed over, as readers
+do, so that it hides no run after it; the offsets of those are the second
+value."
   (let* ((octets (pdf-octets pdf)) (end (revision-end (last-revision pdf)))
-         (spans (stream-data-spans pdf)) (runs '()) (from nil) (i (pdf-header pdf))
-         (endstream (string-octets "endstream")))
-    (declare (type (simple-array (unsigned-byte 8) (*)) octets) (type fixnum end i))
+         (spans (stream-data-spans pdf)) (runs '()) (from nil) (i (pdf-header pdf)) (open '())
+         (found (pdf-found pdf)) (ahead 0) (endstream (string-octets "endstream")))
+    (declare (type (simple-array (unsigned-byte 8) (*)) octets) (type fixnum end i ahead))
     (labels ((close-run (at)
                (when (and from (>= (- at from) least)) (push (list from at) runs))
                (setf from nil))
+             (next-object (at)
+               ;; where the first object after AT begins, or the end
+               (loop while (and (< ahead (length found)) (<= (pdf-indirect-get (aref found ahead) :at) at))
+                     do (incf ahead))
+               (if (< ahead (length found)) (min end (pdf-indirect-get (aref found ahead) :at)) end))
+             (left-open (at)
+               ;; past the bracket at AT alone, which nothing closes
+               (push at open)
+               (1+ at))
              (literal-end (at)
                ;; past the ) closing the string whose ( is at AT, its own brackets and escapes kept
-               (let ((depth 0) (k at))
-                 (declare (type fixnum depth k))
-                 (loop while (< k end)
+               (let ((depth 0) (k at) (most (next-object at)))
+                 (declare (type fixnum depth k most))
+                 (loop while (< k most)
                        do (case (aref octets k)
                             (92 (incf k))
                             (40 (incf depth))
                             (41 (when (zerop (decf depth)) (return-from literal-end (1+ k)))))
                           (incf k))
-                 end))
-             (after (at mark)
-               ;; past the first octet MARK from AT, or the end
-               (let ((k (position mark octets :start at :end end))) (if k (1+ k) end)))
+                 (left-open at)))
+             (hex-end (at)
+               ;; past the > closing the string whose < is at AT
+               (let ((k (position 62 octets :start at :end (next-object at)))) (if k (1+ k) (left-open at))))
              (line-end (at)
                ;; the first line feed or carriage return from AT, or the end
                (or (position-if (lambda (c) (or (= c 10) (= c 13))) octets :start at :end end) end)))
@@ -791,7 +811,7 @@ after it, and what strings and comments hold."
                        (t
                         (close-run i)
                         (setf i (cond ((= c 40) (literal-end i))
-                                      ((and (= c 60) (< (1+ i) end) (/= (aref octets (1+ i)) 60)) (after i 62))
+                                      ((and (= c 60) (< (1+ i) end) (/= (aref octets (1+ i)) 60)) (hex-end i))
                                       ((= c 60) (+ i 2))
                                       ((= c 37) (line-end i))
                                       ;; the stream keyword of a stream whose data was not found
@@ -803,7 +823,7 @@ after it, and what strings and comments hold."
                                          (if close (+ close 9) end)))
                                       (t (1+ i))))))))
       (close-run end))
-    (nreverse runs)))
+    (values (nreverse runs) (nreverse open))))
 
 (defun white-run-place (pdf start)
   "Where in PDF a run of white space beginning at START lies, in words: in
@@ -834,32 +854,52 @@ be named when it mixes its kinds (CHECK-HIDDEN-WHITE).")
 \(WHITE-RUNS), *HIDDEN-WHITE-LEAST* octets or more, that mix their kinds as
 a code hiding bits in white space writes them (MIXED-WHITE-P), eight octets
 or more of a second kind: a run of spaces between two line ends, as writers
-pad with, is not mixed. Strong, as after the last %%EOF (CHECK-ENDS)."
-  (let* ((octets (pdf-octets pdf))
-         (runs (loop for (start end) in (white-runs pdf *hidden-white-least*)
-                     for white = (tail-white-counts octets start end)
-                     when (mixed-white-p white 0 :line-ends-apart t)
-                       collect (list start end white)))
-         (longest (first (sort (copy-list runs) #'> :key (lambda (run) (- (second run) (first run)))))))
-    (when runs
-      (destructuring-bind (start end white) longest
-        (list (found :strong
-                     (format nil "~:d octets of white space mixing ~{~a~#[~; and ~:;, ~]~} lie ~a~:[~*~; (the ~
-                                  longest of ~d such runs)~]: as a code hiding bits in white space writes them, data ~
-                                  hidden within the file."
-                             (- end start) (white-kind-names white) (white-run-place pdf start) (rest runs)
-                             (length runs))
-                     :rule (concatenate 'string "Writers part a PDF's words with a few octets of white space, or pad "
-                                                "with one kind; none writes long runs mixing its kinds.")
-                     :revision (let ((revision (revision-of-offset pdf start)))
-                                 (revision-index (or revision (last-revision pdf))))
-                     :details (loop for (from to counts) in runs repeat 20
-                                    collect (format nil "~a: ~:d octets ~a: ~{~a~^, ~}" (offset-words from) (- to from)
-                                                    (white-run-place pdf from) (white-details counts 0)))
-                     :evidence (octets-evidence "The longest run" octets start (min end (+ start 256)))
-                     :steps (list (format nil "Go to offset ~a and read ~:d octets."
-                                          (offset-words start) (- end start)))
-                     :method :structure-by-hand))))))
+pad with, is not mixed. Strong, as after the last %%EOF (CHECK-ENDS). A
+bracket that opens a string nothing closes is worth a look beside them."
+  (multiple-value-bind (all open) (white-runs pdf *hidden-white-least*)
+    (let ((mixed (loop for (start end) in all
+                       for white = (tail-white-counts (pdf-octets pdf) start end)
+                       when (mixed-white-p white 0 :line-ends-apart t)
+                         collect (list start end white))))
+      (append (and mixed (list (hidden-white-finding pdf mixed)))
+              (and open (list (open-bracket-finding pdf open)))))))
+
+(defun open-bracket-finding (pdf offsets)
+  "The finding of the brackets at OFFSETS of PDF, each opening a string that
+nothing closes before the next object begins."
+  (found :look (format nil "~d bracket~:p ~:*~[~;opens a string that is~:;open strings that are~] closed nowhere ~
+                            before the next object, ~a~:[~; the first~]: no program writes one, and a check that reads ~
+                            to the end of such a string passes over what comes after."
+                       (length offsets) (white-run-place pdf (first offsets)) (rest offsets))
+         :rule "A string in a PDF ends with the bracket that closes it: ( with ), < with >."
+         :revision (revision-index (or (revision-of-offset pdf (first offsets)) (last-revision pdf)))
+         :evidence (loop for at in offsets repeat 20
+                         append (octets-evidence "The bracket" (pdf-octets pdf) at (+ at 16)))
+         :method :structure-by-hand))
+
+(defun hidden-white-finding (pdf runs)
+  "The finding of RUNS, runs of white space of PDF that mix their kinds, each
+\(START END COUNTS), COUNTS its TAIL-WHITE-COUNTS (CHECK-HIDDEN-WHITE)."
+  (let ((octets (pdf-octets pdf))
+        (longest (first (sort (copy-list runs) #'> :key (lambda (run) (- (second run) (first run)))))))
+    (destructuring-bind (start end white) longest
+      (found :strong
+             (format nil "~:d octets of white space mixing ~{~a~#[~; and ~:;, ~]~} lie ~a~:[~*~; (the ~
+                          longest of ~d such runs)~]: as a code hiding bits in white space writes them, data ~
+                          hidden within the file."
+                     (- end start) (white-kind-names white) (white-run-place pdf start) (rest runs)
+                     (length runs))
+             :rule (concatenate 'string "Writers part a PDF's words with a few octets of white space, or pad "
+                                        "with one kind; none writes long runs mixing its kinds.")
+             :revision (let ((revision (revision-of-offset pdf start)))
+                         (revision-index (or revision (last-revision pdf))))
+             :details (loop for (from to counts) in runs repeat 20
+                            collect (format nil "~a: ~:d octets ~a: ~{~a~^, ~}" (offset-words from) (- to from)
+                                            (white-run-place pdf from) (white-details counts 0)))
+             :evidence (octets-evidence "The longest run" octets start (min end (+ start 256)))
+             :steps (list (format nil "Go to offset ~a and read ~:d octets."
+                                  (offset-words start) (- end start)))
+             :method :structure-by-hand))))
 
 (defun check-index-kinds (pdf)
   "Saves whose cross-reference is of another kind than the first's, hybrid

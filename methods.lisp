@@ -380,16 +380,18 @@ their ways of editing and their tools, with what each group shares.
   :lighter "Palimpsest cases" :interactive nil)
 
 (defun trait-words (trait)
-  "TRAIT, (KIND VALUE), in words."
+  "TRAIT, (KIND VALUE), in words, on one line whatever the file wrote in it
+\(ONE-LINE-TEXT)."
   (destructuring-bind (kind value) trait
-    (case kind
-      (:method (let ((way (find value *methods* :key (lambda (m) (string-downcase (first m))) :test #'string=)))
-                 (if way (format nil "way: ~a (level ~d)" (third way) (second way)) (format nil "way: ~a" value))))
-      (:editor (format nil "edited with: ~a" value))
-      (:made-by (format nil "made with: ~a" value))
-      (:index (format nil "cross-references: ~a" value))
-      (:jpeg (format nil "JPEG ~a" value))
-      (t value))))
+    (one-line-text
+     (case kind
+       (:method (let ((way (find value *methods* :key (lambda (m) (string-downcase (first m))) :test #'string=)))
+                  (if way (format nil "way: ~a (level ~d)" (third way) (second way)) (format nil "way: ~a" value))))
+       (:editor (format nil "edited with: ~a" value))
+       (:made-by (format nil "made with: ~a" value))
+       (:index (format nil "cross-references: ~a" value))
+       (:jpeg (format nil "JPEG ~a" value))
+       (t value)))))
 
 (defparameter *cases-pairs-shown* 30
   "The most pairs of one case whose likeness the list of cases shows.")
@@ -427,7 +429,7 @@ many held more traits than were read, are said."
               do (put (format nil "~%* Case ~d: ~:d files~%" k (length members)) :heading)
                  (mapc #'file members)
                  (put (format nil "  Shared by all:~%") :list-label)
-                 (dolist (trait shared) (put (format nil "    ~a~%" (escape-controls (trait-words trait)))))
+                 (dolist (trait shared) (put (format nil "    ~a~%" (trait-words trait))))
                  (put (format nil "  Alike, two by two:~%") :list-label)
                  (let ((pairs (/ (* (length members) (1- (length members))) 2)) (shown 0))
                    (loop for (a . more) on members

@@ -457,7 +457,7 @@ tried, each the column plus eight times the row, all 64 unless given. NIL
 when they hold fewer than 200 such frequencies."
   (let ((out (make-array (length positions) :element-type 'double-float))
         (best nil) (best-x 0) (best-y 0)
-        (stride (max 1 (floor (* (floor width 8) (floor height 8)) most))))
+        (stride (max 1 (ceiling (* (floor width 8) (floor height 8)) most))))
     (dolist (corner corners)
       (let ((ox (mod corner 8)) (oy (floor corner 8)))
         (let ((sum 0d0) (count 0) (k 0))

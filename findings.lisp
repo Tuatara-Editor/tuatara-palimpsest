@@ -146,7 +146,7 @@ NAME CAUSES): FILES, how many of the *HONEST-FILES-MEASURED* honest files
 measured show it at all, worth a look or noted (0 for a sign with known
 honest causes that none of them held); NAME, the sign in a few words;
 CAUSES, its known honest causes.
-doc/measures.org (Honest files worth a look) says how they were counted. A
+doc/measures.org (Honest findings worth a look) says how they were counted. A
 finding of such a kind says so in a sentence of its own (HONEST-SENTENCE);
 a kind not here, which no honest file measured showed, says nothing more.")
 
@@ -419,3 +419,18 @@ then signs on places worth changing; then by revision and page."
                          ((/= (finding-revision a) (finding-revision b))
                           (< (finding-revision a) (finding-revision b)))
                          (t (< (or (finding-page a) 0) (or (finding-page b) 0))))))))
+
+(defun pages-words (pages &key ranges)
+  "PAGES, numbers counting from 1, in words: page 3, pages 3 and 5, pages 3,
+4 and 5. With RANGES, PAGES being in order, pages one after another are
+given as a range: pages 1-3 and 5."
+  (format nil "page~p ~{~a~#[~; and ~:;, ~]~}"
+          (length pages)
+          (if ranges
+              (loop while pages
+                    collect (let ((last (loop for (a b) on pages while (eql b (1+ a)) finally (return a))))
+                              (prog1 (if (eql last (first pages))
+                                         (princ-to-string last)
+                                         (format nil "~d-~d" (first pages) last))
+                                (setf pages (rest (member last pages))))))
+              pages)))

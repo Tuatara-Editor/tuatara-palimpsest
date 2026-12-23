@@ -455,15 +455,19 @@ traces (LOCAL-TRACES), the furthest first.")
   "The luminance quantisation table of the picture object NUMBER of
 REVISION, a JPEG, its 64 steps in the order the JPEG keeps them
 \(JPEG-TABLES), read from its stream with the filters before the JPEG's
-undone (STREAM-DATA); for a picture file examined as a page, that file's.
-NIL when it holds none."
+undone (STREAM-DATA), once for each picture; for a picture file examined as a
+page, that file's. NIL when it holds none."
   (if *picture-file*
       (third (picture-file-tables *picture-file*))
-      (let ((object (revision-object pdf revision number)))
-        (when object
-          (multiple-value-bind (data why) (stream-data pdf object)
-            (and data (jpeg-filter-p why)
-                 (third (multiple-value-list (jpeg-tables data)))))))))
+      (let ((kept (kept-for-pdf (pdf :jpeg-tables revision) (make-hash-table))))
+        (multiple-value-bind (table read) (gethash number kept)
+          (if read
+              table
+              (setf (gethash number kept)
+                    (let ((object (revision-object pdf revision number)))
+                      (when object
+                        (multiple-value-bind (data why) (stream-data pdf object)
+                          (and data (jpeg-filter-p why) (nth-value 2 (jpeg-tables data))))))))))))
 
 (defun rewritten-trace (pdf revision mark page grey width height)
   "The entry (:REWRITTEN . FOUND) of a scanned picture's local traces
@@ -1234,6 +1238,35 @@ in words.")
 picture MARK draws (OBJECTS-AT)."
   (objects-at mark (mapcar (lambda (r) (cons (trace-region-y0 r) (trace-region-y1 r))) regions)))
 
+(defun trace-regions-finding (pdf revision scan kind strength regions)
+  "The finding, of STRENGTH, of REGIONS of the scanned picture SCAN of REVISION of
+PDF, each (TRACE-REGION . BACKING), of one KIND (*TRACE-REGION-WORDS*): :strong
+for those another sign backs (TRACE-BACKING), :look for the rest."
+  (destructuring-bind ((shows show) rule detail method) (rest (assoc kind *trace-region-words*))
+    (declare (ignore detail))
+    (let* ((m (scan-picture-mark scan)) (page (1+ (page-index (scan-picture-page scan))))
+           (width (scan-picture-width scan)) (height (scan-picture-height scan))
+           (only (mapcar #'car regions)) (first (first only)) (objects (regions-objects m only)))
+      (found strength
+             (format nil "~a~:[~;, and another sign stands at the same place~:*~p~]."
+                     (if (rest regions)
+                         (format nil "~d regions of page ~d, in ~a, ~a" (length regions) page (scan-named m) show)
+                         (let ((place (pixels-place m (trace-region-x0 first) (trace-region-y0 first)
+                                                    (trace-region-x1 first) (trace-region-y1 first) width height)))
+                           (format nil "A region of page ~d, about ~d by ~d pixels ~a, in ~a, ~a" page
+                                   (- (trace-region-x1 first) (trace-region-x0 first))
+                                   (- (trace-region-y1 first) (trace-region-y0 first))
+                                   (string-right-trim " " (subseq place 0 (position #\( place)))
+                                   (scan-named m :short t) shows)))
+                     (and (eq strength :strong) (length regions)))
+             :rule (if (eq strength :strong) (concatenate 'string rule *trace-backed-rule*) rule)
+             :revision (revision-index revision) :page page :objects objects
+             :tally (list (length regions) "region")
+             :details (loop for (r . b) in regions
+                            collect (trace-region-detail m r width height (cdr (assoc b *trace-backing-words*))))
+             :evidence (pictures-evidence pdf revision objects)
+             :method method))))
+
 (defun check-local-traces (pdf revision)
   "Regions of the scanned pages lacking the traces of a JPEG save the rest of
 their page carries, or painted over (LOCAL-TRACES), worth a look, one finding
@@ -1272,46 +1305,15 @@ tables than the rest (STRIP-TABLE-FINDINGS)."
                                      :revision (revision-index revision) :page page)
                               out))
                        (t (setf traces (append traces result)))))
-        (let ((m (scan-picture-mark scan)) (width (scan-picture-width scan)) (height (scan-picture-height scan)))
-          (dolist (kind '(:lattice :requantised :flat))
-            (let* ((regions (remove kind traces :key #'trace-region-kind :test-not #'eq))
-                   (lacking (remove :flat traces :key #'trace-region-kind))
-                   (backing (mapcar (lambda (r)
-                                      (and (not (eq kind :flat))
-                                           (trace-backing r lacking scan (scan-reading-copies reading))))
-                                    regions)))
-              (dolist (strength '(:strong :look))
-                (let ((regions (loop for r in regions for b in backing
-                                     when (eq (and b t) (eq strength :strong)) collect (cons r b))))
-                  (when regions
-                    (destructuring-bind ((shows show) rule detail method) (rest (assoc kind *trace-region-words*))
-                      (declare (ignore detail))
-                      (flet ((at (r)
-                               (pixels-place m (trace-region-x0 r) (trace-region-y0 r) (trace-region-x1 r)
-                                             (trace-region-y1 r) width height)))
-                        (let ((first (car (first regions))) (only (mapcar #'car regions)))
-                          (push (found strength
-                                       (format nil "~a~:[~;, and another sign stands at the same place~:*~p~]."
-                                               (if (rest regions)
-                                                   (format nil "~d regions of page ~d, in ~a, ~a" (length regions) page
-                                                           (scan-named m) show)
-                                                   (format nil "A region of page ~d, about ~d by ~d pixels ~a, ~
-                                                                in ~a, ~a"
-                                                           page (- (trace-region-x1 first) (trace-region-x0 first))
-                                                           (- (trace-region-y1 first) (trace-region-y0 first))
-                                                           (let ((place (at first)))
-                                                             (string-right-trim " " (subseq place 0
-                                                                                            (position #\( place))))
-                                                           (scan-named m :short t) shows))
-                                               (and (eq strength :strong) (length regions)))
-                                       :rule (if (eq strength :strong)
-                                                 (concatenate 'string rule *trace-backed-rule*)
-                                                 rule)
-                                       :revision (revision-index revision) :page page :objects (regions-objects m only)
-                                       :tally (list (length regions) "region")
-                                       :details (loop for (r . b) in regions
-                                                      collect (trace-region-detail
-                                                               m r width height (cdr (assoc b *trace-backing-words*))))
-                                       :evidence (pictures-evidence pdf revision (regions-objects m only))
-                                       :method method)
-                                out))))))))))))))
+        (dolist (kind '(:lattice :requantised :flat))
+          (let* ((regions (remove kind traces :key #'trace-region-kind :test-not #'eq))
+                 (lacking (remove :flat traces :key #'trace-region-kind))
+                 (backing (mapcar (lambda (r)
+                                    (and (not (eq kind :flat))
+                                         (trace-backing r lacking scan (scan-reading-copies reading))))
+                                  regions)))
+            (dolist (strength '(:strong :look))
+              (let ((regions (loop for r in regions for b in backing
+                                   when (eq (and b t) (eq strength :strong)) collect (cons r b))))
+                (when regions
+                  (push (trace-regions-finding pdf revision scan kind strength regions) out))))))))))

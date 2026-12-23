@@ -18,21 +18,39 @@ dictionary with a /ByteRange among its objects."
                 found))))
     (nreverse found)))
 
-(defun save-reach (pdf revision)
-  "What decides the kind of a change REVISION makes, as two hash tables of
-object numbers: those some page draws with (DRAWN-NUMBERS) and those the
-catalogue's /DSS leads to, the signatures' validation data; and the numbers
-of its document information and XMP metadata as a third value. Kept for the
-revision."
-  (values-list
-   (kept-for-pdf (pdf :save-reach revision)
-     (let ((root (catalogue pdf revision)))
-       (list (drawn-numbers pdf revision)
-             (if (pdf-get root "/DSS")
-                 (reachable pdf revision :from (list (pdf-get root "/DSS")))
-                 (make-hash-table))
-             (remove nil (list (pdf-ref-p (pdf-get (revision-trailer revision) "/Info"))
-                               (pdf-ref-p (pdf-get root "/Metadata")))))))))
+(defstruct (save-reach (:copier nil) (:predicate nil))
+  "What decides the kind of a change to an object of a save, hash tables of
+object numbers: DRAWN, those some page draws with (DRAWN-NUMBERS); TREE, the
+pages and the nodes of the page tree; SECURITY, those the catalogue's /DSS
+leads to, the signatures' validation data; ACTING, those that say which layers
+show and what the document does by itself (*ACTING-KEYS*). METADATA is a list,
+the numbers of its document information and XMP metadata, and ROOT the number
+of its catalogue."
+  drawn tree security acting metadata root)
+
+(defparameter *acting-keys* '("/OCProperties" "/OpenAction" "/AA")
+  "The keys of the catalogue that say which layers show and what the document
+does by itself; the scripts its /Names list under /JavaScript run too.")
+
+(defun reach-of-save (pdf revision)
+  "The SAVE-REACH of REVISION of PDF, worked out once for it."
+  (kept-for-pdf (pdf :save-reach revision)
+    (let ((root (catalogue pdf revision)) (tree (make-hash-table)))
+      (dolist (page (pages-of pdf revision))
+        (when (page-number page) (setf (gethash (page-number page) tree) t))
+        (dolist (n (page-ancestors page)) (setf (gethash n tree) t)))
+      (flet ((led-to (&rest values)
+               ;; a page or a field an action goes to or hides is no part of it
+               (reachable pdf revision :from values :skip '("/Parent" "/P" "/T" "/Fields" "/Annotation" "/AN" "/SD")
+                                       :stop (lambda (n) (gethash n tree)))))
+        (make-save-reach :drawn (drawn-numbers pdf revision)
+                         :tree tree
+                         :security (reachable pdf revision :from (list (pdf-get root "/DSS")))
+                         :acting (apply #'led-to (pdf-get (dref pdf revision root "/Names") "/JavaScript")
+                                        (mapcar (lambda (key) (pdf-get root key)) *acting-keys*))
+                         :metadata (remove nil (list (pdf-ref-p (pdf-get (revision-trailer revision) "/Info"))
+                                                     (pdf-ref-p (pdf-get root "/Metadata"))))
+                         :root (pdf-ref-p (pdf-get (revision-trailer revision) "/Root")))))))
 
 (defparameter *page-boxes* '("/MediaBox" "/CropBox" "/BleedBox" "/TrimBox" "/ArtBox")
   "The keys of a page's boxes, the rectangles that bound what it shows.")
@@ -140,6 +158,93 @@ each number to that of its note. Kept for the save."
                          (unless (revision-object pdf before n) (setf (gethash n found) note)))
                        (reachable pdf after :from (list (pdf-get new "/AP")) :skip '("/Parent" "/P"))))))))))
 
+(defparameter *packing-keys* '("/Length" "/Filter" "/DecodeParms" "/DL")
+  "The keys of a stream that say how its data is packed: a program writing the
+stream again may pack the same data otherwise.")
+
+(defparameter *unread-font-keys* '("/Name")
+  "The keys of a font no reader uses: /Name, which PDF 1.0 asked for and
+later readers pass over.")
+
+(defun same-meaning-p (pdf before after number)
+  "True when the object NUMBER means in AFTER, a later save of PDF, what it
+meant in BEFORE: its values alike (PDF-VALUES-ALIKE-P, keys in any order),
+how a stream is packed (*PACKING-KEYS*) and a font's unread keys
+\(*UNREAD-FONT-KEYS*) left out, and a stream's data the same once decoded.
+A picture, whose data is kept packed, means the same only when it is packed
+the same way and its octets are the same. Takes time in proportion to the
+object and its decoded data."
+  (let ((old (revision-object pdf before number)) (new (revision-object pdf after number)))
+    (when (and old new (eq (not (pdf-indirect-get old :stream-start)) (not (pdf-indirect-get new :stream-start))))
+      (let ((a (pdf-indirect-get old :value)) (b (pdf-indirect-get new :value))
+            (stream (pdf-indirect-get new :stream-start)))
+        (and (if (and (pdf-dictionary-p a) (pdf-dictionary-p b))
+                 (dictionaries-alike-p a b (append (and stream *packing-keys*)
+                                                   (and (name-p (pdf-get b "/Type") "/Font") *unread-font-keys*)))
+                 (pdf-values-alike-p a b))
+             (or (not stream)
+                 (multiple-value-bind (x why-x) (stream-data pdf old)
+                   (multiple-value-bind (y why-y) (stream-data pdf new)
+                     (and x y (equalp x y)
+                          (or (and (null why-x) (null why-y))
+                              (and (equal why-x why-y)
+                                   (every (lambda (key) (pdf-values-alike-p (pdf-get a key) (pdf-get b key)))
+                                          '("/Filter" "/DecodeParms")))))))))))))
+
+(defun acting-keys-changed (pdf before after)
+  "Those of *ACTING-KEYS* whose values the catalogue of AFTER, a later save of
+PDF, gives otherwise than BEFORE's, in their order."
+  (let ((old (deref pdf before (catalogue pdf before))) (new (deref pdf after (catalogue pdf after))))
+    (remove-if (lambda (key) (pdf-values-alike-p (pdf-get old key) (pdf-get new key))) *acting-keys*)))
+
+(defparameter *destination-fits* '("/XYZ" "/Fit" "/FitH" "/FitV" "/FitR" "/FitB" "/FitBH" "/FitBV")
+  "The names that say how a destination shows its page: at a point and zoom,
+or fitted to the window by its width, height or a rectangle.")
+
+(defun destination-p (value)
+  "True when VALUE is a destination written out: a page, by reference or
+number, and how it is shown (*DESTINATION-FITS*), as [3 0 R /Fit]."
+  (and (consp value) (not (pdf-ref-p value)) (not (pdf-dictionary-p value))
+       (or (pdf-ref-p (first value)) (integerp (first value)))
+       (member (second value) *destination-fits* :test #'equal)))
+
+(defun view-action-p (pdf revision value)
+  "True when VALUE, a reference followed in REVISION of PDF, does no more than
+show a place on opening: none, a destination (DESTINATION-P), a destination's
+name, or a go-to action (/GoTo) to one with no key but /Type, /S and /D,
+so nothing that runs after it (/Next) or on events (/AA), nor a script."
+  (let ((value (deref pdf revision value)))
+    (or (null value) (destination-p value) (stringp value) (vectorp value)
+        (and (pdf-dictionary-p value) (name-p (pdf-get value "/S") "/GoTo")
+             (every (lambda (pair) (member (car pair) '("/Type" "/S" "/D") :test #'string=)) value)
+             (let ((to (deref pdf revision (pdf-get value "/D"))))
+               (or (destination-p to) (stringp to) (vectorp to)))))))
+
+(defun acting-annotation-p (pdf before after number)
+  "True when the object NUMBER, changed from BEFORE to AFTER, saves of PDF,
+is an annotation or a page that brings in an annotation which acts: one
+whose action (/A) does more than show a place (VIEW-ACTION-P), as a script,
+a program opened or data sent do, or that has actions on events (/AA). An
+annotation the page held before, the same object or, written in the page
+itself, alike, is not brought in, though it was filled in or changed."
+  (let* ((new (deref pdf after (list :ref number 0))) (old (deref pdf before (list :ref number 0)))
+         (annotations (if (pdf-get new "/Annots")
+                          (let ((was (let ((list (dref pdf before old "/Annots"))) (and (listp list) list))))
+                            (mapcar (lambda (a) (deref pdf after a))
+                                    (remove-if (lambda (a)
+                                                 (if (pdf-ref-p a)
+                                                     (member (pdf-ref-p a) was :key #'pdf-ref-p)
+                                                     (member a was :test #'pdf-values-alike-p)))
+                                               (let ((list (dref pdf after new "/Annots"))) (and (listp list) list)))))
+                          (list new))))
+    (some (lambda (a)
+            (and (pdf-dictionary-p a)
+                 (or (pdf-get a "/AA") (not (view-action-p pdf after (pdf-get a "/A"))))
+                 (not (and (pdf-dictionary-p old) (not (pdf-get new "/Annots"))
+                           (pdf-values-alike-p (pdf-get old "/A") (pdf-get a "/A"))
+                           (pdf-values-alike-p (pdf-get old "/AA") (pdf-get a "/AA"))))))
+          annotations)))
+
 (defun change-kind (pdf before after number)
   "What a change to the object NUMBER from BEFORE to AFTER is: :annotation,
 :form (a form field, its widget merged with it too, filled: only its value
@@ -149,63 +254,105 @@ added for one), :security (the signatures' validation data, the catalogue's
 /DSS and what it leads to), :metadata (the document information or the XMP
 metadata), :first-appearance (a note given an appearance it had none of, and
 what that draws with, FIRST-APPEARANCE-NUMBERS), :unseen (drawn by no page
-and no annotation: a field's appearance, its font or picture, say), or
-:content (anything a page draws with, a page, the page tree or the catalogue
-changed otherwise, which changes what the document shows or does). What an
-annotation's appearance draws with is an annotation. A field added
-otherwise, or changed in more than its value and appearance (moved, say), is
-an annotation. A page or the catalogue written again with its keys in
-another order, or a page's boxes rounded within *BOX-TOLERANCE*, is not
-changed by that."
+and no annotation: a field's appearance, its font or picture, say),
+:rewritten (something a page draws with, or the document does by itself,
+written again meaning the same, SAME-MEANING-P), :view (the place shown
+on opening changed and nothing else, a go-to action or a destination before
+and after, VIEW-ACTION-P), :acting (the catalogue changed only in
+*ACTING-KEYS*, or what they lead to: which layers show and what the
+document does by itself), or :content (anything a page draws with,
+whatever keys it is given, a page, the page tree or the catalogue changed
+otherwise, which changes what the document shows). What an annotation's appearance draws with is an
+annotation. A field added otherwise, or changed in more than its value and
+appearance (moved, say), is an annotation. A page or the catalogue written
+again with its keys in another order, or a page's boxes rounded within
+*BOX-TOLERANCE*, is not changed by that."
   (let* ((new (deref pdf after (list :ref number 0))) (old (deref pdf before (list :ref number 0)))
-         (subtype (pdf-get new "/Subtype"))
-         (type (if (eql number (pdf-ref-p (pdf-get (revision-trailer after) "/Root")))
-                   "/Catalog"
-                   (pdf-get new "/Type"))))
+         (subtype (pdf-get new "/Subtype")) (reach (reach-of-save pdf after))
+         (drawn (gethash number (save-reach-drawn reach)))
+         (type (cond ((eql number (save-reach-root reach)) "/Catalog")
+                     ;; what a page draws with is no page for saying it is
+                     ((and drawn (not (gethash number (save-reach-tree reach)))) "/Drawn")
+                     (t (pdf-get new "/Type")))))
     (flet ((alike (ignored) (dictionaries-alike-p old new ignored)))
-      (multiple-value-bind (drawn security metadata) (save-reach pdf after)
-        (cond ((name-p type "/DocTimeStamp") :time-stamp)
-              ((or (name-p type "/Sig") (pdf-get new "/ByteRange")) :signature)
-              ((or (name-p type "/DSS")
-                   (pdf-get new "/VRI")
-                   (pdf-get new "/Certs")
-                   (pdf-get new "/OCSPs")
-                   (pdf-get new "/CRLs")
-                   (and (gethash number security) (not (gethash number drawn))))
-               :security)
-              ((gethash number (first-appearance-numbers pdf before after)) :first-appearance)
-              ((and (or (name-p type "/Annot") (and (stringp subtype) (pdf-get new "/Rect")))
-                    (not (pdf-get new "/FT")))
-               :annotation)
-              ((pdf-get new "/FT")
-               (let ((stamp (and (name-p (pdf-get (deref pdf after (pdf-get new "/V")) "/Type") "/DocTimeStamp")
-                                 (unseen-widget-p pdf after new)))
-                     (signature (name-p (pdf-get new "/FT") "/Sig")))
-                 (cond ((not (pdf-dictionary-p old)) (cond (stamp :time-stamp) (signature :signature) (t :annotation)))
-                       ((alike *filled-field-keys*) (if stamp :time-stamp :form))
-                       (t :annotation))))
-              ((or (pdf-get new "/Fields") (and (pdf-get new "/T") (pdf-get new "/Kids"))) :form)
-              ((and (pdf-dictionary-p old) (pdf-dictionary-p new) (name-p type "/Page") (alike '("/Annots")))
-               :annotation)
-              ((and (pdf-dictionary-p old) (pdf-dictionary-p new) (name-p type "/Catalog")
-                    (alike '("/AcroForm" "/DSS" "/Extensions" "/Perms" "/Metadata")))
-               (cond ((alike '("/DSS" "/Extensions")) :security)
-                     ((alike '("/DSS" "/Extensions" "/Metadata")) :metadata)
-                     (t :form)))
-              ((or (gethash number drawn) (name-p type "/Catalog") (name-p type "/Pages")) :content)
-              ((gethash number (annotation-drawn-numbers pdf after)) :annotation)
-              ((member number metadata) :metadata)
-              ((let ((roles (roles-of pdf after))) (search "annotation" (or (gethash number roles) ""))) :annotation)
-              (t :unseen))))))
+      (cond ((or (equal type "/Drawn")
+                 (and (gethash number (save-reach-acting reach)) (not (gethash number (save-reach-tree reach)))
+                      (not (eql number (save-reach-root reach)))))
+             (cond ((same-meaning-p pdf before after number) :rewritten)
+                   ((equal type "/Drawn") :content)
+                   ((and (or (null old) (pdf-dictionary-p old) (destination-p old))
+                         (or (pdf-dictionary-p new) (destination-p new))
+                         (view-action-p pdf before old) (view-action-p pdf after new))
+                    :view)
+                   (t :acting)))
+            ((name-p type "/DocTimeStamp") :time-stamp)
+            ((or (name-p type "/Sig") (pdf-get new "/ByteRange")) :signature)
+            ((or (name-p type "/DSS")
+                 (pdf-get new "/VRI")
+                 (pdf-get new "/Certs")
+                 (pdf-get new "/OCSPs")
+                 (pdf-get new "/CRLs")
+                 (and (gethash number (save-reach-security reach)) (not drawn)))
+             :security)
+            ((gethash number (first-appearance-numbers pdf before after)) :first-appearance)
+            ((and (or (name-p type "/Annot") (and (stringp subtype) (pdf-get new "/Rect")))
+                  (not (pdf-get new "/FT")))
+             :annotation)
+            ((pdf-get new "/FT")
+             (let ((stamp (and (name-p (pdf-get (deref pdf after (pdf-get new "/V")) "/Type") "/DocTimeStamp")
+                               (unseen-widget-p pdf after new)))
+                   (signature (name-p (pdf-get new "/FT") "/Sig")))
+               (cond ((not (pdf-dictionary-p old)) (cond (stamp :time-stamp) (signature :signature) (t :annotation)))
+                     ((alike *filled-field-keys*) (if stamp :time-stamp :form))
+                     (t :annotation))))
+            ((or (pdf-get new "/Fields") (and (pdf-get new "/T") (pdf-get new "/Kids"))) :form)
+            ((and (pdf-dictionary-p old) (pdf-dictionary-p new) (name-p type "/Page") (alike '("/Annots")))
+             :annotation)
+            ((and (pdf-dictionary-p old) (pdf-dictionary-p new) (name-p type "/Catalog")
+                  (alike '("/AcroForm" "/DSS" "/Extensions" "/Perms" "/Metadata")))
+             (cond ((alike '("/DSS" "/Extensions")) :security)
+                   ((alike '("/DSS" "/Extensions" "/Metadata")) :metadata)
+                   (t :form)))
+            ((and (pdf-dictionary-p old) (pdf-dictionary-p new) (name-p type "/Catalog") (alike *acting-keys*))
+             (if (and (alike '("/OpenAction"))
+                      (view-action-p pdf before (pdf-get old "/OpenAction"))
+                      (view-action-p pdf after (pdf-get new "/OpenAction")))
+                 :view
+                 :acting))
+            ((or drawn (name-p type "/Catalog") (name-p type "/Pages"))
+             (if (same-meaning-p pdf before after number) :rewritten :content))
+            ((gethash number (annotation-drawn-numbers pdf after)) :annotation)
+            ((member number (save-reach-metadata reach)) :metadata)
+            ((let ((roles (roles-of pdf after))) (search "annotation" (or (gethash number roles) ""))) :annotation)
+            (t :unseen)))))
+
+(defun freed-kind (pdf before number)
+  "What freeing the object NUMBER, as BEFORE has it, changes: :content for what
+a page draws with, a page, the page tree or what the document does by itself,
+:signature, :annotation for an annotation, a form field or what an annotation
+draws with; NIL when nothing showed it, as programs free what they no longer
+use (CHANGE-KIND)."
+  (let ((reach (reach-of-save pdf before)) (old (deref pdf before (list :ref number 0))))
+    (cond ((or (eql number (save-reach-root reach))
+               (some (lambda (table) (gethash number table))
+                     (list (save-reach-drawn reach) (save-reach-tree reach) (save-reach-acting reach))))
+           :content)
+          ((or (name-p (pdf-get old "/Type") "/Sig") (pdf-get old "/ByteRange")) :signature)
+          ((or (name-p (pdf-get old "/Type") "/Annot") (pdf-get old "/FT")
+               (gethash number (annotation-drawn-numbers pdf before)))
+           :annotation))))
 
 (defun save-change-kinds (pdf revision)
-  "What each object REVISION, a later save of PDF, adds or changes is to the
-document, as a list of (NUMBER . KIND) (CHANGE-KIND), worked out once for
-the save."
+  "What each object REVISION, a later save of PDF, adds, changes or frees is
+to the document, as a list of (NUMBER . KIND) (CHANGE-KIND, FREED-KIND), worked
+out once for the save."
   (kept-for-pdf (pdf :change-kinds revision)
     (let ((before (aref (pdf-revisions pdf) (1- (revision-index revision)))))
-      (loop for n in (append (revision-changed revision) (revision-added revision))
-            collect (cons n (change-kind pdf before revision n))))))
+      (append (loop for n in (append (revision-changed revision) (revision-added revision))
+                    collect (cons n (change-kind pdf before revision n)))
+              (loop for n in (revision-freed revision)
+                    for kind = (freed-kind pdf before n)
+                    when kind collect (cons n kind))))))
 
 (defun unseen-widget-p (pdf revision widget)
   "True when WIDGET, a field's widget dictionary as REVISION has it, shows
@@ -630,8 +777,10 @@ the signature's own. Summing takes time in proportion to the octets."
                                   name (subseq sum 0 16) (subseq held 0 (min 16 (length held))))))
                (cond ((string-equal sum held)
                       (values (found :record (format nil "The octets the signature in object ~d covers sum by ~a to ~
-                                                          the digest it signed: they are the octets signed. Its ~
-                                                          certificate, chain and trust are not judged here."
+                                                          the digest written in it. The signature value itself is ~
+                                                          not verified, so a digest written anew with a change ~
+                                                          would not show; nor are its certificate, chain and trust ~
+                                                          judged here."
                                                      number name)
                                      :rule rule :revision revision :objects (list number) :evidence lines
                                      :steps steps)
@@ -678,6 +827,26 @@ told, the dictionary kept in an object stream or its /Contents not found."
              (let ((inside (- (+ base (second range)) value)))
                (not (and (member inside '(0 1)) (= (- value-end (+ base (third range))) inside)))))))))
 
+(defun change-kind-words (pdf revision change)
+  "What CHANGE, an object's (NUMBER . KIND) of REVISION of PDF
+\(SAVE-CHANGE-KINDS), is, in words."
+  (ecase (cdr change)
+    (:annotation "annotations")
+    (:form "form values")
+    (:signature "signatures")
+    (:time-stamp "document time stamps")
+    (:security "validation data")
+    (:metadata "metadata")
+    (:first-appearance
+     (format nil "an appearance written for the note in object ~d, which had none"
+             (gethash (car change)
+                      (first-appearance-numbers pdf (aref (pdf-revisions pdf) (1- (revision-index revision)))
+                                                revision))))
+    (:unseen "objects no page draws")
+    (:rewritten "objects written again meaning the same")
+    (:view "the place the document opens at or goes to")
+    (:acting "what the document does by itself")))
+
 (defun later-save-findings (pdf covered number rights permission)
   "What the saves of PDF after COVERED, the save the signature in object
 NUMBER covers, change, as CHECK-SIGNATURES words it, newest first: judged
@@ -687,98 +856,94 @@ the record after a usage RIGHTS signature."
     (loop for k from (1+ (revision-index covered)) below (length (pdf-revisions pdf))
           do (let* ((r (aref (pdf-revisions pdf) k))
                     (kinds (time-stamp-carriers pdf r (save-change-kinds pdf r)))
-                    (content (remove :content kinds :key #'cdr :test-not #'eq))
+                    (content (remove-if-not (lambda (kind) (member kind '(:content :acting))) kinds :key #'cdr))
+                    (acting (and content (notany (lambda (change) (eq (cdr change) :content)) content)))
                     (annotations (remove :annotation kinds :key #'cdr :test-not #'eq))
                     (forms (remove-if-not (lambda (kind) (member kind '(:form :signature)))
                                           kinds :key #'cdr))
                     (allowed-annotations (or (null permission) (>= permission 3)))
                     (allowed-forms (or (null permission) (>= permission 2))))
-               (cond (content
-                      (push (found (if rights :record :strong)
-                                   (format nil "~@(~a~), after the ~:[~;usage rights ~]signature in ~
-                                                object ~d, changes what the document shows (object~p ~
-                                                ~{~d~^, ~}): ~:[the signature does not vouch for what ~
-                                                is shown~;usage rights let a reader's program save a ~
-                                                form filled in, and vouch for nothing it shows~]."
-                                           (revision-name r)
-                                           rights
-                                           number
-                                           (length content)
-                                           (mapcar #'car content)
-                                           rights)
-                                   :rule (concatenate 'string "Saves after a signature may add "
-                                                              "signatures, validation data, form "
-                                                              "values and annotations as its "
-                                                              "permissions allow; any other change "
-                                                              "alters what was signed.")
-                                   :revision k :objects (mapcar #'car content)
-                                   :details (loop for (n) in content
-                                                  repeat 20
-                                                  collect (format nil "object ~d~@[, ~a~]"
-                                                                  n
-                                                                  (role-words pdf r n)))
-                                   :evidence (loop for (n) in content
-                                                   repeat 10
-                                                   append (object-evidence pdf r n))
-                                   :method (unless rights :signature-bypassed))
-                            out))
-                     ((or (and annotations (not allowed-annotations))
-                          (and forms (not allowed-forms)))
-                      ;; annotations alone, which a viewer adds honestly, are worth a look but
-                      ;; where the certification allows no changes at all (/P 1)
-                      (let ((strong (or (and forms (not allowed-forms))
-                                        (and annotations (eql permission 1)))))
-                        (push (found (if strong :strong :look)
-                                     (format nil "~@(~a~), after the signature in object ~d, makes ~
-                                                  changes its permissions (/P ~a) do not allow~
-                                                  ~:[: it adds or changes annotations, as a viewer ~
-                                                  does when someone adds a note~;~]."
-                                             (revision-name r) number permission strong)
-                                     :rule (concatenate 'string "A certification signature's /P "
-                                                                "allows no changes but validation "
-                                                                "data and document time stamps (1), "
-                                                                "those, form filling and signing "
-                                                                "(2), or those and annotations (3).")
-                                     :revision k
-                                     :objects (mapcar #'car (append annotations forms))
-                                     :method (and strong :signature-bypassed))
-                              out)))
-                     (kinds
-                      ;; after usage rights, which vouch for nothing shown, for the record
-                      (push (found (if rights :record :look)
-                                   (format nil "~@(~a~), after the signature in object ~d, adds ~
-                                                or changes ~{~a~^, ~}." (revision-name r) number
-                                           (remove-duplicates
-                                             (mapcar (lambda (k)
-                                                       (ecase (cdr k)
-                                                         (:annotation "annotations")
-                                                         (:form "form values")
-                                                         (:signature "signatures")
-                                                         (:time-stamp "document time stamps")
-                                                         (:security "validation data")
-                                                         (:metadata "metadata")
-                                                         (:first-appearance
-                                                          (format nil "an appearance written for the ~
-                                                                       note in object ~d, which had ~
-                                                                       none"
-                                                                  (gethash (car k)
-                                                                           (first-appearance-numbers
-                                                                            pdf
-                                                                            (aref (pdf-revisions pdf)
-                                                                                  (1- (revision-index
-                                                                                       r)))
-                                                                            r))))
-                                                         (:unseen
-                                                          "objects no page draws")))
-                                                     kinds)
-                                             :test #'string=))
-                                   :rule (concatenate 'string "Changes after a signature are allowed "
-                                                              "when they are signatures, validation "
-                                                              "data, form values, annotations or "
-                                                              "metadata, and change nothing a page "
-                                                              "draws.")
-                                   :revision k :objects (mapcar #'car kinds))
-                            out)))))
+               (flet ((holder (n)
+                        ;; the save that holds object N: the one before, for one R frees
+                        (if (member n (revision-freed r)) (aref (pdf-revisions pdf) (1- k)) r)))
+                 (cond (content
+                        (push (found (if rights :record :strong)
+                                     (format nil "~@(~a~), after the ~:[~;usage rights ~]signature in ~
+                                                  object ~d, changes ~:[what the document shows~*~;what the ~
+                                                  document does by itself or which layers show~@[, its ~
+                                                  catalogue's ~{~a~^, ~}~]~] ~
+                                                  (object~p ~{~d~^, ~}): ~:[the signature does not vouch for ~
+                                                  ~:[what is shown~;what it does~]~;usage rights let a reader's ~
+                                                  program save a form filled in, and vouch for nothing it shows~]."
+                                             (revision-name r)
+                                             rights
+                                             number
+                                             acting
+                                             (and acting
+                                                  (acting-keys-changed pdf (aref (pdf-revisions pdf) (1- k)) r))
+                                             (length content)
+                                             (mapcar #'car content)
+                                             rights
+                                             acting)
+                                     :rule (concatenate 'string "Saves after a signature may add "
+                                                                "signatures, validation data, form "
+                                                                "values and annotations as its "
+                                                                "permissions allow; any other change "
+                                                                "alters what was signed.")
+                                     :revision k :objects (mapcar #'car content)
+                                     :details (loop for (n) in content
+                                                    repeat 20
+                                                    collect (format nil "object ~d~:[~;, freed~]~@[, ~a~]"
+                                                                    n
+                                                                    (member n (revision-freed r))
+                                                                    (role-words pdf (holder n) n)))
+                                     :evidence (loop for (n) in content
+                                                     repeat 10
+                                                     append (object-evidence pdf (holder n) n))
+                                     :method (unless rights :signature-bypassed))
+                              out))
+                       ((or (and annotations (not allowed-annotations))
+                            (and forms (not allowed-forms)))
+                        ;; annotations alone, which a viewer adds honestly, are worth a look but
+                        ;; where the certification allows no changes at all (/P 1)
+                        (let ((strong (or (and forms (not allowed-forms))
+                                          (and annotations (eql permission 1))
+                                          ;; an annotation that runs a script or the like is no note
+                                          (and (not allowed-annotations)
+                                               (some (lambda (change)
+                                                       (acting-annotation-p pdf (aref (pdf-revisions pdf) (1- k)) r
+                                                                            (car change)))
+                                                     annotations)))))
+                          (push (found (if strong :strong :look)
+                                       (format nil "~@(~a~), after the signature in object ~d, makes ~
+                                                    changes its permissions (/P ~a) do not allow~
+                                                    ~:[: it adds or changes annotations, as a viewer ~
+                                                    does when someone adds a note~;~]."
+                                               (revision-name r) number permission strong)
+                                       :rule (concatenate 'string "A certification signature's /P "
+                                                                  "allows no changes but validation "
+                                                                  "data and document time stamps (1), "
+                                                                  "those, form filling and signing "
+                                                                  "(2), or those and annotations (3).")
+                                       :revision k
+                                       :objects (mapcar #'car (append annotations forms))
+                                       :method (and strong :signature-bypassed))
+                                out)))
+                       (kinds
+                        ;; after usage rights, which vouch for nothing shown, for the record
+                        (push (found (if rights :record :look)
+                                     (format nil "~@(~a~), after the signature in object ~d, adds ~
+                                                  or changes ~{~a~^, ~}." (revision-name r) number
+                                             (remove-duplicates (mapcar (lambda (kind) (change-kind-words pdf r kind))
+                                                                        kinds)
+                                                                :test #'string=))
+                                     :rule (concatenate 'string "Changes after a signature are allowed "
+                                                                "when they are signatures, validation "
+                                                                "data, form values, annotations or "
+                                                                "metadata, and change nothing a page "
+                                                                "draws.")
+                                     :revision k :objects (mapcar #'car kinds))
+                              out))))))
     out))
 
 (defun shadow-findings (pdf covered number rights)
@@ -816,17 +981,94 @@ a usage RIGHTS signature."
               out)))
     out))
 
+(defun first-written-in (pdf revision number)
+  "The first save of PDF that wrote the object NUMBER as REVISION has it, its
+value the same in every save from there: a later save that writes it out again
+word for word changed nothing. NIL when there is none."
+  (let ((written (written-in pdf revision number)))
+    (loop for before = (and written (plusp (revision-index written))
+                            (aref (pdf-revisions pdf) (1- (revision-index written))))
+          for old = (and before (revision-object pdf before number))
+          while (and old (equal (pdf-indirect-get old :value)
+                                (pdf-indirect-get (revision-object pdf revision number) :value)))
+          do (setf written (written-in pdf before number)))
+    written))
+
+(defun signature-at (pdf revision number)
+  "The signature dictionary (one with a /ByteRange) REVISION of PDF holds in the
+object NUMBER; NIL when it holds none there."
+  (let* ((object (revision-object pdf revision number)) (value (and object (pdf-indirect-get object :value))))
+    (and (pdf-dictionary-p value) (consp (pdf-get value "/ByteRange")) value)))
+
+(defun taken-out-in (pdf number signed)
+  "The first save of PDF after SIGNED that no longer holds the signature SIGNED
+has in the object NUMBER, or whose document no longer leads to it though
+SIGNED's does; NIL when every one does, or the last holds the same signature
+\(/ByteRange and /Contents) in an object it leads to."
+  (let* ((revisions (pdf-revisions pdf)) (last (last-revision pdf)) (dict (signature-at pdf signed number))
+         (led-to (gethash number (revision-reach pdf signed))))
+    (flet ((same-p (other)
+             (and other (every (lambda (key) (equal (pdf-get dict key) (pdf-get other key)))
+                               '("/ByteRange" "/Contents"))))
+           (led-p (revision number) (or (not led-to) (gethash number (revision-reach pdf revision)))))
+      (unless (loop for (other-number other) in (signatures pdf last)
+                      thereis (and (same-p other) (led-p last other-number)))
+        (loop for k from (1+ (revision-index signed)) below (length revisions)
+              for later = (aref revisions k)
+              unless (and (same-p (signature-at pdf later number)) (led-p later number))
+                return later)))))
+
+(defun taken-out-finding (pdf number signed taker)
+  "The finding that the signature in the object NUMBER of the save SIGNED of PDF
+was taken out in the save TAKER: worth a look, or for the record for the
+usage rights signature of a form's publisher (PERMITTED-RIGHTS-P), which a
+reader's program drops on saving the form filled in."
+  (let* ((contents (pdf-get (signature-at pdf signed number) "/Contents"))
+         (signer (and (stringp contents) (signer-name (string-octets-as-read contents))))
+         (rights (permitted-rights-p pdf signed number (third (find number (signatures pdf signed) :key #'first)))))
+    (found (if rights :record :look)
+           (format nil "The ~:[document was signed~;form's usage rights were signed~] in ~a~@[ by ~a~] (object ~d), ~
+                        and the signature was taken out in ~a: ~:[it vouches for nothing the file shows now~;a ~
+                        reader's program saving the form filled in drops it so~]."
+                   rights (revision-name signed) signer number (revision-name taker) rights)
+           :rule (concatenate 'string "A signature is an object of the save it was made in, and stays in the file when "
+                                      "a later save frees it, writes over it or drops its field. A signer may clear a "
+                                      "signature to change the document and sign it again; so may anyone else, to hide "
+                                      "that it was changed after it was signed. Usage rights vouch for nothing the "
+                                      "form shows.")
+           :revision (revision-index taker) :objects (list number)
+           :evidence (object-evidence pdf signed number)
+           :steps (list (format nil "Write out ~a and read object ~d there: that is the file as it was signed."
+                                (revision-name signed) number)))))
+
+(defun taken-out-findings (pdf)
+  "A finding, worth a look, of each signature a save of PDF holds and a later one
+takes out (TAKEN-OUT-IN); one whose /ByteRange is of only zeros was never made.
+Takes time in proportion to the entries of all the saves."
+  (let ((revisions (pdf-revisions pdf)) (told '()) (out '()))
+    (loop for k from 0 below (1- (length revisions))
+          for signed = (aref revisions k)
+          do (loop for number in (sort (loop for n being the hash-keys of (revision-entries signed)
+                                             when (and (plusp n) (signature-at pdf signed n)) collect n)
+                                       #'<)
+                   for range = (pdf-array-items (pdf-get (signature-at pdf signed number) "/ByteRange"))
+                   for taker = (and (notevery #'eql range '(0 0 0 0)) (taken-out-in pdf number signed))
+                   when (and taker (not (member (cons number taker) told :test #'equal)))
+                     do (push (cons number taker) told)
+                        (push (taken-out-finding pdf number signed taker) out)))
+    (nreverse out)))
+
 (defun check-signatures (pdf)
   "Each signature: what it claims, whether its bytes cover its whole save,
 what later saves change, and objects hidden in the signed part brought into
-use later."
+use later; and the signatures a later save takes out."
   (let* ((last (last-revision pdf)) (octets (pdf-octets pdf)) (out '()))
     (dolist (signature (signatures pdf last))
       (guarding-item (out "the signature in object ~d" (first signature))
         (destructuring-bind (number dict field) signature
           (let* ((items (pdf-array-items (dref pdf last dict "/ByteRange")))
                  (range (if (= (length items) 4) (mapcar (lambda (item) (deref pdf last item)) items) items))
-                 (written (written-in pdf last number))
+                 (written (first-written-in pdf last number))
                  (read-end (and (= (length range) 4) (every #'integerp range) (+ (third range) (fourth range))))
                  (base (and read-end (signed-base pdf range)))
                  (signed-end (and read-end (+ read-end base)))
@@ -837,11 +1079,11 @@ use later."
                               (cond ((not gap-ok) "the octets it leaves out are not its own /Contents here")
                                     ((not (or covered (folded-save-end-p pdf signed-end)))
                                      "it ends where no save of the file ends"))))
-                 ;; written again whole: the range does not fit, and the file shows a program wrote it anew
                  ;; the save it was signed in still a save of its own: written in a later save, or one ending
                  ;; where its range ends
                  (stands (or covered (and signed-end (folded-save-end-p pdf signed-end))
                              (and written (plusp (revision-index written)))))
+                 ;; written again whole: the range does not fit, and the file shows a program wrote it anew
                  (signs (and misfit (multiple-value-call #'cons (rewrite-signs pdf number range base stands written))))
                  (rewritten (and (car signs) t))
                  (sign-words (append (car signs) (cdr signs)))
@@ -1059,4 +1301,4 @@ use later."
                      (setf out (append (later-save-findings pdf covered number rights permission) out))
                      ;; shadow attacks: in the signed part, unused, then used
                      (setf out (append (shadow-findings pdf covered number rights) out)))))))))
-    out))
+    (append (taken-out-findings pdf) out)))

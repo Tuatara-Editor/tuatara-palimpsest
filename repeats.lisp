@@ -477,9 +477,10 @@ WHAT."
              :rule rule
              :revision (revision-index revision) :page (first pages) :objects objects
              :tally (list (length pairs) "pair" pages)
-             :details (append (loop for p in pairs repeat *mark-pairs-listed* collect (funcall pair-words p))
-                              (and (> (length pairs) *mark-pairs-listed*)
-                                   (list (format nil "and ~:d pairs more" (- (length pairs) *mark-pairs-listed*))))
+             :details (append (capped-lines (loop for p in pairs
+                                                  repeat *mark-pairs-listed*
+                                                  collect (funcall pair-words p))
+                                            *mark-pairs-listed* (length pairs))
                               (and (plusp left) (list (marks-untried-words left what))))
              :evidence (pictures-evidence pdf revision (subseq objects 0 (min 6 (length objects))))
              :method :picture-pasted :kind kind))))
@@ -522,8 +523,7 @@ unlike that one's (MARKS-NOT-SHOWN-BEFORE)."
         unless (or (and (scan-picture-twin scan) (null (scan-picture-near scan)))
                    (scan-picture-drawn scan) (scan-picture-rendered scan)
                    (not (listp (scan-picture-marks scan)))
-                   (some (lambda (n) (member "/JBIG2Decode" (picture-filters pdf revision n) :test #'equal))
-                         (mark-objects (scan-picture-mark scan))))
+                   (some (lambda (n) (picture-jbig2-p pdf revision n)) (mark-objects (scan-picture-mark scan))))
           append (scan-picture-marks scan)))
 
 (defun check-repeats (pdf revision)

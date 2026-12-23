@@ -74,7 +74,8 @@ scanned picture (SCAN-MARKS); NIL when one does."
     (and (null (scan-marks pdf last)) "no scanned pages")))
 
 (defun text-layer-reason (pdf last)
-  "\"no text layer\" when no page of LAST, PDF's last revision, names a font; NIL when one does."
+  "\"no text layer\" when no page of LAST, PDF's last revision, names a font,
+itself or in a form it draws; NIL when one does."
   (and (notany (lambda (page) (page-font-entries pdf last page)) (pages-of pdf last)) "no text layer"))
 
 (defun pictures-reason (pdf last)
@@ -399,16 +400,16 @@ honestly, so this is worth a look at most."
   (check-text-layer pdf last))
 
 (define-check :jpeg-grid "Pieces off the JPEG grid"
-  "A JPEG stores a picture in blocks of 8 by 8 pixels on a grid. A piece
-cut from one picture, saved as a JPEG of its own and laid into another
-keeps its own blocks, off the page's grid; a piece laid in after the
-page was saved lacks the blocks the rest carries. The check measures
-each region's blocks against the page's grid. A region is strong only
-when another sign agrees on it, since honest software that lays a logo
-or a stamp on a scan leaves the same; one lacking the page's blocks that
-no other sign meets is for the record. A word turned as a stamp is, or
-in a stamp's other ink, is no such sign: a stamp laid by software
-explains its sharp edges, its turn and the blocks alike."
+  "A JPEG stores a picture in blocks of 8 by 8 pixels on a grid. A piece cut
+from one picture, saved as a JPEG of its own and laid into another keeps
+its own blocks, off the page's grid; a piece laid in after the page was
+saved lacks the blocks the rest carries. The check measures each region's
+blocks against the page's grid. A region is strong only when a character
+within it is a copy of another outside it, the same pixel for pixel, since
+honest software that lays a logo, a stamp or a date on a scan leaves the
+same blocks. A word in the region that looks and sits unlike the page is
+no such sign: a date laid by software is sharper than the page and lies a
+little off its line for the same one cause."
   (:unless (scanned-reason pdf last))
   (check-scan-pieces pdf last))
 
@@ -556,8 +557,10 @@ and not its maker's: the check names such pages."
 (define-check :actions "Actions and embedded files"
   "A PDF can carry JavaScript, actions run on opening, programs to launch,
 addresses to visit and files kept inside it. None of these is run here;
-they are named. They can change what a reader sees or hide a document
-inside the document. Many honest forms carry scripts and links."
+they are named, with the address, the file or the beginning of the script.
+They can change what a reader sees or hide a document inside the document.
+They are found wherever they are written, as an object of their own or
+inside an annotation. Many honest forms carry scripts and links."
   (:on (:pdf))
   (check-actions pdf last))
 

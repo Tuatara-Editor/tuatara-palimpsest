@@ -24,10 +24,14 @@ shadings are."
         ((> count 1) (format nil "~d ~a shapes" count (colour-words colour)))
         (t (format nil "a ~a shape" (colour-words colour)))))
 
-(defun white-p* (colour)
+(defun nearly-white-p (colour)
   "True when COLOUR is white, or nearly: red, green and blue each 0.95 or
 more, so that a white written as 0.98 by a program that rounds is white."
   (and colour (every (lambda (c) (>= c 0.95)) colour)))
+
+(defun nearly-black-p (colour)
+  "True when COLOUR is black, or nearly: red, green and blue each 0.05 or less."
+  (and colour (every (lambda (c) (<= c 0.05)) colour)))
 
 (defun centre-inside-p (mark box-mark &optional (slack 0.5))
   "True when the middle of MARK lies within BOX-MARK's box, give or take
@@ -121,7 +125,7 @@ the line, among at least twice as many characters set the usual way is told
 apart; a run set unlike the rest by a few hundredths is not, nor a
 superscript (a size under 70 % of the line's)."
   (let* ((shown (remove-if
-                  (lambda (m) (or (invisible-text-p m) (null (mark-font m)) (white-p* (mark-colour m))))
+                  (lambda (m) (or (invisible-text-p m) (null (mark-font m)) (nearly-white-p (mark-colour m))))
                   line))
          (family (line-usual shown (lambda (m) (font-family (mark-font m)))))
          (same (remove-if-not (lambda (m) (equal (font-family (mark-font m)) family)) shown))
@@ -164,33 +168,39 @@ their own edges, and are not set beside each other."
     (flet ((size-of (line) (median-of (mapcar #'mark-size line)))
            (alike (a b) (and (plusp a) (plusp b) (<= (/ (abs (- a b)) (max a b)) 0.1))))
       (flet ((edges (side edge-of usable-p)
-               (let* ((usable (remove-if-not (lambda (line) (and (funcall usable-p line)
-                                                                  (>=
-                                                                    (count-if #'alphanumericp
-                                                                              (format nil "~{~a~}"
-                                                                                      (mapcar #'mark-text line)))
-                                                                    3)))
-                                             lines))
-                      (shared '()))
-                 ;; the edges three or more lines of a size share, to a hundredth: each (EDGE SIZE COUNT)
-                 (dolist (line usable)
-                   (let* ((edge (funcall edge-of line)) (size (size-of line))
-                          (entry (find-if
-                                   (lambda (e) (and (<= (abs (- (first e) edge)) 0.01) (alike (second e) size)))
-                                   shared)))
-                     (if entry (incf (third entry)) (push (list edge size 1) shared))))
-                 (setf shared (remove-if (lambda (e) (< (third e) 3)) shared))
-                 (dolist (line usable)
-                   (let* ((edge (funcall edge-of line)) (size (size-of line))
-                          (near (find-if
-                                  (lambda (e)
-                                    (and (alike (second e) size) (< *baseline-least* (abs (- (first e) edge)) 3)))
-                                  shared)))
-                     (when (and near
-                                (not (find-if
-                                       (lambda (e) (and (alike (second e) size) (<= (abs (- (first e) edge)) 0.01)))
-                                       shared)))
-                       (push (list side line edge (first near) (third near)) out)))))))
+               ;; the edges lines of a size share, to a hundredth, each (EDGE SIZE COUNT), filed by their edge in
+               ;; hundredths while they are counted, then, those of three lines or more, by their edge in points
+               (let ((usable (loop for line in lines
+                                   when (and (funcall usable-p line)
+                                             (>= (reduce #'+ line :key (lambda (m)
+                                                                         (count-if #'alphanumericp (mark-text m))))
+                                                 3))
+                                     collect (list line (funcall edge-of line) (size-of line))))
+                     (counted (make-hash-table)) (shared (make-hash-table)))
+                 (flet ((entry-near (table at reach test)
+                          (loop for k from (- at reach) to (+ at reach)
+                                  thereis (find-if test (gethash k table)))))
+                   (loop for (nil edge size) in usable for k from 0
+                         do (when (zerop (mod k 1024)) (job-check-stop))
+                            (let* ((at (round edge 0.01))
+                                   (entry (entry-near counted at 1
+                                                      (lambda (e) (and (<= (abs (- (first e) edge)) 0.01)
+                                                                       (alike (second e) size))))))
+                              (if entry (incf (third entry)) (push (list edge size 1) (gethash at counted)))))
+                   (loop for entries being the hash-values of counted
+                         do (dolist (e entries)
+                              (when (>= (third e) 3) (push e (gethash (round (first e)) shared)))))
+                   (loop for (line edge size) in usable for k from 0
+                         do (when (zerop (mod k 1024)) (job-check-stop))
+                            (let ((near (entry-near shared (round edge) 4
+                                                    (lambda (e)
+                                                      (and (alike (second e) size)
+                                                           (< *baseline-least* (abs (- (first e) edge)) 3))))))
+                              (when (and near
+                                         (not (entry-near shared (round edge) 1
+                                                          (lambda (e) (and (alike (second e) size)
+                                                                           (<= (abs (- (first e) edge)) 0.01))))))
+                                (push (list side line edge (first near) (third near)) out))))))))
         (edges :left (lambda (line) (mark-x0 (first line))) (constantly t))
         (edges :right (lambda (line) (mark-x1 (car (last line))))
                (lambda (line)
@@ -203,8 +213,11 @@ their own edges, and are not set beside each other."
   "What the checks of one page's content read and what they find: the PDF
 and REVISION, the PAGE, the MARKS it draws and the TEXTS among them, its
 NUMBER counting from 1, the picture SCAN covering most of it or NIL, and
-the FINDINGS so far, the latest first."
-  pdf revision page marks texts number scan (findings '()))
+the FINDINGS so far, the latest first, the STROKES, the outlines it draws
+and does not fill (PAGE-MARKS), its DRAWINGS, the DRAWN-PARTS for each
+resolution it was asked for at (PAGE-DRAWN), and NEAR, a function giving the
+texts those drawings leave out (TEXTS-NEAR)."
+  pdf revision page marks texts number scan (findings '()) (strokes #()) (drawings '()) (near (constantly '())))
 
 (defun page-found (check strength words rule marks-shown &rest keys)
   "Add to CHECK a finding of STRENGTH saying WORDS by RULE, of the marks
@@ -215,9 +228,7 @@ first, the objects drawing them. KEYS go to FOUND."
                  :evidence (loop for m in marks-shown
                                  repeat 4
                                  append (mark-evidence pdf revision m (mark-words page m)))
-                 :steps (loop for m in marks-shown
-                              repeat 1
-                              append (nth-value 1 (mark-evidence pdf revision m)))
+                 :steps (and marks-shown (nth-value 1 (mark-evidence pdf revision (first marks-shown))))
                  :objects (remove-duplicates (remove nil (mapcar #'mark-source marks-shown)))
                  keys)
           (page-check-findings check))))
@@ -227,36 +238,563 @@ first, the objects drawing them. KEYS go to FOUND."
 characters on one line."
   (shorten-string (format nil "~{~a~^ ~}" (mapcar #'mark-text marks)) length :one-line t))
 
-(defun cover-cause (check shapes runs within parts framed counts orders angle size)
+(define-package-setting *palimpsest-draw-seconds* 120
+  "The most seconds palimpsest draws a page, to see whether ink frames a
+white shape laid over text. A page not drawn by then is left: its white
+shapes that may be a drawing's are worth a look, the finding saying it was
+not drawn in time, and the rest of the file is examined as ever. The parts
+of a page round white shapes about to be called strong signs, drawn again
+closer, have as long again together.
+- a number of seconds; 120, two minutes, by default."
+  :values (integer 1 *))
+
+(define-package-setting *palimpsest-slow-page-seconds* 30
+  "How many seconds palimpsest draws a page before it tells you the page is
+slow (\\[view-notifications]), naming the file and page and how to skip
+it (\\[palimpsest-skip-slow-page]). The drawing goes on meanwhile, up to
+*PALIMPSEST-DRAW-SECONDS*.
+- a number of seconds; 30 by default."
+  :values (integer 0 *))
+
+(defparameter *drawn-margin* 6
+  "How many points round a white shape over text DRAWN-RING-CAUSE looks for ink
+ringing it, and the farthest from it that something else of the same
+drawing may lie for the shape to be judged so.")
+
+(defparameter *ink-least* 40
+  "How far below white, 255, the darkest of a drawn pixel's red, green and
+blue must be for the pixel to be ink of a light colour (SEEN-INK): a 50%
+grey, a yellow and a light blue are, a grey of 0.94 is not.")
+
+(defparameter *light-ink-least-width* 0.75
+  "The least width, in points, of ink only light (lighter than
+*SEEN-LIGHTNESS-MOST* but *INK-LEAST* below white) that a reader sees as
+part of a drawing: a light blue disc is, a light grey line is not.")
+
+(defparameter *ink-gap-most* 1
+  "The widest gap, in points, between pieces of ink that INK-RINGS-P closes,
+as the eye does in a dotted ring; a wider opening lets the white through.")
+
+(defparameter *edge-near* 11/2
+  "How far out from a white shape's edge, in points, ink may lie and line the
+edge there (EDGE-INKED): a frame or a seal's ring may be drawn a little way out
+from its white. A frame five points out is within it wherever it falls on the
+pixels.")
+
+(defparameter *edge-along* 2
+  "How far along a white shape's edge, in points, ink lines it to either side
+of where the ink lies (SIDE-REACHES), as a dot of a dotted frame does.")
+
+(defparameter *line-near* 2
+  "How far below a white shape, in points, the line to write on of a form
+field's box may lie (DRAWN-RING-CAUSE).")
+
+(defparameter *figure-depth* 5/2
+  "How far in from a white shape's edge, in points, ink must run for it to be
+drawn on the shape, as new figures are, and no part of its frame; on a small
+shape a quarter of its lesser side is enough (FRAME-INK).")
+
+(defparameter *edge-inked-least* 1/2
+  "The least share of each side of a white shape that ink must line for it to
+frame the white (EDGE-INKED), as a dotted ring or a seal's ring broken by a
+label does.")
+
+(defparameter *edge-gap-most* 1/4
+  "The longest stretch of a white shape's edge, as a share of all of it,
+that ink may leave bare for it to frame the white (EDGE-INKED): a line under
+the white alone leaves three sides bare and frames nothing.")
+
+(defparameter *corner-ink* 1
+  "How far in from a corner of a white shape, in points, ink may reach beside a
+side of it that is bare elsewhere and line none of that side (SIDE-REACHES): a
+rule above or below the white that touches it, or that it overlaps a little, is
+not ink at its ends.")
+
+(defun inside-outline-p (shape x y)
+  "True when the point X Y lies within the outline the filled SHAPE fills
+\(OUTLINE-OF), or within its box when it has none."
+  (let ((outline (mark-outline shape)))
+    (if outline
+        (loop for (x0 x1) on (outline-spans outline y) by #'cddr
+                thereis (<= x0 x x1))
+        (inside-box-p (list (mark-x0 shape) (mark-y0 shape) (mark-x1 shape) (mark-y1 shape)) x y 0))))
+
+(defun drawing-candidate-p (check shape runs)
+  "True when SHAPE, a white shape over RUNS, may be the white of a drawing:
+something else the same stream or form draws after RUNS, not white and seen
+\(a filled shape, an outline, a picture or text), lies within
+*DRAWN-MARGIN* points of it. Only such shapes are drawn (DRAWN-RING-CAUSE)."
+  (let ((first (reduce #'min runs :key #'mark-order)) (source (mark-source shape)) (margin *drawn-margin*))
+    (flet ((near-p (m)
+             (and (not (eq m shape)) (> (mark-order m) first) (eql (mark-source m) source) (not (mark-hidden m))
+                  (if (eq (mark-kind m) :image)
+                      t
+                      (and (mark-colour m) (not (nearly-white-p (mark-colour m)))
+                           (not (and (eq (mark-kind m) :text) (invisible-text-p m)))))
+                  (< (- (mark-x0 shape) margin) (mark-x1 m)) (< (mark-x0 m) (+ (mark-x1 shape) margin))
+                  (< (- (mark-y0 shape) margin) (mark-y1 m)) (< (mark-y0 m) (+ (mark-y1 shape) margin)))))
+      (or (some #'near-p (page-check-marks check)) (some #'near-p (page-check-strokes check))))))
+
+(defstruct (drawn-parts (:constructor make-drawn-parts (resolution)) (:copier nil) (:predicate nil))
+  "What is drawn of a page at RESOLUTION, in pixels an inch (PAGE-DRAWN): its
+PARTS, the one used last first, each a cons of the area it shows, (X0 Y0 X1
+Y1) on the page, and its DRAWN-PAGE; the time SPENT drawing them, in internal
+time units; and once a part could not be drawn, in words why it was REFUSED."
+  resolution (parts '()) (spent 0) refused)
+
+(defparameter *page-parts-kept-most* 4
+  "The most pictures of parts of a page kept at one resolution (PAGE-DRAWN),
+each of *PAGE-DRAWN-PIXELS-MOST* pixels, 27 MB, at most.")
+
+(defun part-box (box page-box resolution)
+  "The area, (X0 Y0 X1 Y1), of a page whose box is PAGE-BOX to draw at
+RESOLUTION for BOX, an area within it: all of the page when that keeps within
+*PAGE-DRAWN-PIXELS-MOST* pixels, else as much round BOX as does, the page's
+whole width first, so that other areas near it need no drawing of their own;
+BOX itself when it is larger than that."
+  (destructuring-bind (left low right high) page-box
+    (let ((wide (- right left)) (tall (- high low))
+          ;; a little under the most, as a picture's edges are rounded out to whole pixels
+          (most (* 95/100 *page-drawn-pixels-most* (expt (/ 72 resolution) 2))))
+      (if (<= (* wide tall (expt (/ resolution 72) 2)) *page-drawn-pixels-most*)
+          page-box
+          (destructuring-bind (x0 y0 x1 y1) box
+            (let* ((across (min wide (/ most (max 1 (- y1 y0))))) (down (min tall (/ most (max 1 across))))
+                   (x (max left (min (- (/ (+ x0 x1) 2) (/ across 2)) (- right across))))
+                   (y (max low (min (- (/ (+ y0 y1) 2) (/ down 2)) (- high down)))))
+              (list (min x x0) (min y y0) (max (+ x across) x1) (max (+ y down) y1))))))))
+
+(defun page-drawn (check box resolution)
+  "CHECK's page as drawn at RESOLUTION (DRAWN-PAGE), the text near its white
+shapes left out (TEXTS-NEAR), where BOX, (X0 Y0 X1 Y1) on it, lies: the whole
+page, drawn once on first asking when it fits within *PAGE-DRAWN-PIXELS-MOST*
+pixels, else a part of it round BOX (PART-BOX), the last *PAGE-PARTS-KEPT-MOST*
+of them kept for the areas asked for next. A DRAWN-PAGE, or NIL and in words why
+the page could not be drawn; once a part could not, no other is tried. All the
+parts drawn at one resolution take *PALIMPSEST-DRAW-SECONDS* together at most."
+  (let* ((page (page-check-page check)) (page-box (page-media page))
+         (drawing (or (find resolution (page-check-drawings check) :key #'drawn-parts-resolution)
+                      (first (push (make-drawn-parts resolution) (page-check-drawings check)))))
+         ;; what of BOX lies on the page
+         (box (destructuring-bind (left low right high) page-box
+                (flet ((within (least value most) (max least (min value most))))
+                  (list (within left (first box) right) (within low (second box) high)
+                        (within left (third box) right) (within low (fourth box) high)))))
+         (kept (find-if (lambda (part) (box-within-p box (car part))) (drawn-parts-parts drawing))))
+    (flet ((keep (part)
+             (let ((others (remove part (drawn-parts-parts drawing) :test #'eq)))
+               (setf (drawn-parts-parts drawing)
+                     (cons part (subseq others 0 (min (length others) (1- *page-parts-kept-most*))))))
+             (cdr part)))
+      (cond (kept (keep kept))
+            ((drawn-parts-refused drawing) (values nil (drawn-parts-refused drawing)))
+            (t (let* ((area (part-box box page-box resolution))
+                      (began (get-internal-real-time))
+                      (left (- *palimpsest-draw-seconds*
+                               (floor (drawn-parts-spent drawing) internal-time-units-per-second))))
+                 (multiple-value-bind (drawn why)
+                     (if (plusp left)
+                         (drawn-page (page-check-pdf check) (page-check-revision check) page
+                                     :resolution resolution :box (and (not (equal area page-box)) area) :seconds left
+                                     :without (funcall (page-check-near check)))
+                         (values nil (format nil "its parts were not all drawn within ~a"
+                                             (duration-words *palimpsest-draw-seconds*))))
+                   (incf (drawn-parts-spent drawing) (- (get-internal-real-time) began))
+                   (cond (drawn (keep (cons area drawn)))
+                         (t (setf (drawn-parts-refused drawing) why)
+                            (values nil why))))))))))
+
+(defun box-within-p (inner outer)
+  "True when the box INNER, (X0 Y0 X1 Y1), lies within the box OUTER."
+  (and (<= (first outer) (first inner)) (<= (second outer) (second inner))
+       (<= (third inner) (third outer)) (<= (fourth inner) (fourth outer))))
+
+(defun bits-window (bits wide high from to across all)
+  "A new bit array of WIDE by HIGH pixels by rows, as BITS is, each pixel 1
+when the pixels of BITS from FROM to TO pixels from it, ACROSS or else down,
+are all 1 (ALL) or any is; a pixel past the edge counts as 0. Takes time in
+proportion to the pixels, however many lie between FROM and TO."
+  (declare (type simple-bit-vector bits) (type (signed-byte 32) wide high from to))
+  (let ((out (make-array (* wide high) :element-type 'bit :initial-element 0))
+        (least (if all (1+ (- to from)) 1))
+        (long (if across wide high)) (next (if across 1 wide)) (apart (if across wide 1)))
+    (declare (type (signed-byte 32) least long next apart))
+    (dotimes (line (if across high wide) out)
+      (let ((start (* line apart)) (count 0))
+        (declare (type fixnum start) (type (signed-byte 32) count))
+        (flet ((bit-at (place)
+                 (declare (type (signed-byte 33) place))
+                 (if (< -1 place long) (sbit bits (+ start (the fixnum (* place next)))) 0)))
+          (declare (inline bit-at))
+          ;; COUNT holds the 1s of the window as it slides along the line
+          (loop for place from from below to do (incf count (bit-at place)))
+          (dotimes (place long)
+            (incf count (bit-at (+ place to)))
+            (when (>= count least) (setf (sbit out (+ start (the fixnum (* place next)))) 1))
+            (decf count (bit-at (+ place from)))))))))
+
+(defun bits-opened (bits wide high size)
+  "BITS, WIDE by HIGH pixels, with only the 1s that lie in some square of
+SIZE by SIZE pixels all 1: what is narrower than SIZE is gone."
+  (if (<= size 1)
+      bits
+      (let ((shrunk (bits-window (bits-window bits wide high 0 (1- size) t t) wide high 0 (1- size) nil t)))
+        (bits-window (bits-window shrunk wide high (- 1 size) 0 t nil) wide high (- 1 size) 0 nil nil))))
+
+(defun seen-ink (drawn left top wide high)
+  "The pixels of DRAWN, a DRAWN-PAGE, WIDE by HIGH from LEFT across and TOP
+down, that a reader sees as ink, as a bit array by rows: dark ones, no lighter
+than *SEEN-LIGHTNESS-MOST*, in a stroke at least *OUTLINE-LEAST-WIDTH* wide,
+and light ones, *INK-LEAST* below white, in one at least
+*LIGHT-INK-LEAST-WIDTH* wide; at eight pixels a point a line from a quarter of
+a point wide is one, wherever it falls on the pixels. A hairline, a line of
+dots a tenth of a point across or a thin light grey line is no ink."
+  (let* ((pixels (drawn-page-pixels drawn)) (start (drawn-page-start drawn)) (width (drawn-page-width drawn))
+         (scale (drawn-page-scale drawn))
+         (darkest (expt (/ (+ *seen-lightness-most* 16) 116) 3))
+         (linear (let ((table (make-array 256 :element-type 'single-float)))
+                   (dotimes (k 256 table)
+                     (let ((c (/ k 255.0)))
+                       (setf (aref table k) (if (<= c 0.04045) (/ c 12.92) (expt (/ (+ c 0.055) 1.055) 2.4)))))))
+         (dark (make-array (* wide high) :element-type 'bit :initial-element 0))
+         (light (make-array (* wide high) :element-type 'bit :initial-element 0)))
+    (declare (type (simple-array (unsigned-byte 8) (*)) pixels) (type fixnum start width wide high))
+    (dotimes (row high)
+      (dotimes (column wide)
+        (let* ((at (+ start (* 3 (+ column left (* width (+ row top))))))
+               (r (aref pixels at)) (g (aref pixels (+ at 1))) (b (aref pixels (+ at 2))) (k (+ column (* wide row))))
+          (when (<= (+ (* 0.2126 (aref linear r)) (* 0.7152 (aref linear g)) (* 0.0722 (aref linear b))) darkest)
+            (setf (sbit dark k) 1))
+          (when (>= (- 255 (min r g b)) *ink-least*)
+            (setf (sbit light k) 1)))))
+    (bit-ior (bits-opened dark wide high
+                          ;; drawn finely, a line a little wider than so many pixels may fill no more
+                          (let ((least (* *outline-least-width* scale)))
+                            (min (ceiling least) (max 2 (floor least)))))
+             (bits-opened light wide high (ceiling (* *light-ink-least-width* scale))))))
+
+(defstruct (drawn-area (:constructor make-drawn-area (drawn left top wide high ink))
+                       (:copier nil) (:predicate nil))
+  "The area round a white shape on its page as DRAWN (a DRAWN-PAGE): WIDE by
+HIGH pixels from LEFT across and TOP down in it, the INK a reader sees there,
+a bit array by rows (SEEN-INK)."
+  drawn left top wide high ink)
+
+(defun shape-area (check shape resolution)
+  "The DRAWN-AREA round SHAPE, its box and *DRAWN-MARGIN* points round it, as
+the page of CHECK is drawn at RESOLUTION (PAGE-DRAWN). NIL when it lies off the
+page as drawn; :UNDRAWN and in words why, when the page could not be drawn."
+  (let ((box (list (- (mark-x0 shape) *drawn-margin*) (- (mark-y0 shape) *drawn-margin*)
+                   (+ (mark-x1 shape) *drawn-margin*) (+ (mark-y1 shape) *drawn-margin*))))
+    (multiple-value-bind (drawn why) (page-drawn check box resolution)
+      (if (null drawn)
+          (values :undrawn why)
+          (destructuring-bind (left top right bottom) (box-pixels drawn box)
+            (setf left (max 0 left) top (max 0 top)
+                  right (min (1- (drawn-page-width drawn)) right) bottom (min (1- (drawn-page-height drawn)) bottom))
+            (and (<= left right) (<= top bottom)
+                 (let ((wide (1+ (- right left))) (high (1+ (- bottom top))))
+                   (make-drawn-area drawn left top wide high (seen-ink drawn left top wide high)))))))))
+
+(defun area-bit (area bits x y)
+  "The bit of BITS, by rows over AREA (a DRAWN-AREA), at the pixel the point
+X Y on the page lies in; 0 outside the area."
+  (let ((cell (drawn-cell (drawn-area-drawn area) x y)) (wide (drawn-area-wide area)))
+    (if (and cell (<= 0 (- (car cell) (drawn-area-left area)) (1- wide))
+             (<= 0 (- (cdr cell) (drawn-area-top area)) (1- (drawn-area-high area))))
+        (sbit bits (+ (- (car cell) (drawn-area-left area)) (* wide (- (cdr cell) (drawn-area-top area)))))
+        0)))
+
+(defun box-pixels (drawn box)
+  "The pixels of DRAWN, a DRAWN-PAGE, that BOX, (X0 Y0 X1 Y1) on its page,
+covers, as (LEFT TOP RIGHT BOTTOM), each the first or last column or row
+within it; they may lie outside what was drawn."
+  (destructuring-bind (x0 y0 x1 y1) box
+    (loop for (x y) in (list (list x0 y0) (list x1 y0) (list x0 y1) (list x1 y1))
+          for (right low) = (multiple-value-list (shown-place (drawn-page-page drawn) x y))
+          for column = (- (floor (* right (drawn-page-across drawn))) (drawn-page-left drawn))
+          for row = (- (floor (* low (drawn-page-down drawn))) (drawn-page-top drawn))
+          minimize column into left
+          minimize row into top
+          maximize column into most
+          maximize row into bottom
+          finally (return (list left top most bottom)))))
+
+(defun boxes-bits (area boxes)
+  "A bit array by rows over AREA, a DRAWN-AREA, 1 at the pixels within any of
+BOXES, each (X0 Y0 X1 Y1) on its page."
+  (let* ((wide (drawn-area-wide area)) (high (drawn-area-high area))
+         (bits (make-array (* wide high) :element-type 'bit :initial-element 0)))
+    (dolist (box boxes bits)
+      (destructuring-bind (left top right bottom) (box-pixels (drawn-area-drawn area) box)
+        (loop for row from (max 0 (- top (drawn-area-top area))) to (min (1- high) (- bottom (drawn-area-top area)))
+              do (loop for column from (max 0 (- left (drawn-area-left area)))
+                         to (min (1- wide) (- right (drawn-area-left area)))
+                       do (setf (sbit bits (+ column (* wide row))) 1)))))))
+
+(defun outlines-bits (area shapes)
+  "A bit array by rows over AREA, a DRAWN-AREA, 1 at the pixels within the
+outlines of SHAPES. Takes time in proportion to the pixels, and for each row of
+them the points of the outlines."
+  (let ((step (/ 1 (drawn-page-scale (drawn-area-drawn area)))))
+    (boxes-bits area
+                (loop for s in shapes
+                      if (mark-outline s)
+                        nconc (loop for y from (+ (mark-y0 s) (/ step 2)) below (mark-y1 s) by step
+                                    nconc (loop for (x0 x1) on (outline-spans (mark-outline s) y) by #'cddr
+                                                collect (list x0 y x1 y)))
+                      else collect (mark-box s)))))
+
+(defun bits-reached (bits from wide high &key within)
+  "The 1s of BITS, WIDE by HIGH pixels by rows, that lie at a 1 of FROM or are
+reached from one through 1s of BITS beside one another, as a bit array; with
+WITHIN, NIL as soon as one at the edge is reached. Takes time in proportion to
+the pixels."
+  (declare (type simple-bit-vector bits from) (type fixnum wide high))
+  (let ((seen (bit-and bits from)) (waiting (make-array 64 :adjustable t :fill-pointer 0)))
+    (loop for k = (position 1 seen) then (position 1 seen :start (1+ k))
+          while k do (vector-push-extend k waiting))
+    (loop while (plusp (fill-pointer waiting))
+          do (let ((k (vector-pop waiting)))
+               (declare (type fixnum k))
+               (multiple-value-bind (row column) (floor k wide)
+                 (flet ((look (next)
+                          (when (and (= 1 (sbit bits next)) (zerop (sbit seen next)))
+                            (setf (sbit seen next) 1)
+                            (vector-push-extend next waiting))))
+                   (when (and within (or (= column 0) (= row 0) (= column (1- wide)) (= row (1- high))))
+                     (return-from bits-reached nil))
+                   (when (plusp column) (look (1- k)))
+                   (when (< column (1- wide)) (look (1+ k)))
+                   (when (plusp row) (look (- k wide)))
+                   (when (< row (1- high)) (look (+ k wide)))))))
+    seen))
+
+(defun lesser-side (shape)
+  "The lesser of how wide and how high the box of SHAPE, a mark, is, in points."
+  (min (- (mark-x1 shape) (mark-x0 shape)) (- (mark-y1 shape) (mark-y0 shape))))
+
+(defun frame-ink (area shapes)
+  "The ink of AREA, a DRAWN-AREA, that may frame SHAPES, white shapes: all but
+what runs on into them, further than *FIGURE-DEPTH* points from their edge, or a
+quarter of the lesser side of the least of them when that is less, as new
+figures drawn as shapes on a white do. Of a line that goes in from a frame, what
+lies on the shapes is left out, not the frame round them. Takes time in
+proportion to the pixels of AREA."
+  (let* ((wide (drawn-area-wide area)) (high (drawn-area-high area)) (ink (drawn-area-ink area))
+         (white (outlines-bits area shapes)) (on (bit-and ink white))
+         (least (reduce #'min shapes :key #'lesser-side))
+         (deep (max 1 (floor (* (min *figure-depth* (/ least 4)) (drawn-page-scale (drawn-area-drawn area)))))))
+    (if (find 1 on)
+        (let ((inner (bits-window (bits-window white wide high (- deep) deep t t) wide high (- deep) deep nil t)))
+          (bit-andc2 ink (bits-reached on inner wide high)))
+        ink)))
+
+(defun side-reaches (area box ink near)
+  "Where INK of AREA, a DRAWN-AREA, lies within NEAR points of the sides of
+white shapes filling BOX, (X0 Y0 X1 Y1) on its page, and along them within
+*EDGE-ALONG* points, or a sixth of the side when that is less, as a list of four
+bit arrays over AREA: of ink above BOX, below it, to its right and to its left,
+so that ink at one side of a small white lines no other. Ink beyond the corners
+of BOX lines none of its sides, as a rule above runs on past the white and a
+frame's side runs beside it; nor does ink at the ends of a side alone, within
+*CORNER-INK* points of its corners, with none beside the rest of it."
+  (destructuring-bind (left low right high) box
+    (let* ((wide (drawn-area-wide area)) (tall (drawn-area-high area))
+           (scale (drawn-page-scale (drawn-area-drawn area)))
+           (away (max 1 (round (* near scale))))
+           (along-x (max 1 (round (* (min *edge-along* (/ (- right left) 6)) scale))))
+           (along-y (max 1 (round (* (min *edge-along* (/ (- high low) 6)) scale))))
+           (out (* 2 *drawn-margin*)) (in *corner-ink*)
+           (middle-x (/ (+ left right) 2)) (middle-y (/ (+ low high) 2)))
+      (flet ((beside (across down grow-x grow-y x0 y0 x1 y1)
+               ;; the ink in the area beside one side, when some lies away from its ends, ACROSS and DOWN how much
+               ;; of it they are, grown by GROW-X and GROW-Y pixels
+               (let ((bits (bit-and ink (boxes-bits area (list (list x0 y0 x1 y1)))))
+                     (within (boxes-bits area (list (list (+ x0 across) (+ y0 down) (- x1 across) (- y1 down))))))
+                 (if (find 1 (bit-and bits within))
+                     (bits-window (bits-window bits wide tall (- grow-x) grow-x t nil)
+                                  wide tall (- grow-y) grow-y nil nil)
+                     (bit-xor bits bits)))))
+        (list (beside in 0 along-x away left middle-y right (+ high out))
+              (beside in 0 along-x away left (- low out) right middle-y)
+              (beside 0 in away along-y middle-x low (+ right out) high)
+              (beside 0 in away along-y (- left out) low middle-x high))))))
+
+(defun edge-inked (shapes areas &optional (near *edge-near*))
+  "True when ink frames SHAPES, white shapes taken together, each drawn in its
+DRAWN-AREA of AREAS, the page drawn without the text near them (PAGE-DRAWN):
+when ink lines every side of them. Their edge, the edges of each where no other
+covers it and it lies on the page, is walked a pixel at a time; a point is inked
+when ink lies within NEAR points of it beside the shapes, not past their
+corners (SIDE-REACHES), what is drawn on the shapes left out (FRAME-INK). Ink
+must line *EDGE-INKED-LEAST* of each of the four sides, the edge running across,
+above and below the middle of the shapes, and running up and down, right and
+left of it (an edge at 45 degrees goes by where it lies); and of the whole edge
+no stretch longer than *EDGE-GAP-MOST* of it may be bare. So ink on one, two or
+three sides, rules above and below a white or a line under it, is no frame. A
+side of less than two points, as at the point of a triangle, is not asked. A
+second value lists the share of each side that ink lines, above, below, right
+and left."
+  (let* ((least-side (* 2 (drawn-page-scale (drawn-area-drawn (first areas)))))
+         (left (reduce #'min shapes :key #'mark-x0)) (right (reduce #'max shapes :key #'mark-x1))
+         (low (reduce #'min shapes :key #'mark-y0)) (high (reduce #'max shapes :key #'mark-y1))
+         (middle-x (/ (+ left right) 2)) (middle-y (/ (+ low high) 2))
+         (half-wide (max 1/100 (/ (- right left) 2))) (half-high (max 1/100 (/ (- high low) 2)))
+         (side-all (make-array 4 :initial-element 0)) (side-inked (make-array 4 :initial-element 0))
+         (longest 0) (run 0) (opening nil))
+    (flet ((visit (side inked)
+             (incf (aref side-all side))
+             (cond (inked (incf (aref side-inked side))
+                          (unless opening (setf opening run))
+                          (setf longest (max longest run) run 0))
+                   (t (incf run))))
+           (side-at (x y along)
+             ;; 0 above, 1 below, 2 right, 3 left: by the way the edge runs there, or for one at 45 degrees by
+             ;; where it lies
+             (if (or (plusp along)
+                     (and (zerop along) (>= (abs (/ (- y middle-y) half-high)) (abs (/ (- x middle-x) half-wide)))))
+                 (if (> y middle-y) 0 1)
+                 (if (> x middle-x) 2 3))))
+      (loop for shape in shapes
+            for area in areas
+            for reaches = (side-reaches area (list left low right high) (frame-ink area shapes)
+                                                         near)
+            for step = (/ 1 (drawn-page-scale (drawn-area-drawn area)))
+            for apart = (remove shape shapes)
+            do (dolist (sub (if (mark-outline shape)
+                                (rest (mark-outline shape))
+                                (list (vector (mark-x0 shape) (mark-y0 shape) (mark-x1 shape) (mark-y0 shape)
+                                              (mark-x1 shape) (mark-y1 shape) (mark-x0 shape) (mark-y1 shape)))))
+                 (loop with n = (length sub)
+                       for k from 0 below n by 2
+                       for j = (if (>= (+ k 2) n) 0 (+ k 2))
+                       do (let* ((x0 (aref sub k)) (y0 (aref sub (1+ k))) (wide (- (aref sub j) x0))
+                                 (high (- (aref sub (1+ j)) y0))
+                                 (count (max 1 (ceiling (sqrt (+ (expt wide 2) (expt high 2))) step))))
+                            (dotimes (i count)
+                              (let* ((x (+ x0 (* wide (/ (+ i 1/2) count)))) (y (+ y0 (* high (/ (+ i 1/2) count))))
+                                     (side (side-at x y (- (abs wide) (abs high)))))
+                                (when (and (drawn-cell (drawn-area-drawn area) x y)
+                                           (notany (lambda (other) (inside-outline-p other x y)) apart))
+                                  (visit side (= 1 (area-bit area (nth side reaches) x y))))))))
+                 ;; the bare stretch at the end of a closed edge goes on into the one it began with
+                 (setf longest (max longest (+ run (or opening 0))) run 0 opening nil))))
+    (values (and (<= longest (* *edge-gap-most* (reduce #'+ side-all)))
+                 (some #'plusp side-inked)
+                 (every (lambda (all inked) (or (< all least-side) (>= inked (* *edge-inked-least* all))))
+                        side-all side-inked))
+            (map 'list (lambda (all inked) (if (plusp all) (/ inked all) 0)) side-all side-inked))))
+
+(defun ink-rings-p (shape runs area)
+  "True when the ink in AREA, the DRAWN-AREA round SHAPE, a white shape over
+RUNS, grown to close gaps up to *INK-GAP-MOST* points wide, or an eighth of
+SHAPE's lesser side when that is less, bounds the pixels that are no ink where
+the runs lie under the shape's outline: filled outwards, they do not reach the
+edge of the area; or where the runs were, nothing but ink shows. Takes time in
+proportion to the pixels of the area."
+  (let* ((wide (drawn-area-wide area)) (high (drawn-area-high area)) (ink (drawn-area-ink area))
+         ;; a pixel at the least, as an edge may fall between two
+         (grow (max 1 (floor (* (min *ink-gap-most* (/ (lesser-side shape) 8))
+                                (drawn-page-scale (drawn-area-drawn area)))
+                             2)))
+         (grown (bits-window (bits-window ink wide high (- grow) grow t nil) wide high (- grow) grow nil nil)))
+    (and (bits-reached (bit-not grown)
+                       (bit-and (outlines-bits area (list shape)) (boxes-bits area (mapcar #'mark-box runs)))
+                       wide high :within t)
+         t)))
+
+(defun drawing-ring-cause (check shapes runs)
+  "The cause the page as drawn tells for SHAPES, white shapes over RUNS that
+may be a drawing's white (DRAWING-CANDIDATE-P), as DRAWN-RING-CAUSE judges
+it: :drawing, :field or :undrawn, the second value saying why in words, or
+NIL when it tells none, the second value :SOME-SIDES when ink lines some sides
+of the shapes, or one is no candidate. The page is drawn at
+*PAGE-DRAWN-RESOLUTION*, and only when it tells no cause there is the area
+round SHAPES drawn again at *PAGE-DRAWN-FINELY* and judged alike, so that a
+ring of fine dots is seen before the shapes are called a strong sign: the
+second drawing may give a cause, never take one away. Takes one run of
+pdftoppm for the page, or one for each part of a very large page; and with no
+cause told, one more for the part of a page SHAPES lie in, shared by the
+others near them (PAGE-DRAWN)."
+  (when (every (lambda (s) (and (nearly-white-p (mark-colour s)) (drawing-candidate-p check s runs))) shapes)
+    (multiple-value-bind (cause why) (drawn-ring-cause check shapes runs *page-drawn-resolution*)
+      (if cause
+          (values cause why)
+          (multiple-value-bind (cause why) (drawn-ring-cause check shapes runs *page-drawn-finely*)
+            (values cause (if (stringp why)
+                              (format nil "at ~d pixels an inch, as fine dots need, ~a" *page-drawn-finely* why)
+                              why)))))))
+
+(defun drawn-ring-cause (check shapes runs resolution)
+  "The cause the page of CHECK drawn at RESOLUTION, in pixels an inch, tells
+for SHAPES, white shapes over RUNS: :drawing when ink a reader sees, other than
+text, frames them, lining their edge together (EDGE-INKED) or ringing each (INK-RINGS-P);
+:field when RUNS are light (LIGHT-P), each wholly under a shape, and ink
+lines the shapes' lower edge, as a form field's box on its line to write on
+lies over the field's grey hint; :undrawn when the page could not be drawn
+to see, a second value saying why in words; NIL when it tells none, the second
+value :SOME-SIDES when ink lines a side of the shapes but not all."
+  (let ((areas '()))
+    (dolist (s shapes)
+      (multiple-value-bind (area why) (shape-area check s resolution)
+        (case area
+          ((nil) (return-from drawn-ring-cause nil))
+          (:undrawn (return-from drawn-ring-cause (values :undrawn why)))
+          (t (push area areas)))))
+    (setf areas (nreverse areas))
+    (multiple-value-bind (framed shares) (edge-inked shapes areas)
+      (cond ((or framed (every (lambda (s area) (ink-rings-p s runs area)) shapes areas)) :drawing)
+            ((and (every (lambda (run)
+                           (and (light-p (mark-colour run))
+                                (some (lambda (s) (box-within-p (mark-box run) (mark-box s))) shapes)))
+                         runs)
+                  (>= (second (nth-value 1 (edge-inked shapes areas *line-near*))) 3/4))
+             :field)
+            ((some (lambda (share) (>= share *edge-inked-least*)) shares) (values nil :some-sides))))))
+
+(defun cover-cause (check shapes runs within parts counts orders angle size)
   "The honest cause the drawing shows for SHAPES covering RUNS, text drawn
 before them: :background or :turned for a panel over a watermark, told only in a
 file as its maker wrote it, :outlined, :labels, :stamp, :form or :map, told in
-any file; NIL for none, or when the shapes carry new text set in place of the
-old. WITHIN gives the marks within a shape, PARTS the parts of the runs hidden,
-FRAMED the page's text runs whose frames are known, COUNTS how many of them
-write each text (TEXT-COUNTS) and ORDERS their RUN-ORDERS, ANGLE and SIZE
-their usual turn and size."
+any file, and :drawing for white shapes ink frames on the page as
+drawn, the white of a drawing, :field for a form field's box on its line,
+or :undrawn when the page could not be drawn
+to see (DRAWING-RING-CAUSE), told in any file; NIL for none, or when the
+shapes carry new text set in place of the old. A second value says, for
+:undrawn, why in words, and for NIL is :SOME-SIDES when ink lines some sides of
+the white shapes. WITHIN gives the marks
+within a shape, PARTS the parts of the runs hidden, COUNTS how many of the
+page's text runs write each text (TEXT-COUNTS) and ORDERS their RUN-ORDERS,
+ANGLE and SIZE their usual turn and size."
   (let ((pdf (page-check-pdf check)) (revision (page-check-revision check)) (marks (page-check-marks check))
         (hidden-parts (or parts (mapcar (lambda (run) (list run 0 1)) runs))))
     (flet ((later-text-p (s test)
              (some (lambda (m) (and (> (mark-order m) (mark-order s)) (funcall test m))) (funcall within s))))
-      (cond ((some (lambda (s) (later-text-p s (lambda (m) (some (lambda (h) (replacement-p m h)) hidden-parts))))
-                   shapes)
-             nil)
-            ;; a panel over a watermark carries text of its own, as panels in documents do; told only for a file
-            ;; as its maker wrote it, as a text box drawn as made is
-            ((and (file-as-written-p pdf revision)
-                  (every (lambda (run) (background-run-p run framed angle size counts orders)) runs)
-                  (every (lambda (s) (later-text-p s (lambda (m) (own-text-shows-p m s nil)))) shapes))
-             (if (every (lambda (run) (eq (background-run-p run framed angle size counts orders) :light)) runs)
-                 :background
-                 :turned))
-            ((some #'outline-shows-p shapes) :outlined)
-            ((every (lambda (run) (some (lambda (s) (label-p run s marks)) shapes)) runs) :labels)
-            ((every (lambda (run) (every (lambda (s) (stamp-p run s marks)) shapes)) runs) :stamp)
-            ((every (lambda (s) (form-field-p runs s marks)) shapes) :form)
-            ((every (lambda (run) (every (lambda (s) (map-label-p run s marks framed counts orders)) shapes)) runs)
-             :map)))))
+      (let ((why nil))
+        (values
+          (cond ((some (lambda (s) (later-text-p s (lambda (m) (some (lambda (h) (replacement-p m h)) hidden-parts))))
+                       shapes)
+                 nil)
+                ;; a panel over a watermark carries text of its own, as panels in documents do; told only for a file
+                ;; as its maker wrote it, as a text box drawn as made is
+                ((and (file-as-written-p pdf revision)
+                      (every (lambda (run) (background-run-p run angle size counts orders)) runs)
+                      (every (lambda (s) (later-text-p s (lambda (m) (own-text-shows-p m s nil)))) shapes))
+                 (if (every (lambda (run) (eq (background-run-p run angle size counts orders) :light)) runs)
+                     :background
+                     :turned))
+                ((some #'outline-shows-p shapes) :outlined)
+                ((every (lambda (run) (some (lambda (s) (label-p run s marks)) shapes)) runs) :labels)
+                ((every (lambda (run) (every (lambda (s) (stamp-p run s marks)) shapes)) runs) :stamp)
+                ((every (lambda (s) (form-field-p runs s marks)) shapes) :form)
+                ((every (lambda (run) (every (lambda (s) (map-label-p run s marks counts orders)) shapes)) runs)
+                 :map)
+                ;; drawn last, the dearest to tell
+                ((multiple-value-bind (ring words) (drawing-ring-cause check shapes runs)
+                   (setf why words)
+                   ring)))
+          why)))))
 
 (defparameter *cover-cause-words*
   '((:background . "; the text beneath is a watermark or a background word, light and under all the page's text, ~
@@ -274,7 +812,13 @@ their usual turn and size."
     (:form . "; a form field filled in, as a form flattened into its page draws one: a box with its value over the ~
               line to write on and the hint beside it")
     (:map . "; a label laid on a map, a pill round its own name over names written again and again beneath, laid ~
-             down first"))
+             down first")
+    (:field . "; on the page as drawn, a form field: a white box on a line to write on, over the field's own ~
+               light hint, as a form flattened into its page draws one")
+    (:drawing . "; on the page as drawn, ink frames the white, as the dark of a drawing, a logo or a seal say, ~
+                 frames a white of its own laid over the text")
+    (:undrawn . "; the shape may be the white of a drawing, a logo or a seal say, but the page could not be drawn ~
+                 to see whether ink frames it: ~a"))
   "What each honest cause COVER-CAUSE names says, after the finding's words:
 format controls, the one of :turned taking the angle in degrees.")
 
@@ -287,6 +831,10 @@ under the shapes."
                            as a text box has, in a font kept in the file, in the file's first save, its /ID as its ~
                            maker wrote it, by a program that makes PDFs from documents and with no PDF editor named: ~
                            the document as its program printed it had the shape over the text."))
+        ((eq cause :undrawn)
+         (format nil "A filled shape drawn after text, over it, hides that text from the eye but not from the file; ~
+                      a white one that ink frames on the page as drawn may be a drawing's own white, so one ~
+                      that could not be drawn to see is worth a look, not a strong sign."))
         (cause (format nil "A filled shape drawn after text, over it, hides that text from the eye but not from the ~
                             file; how this one lies, as the finding names it, is how documents are drawn as made, so ~
                             it is worth a look, not a strong sign."))
@@ -295,6 +843,28 @@ under the shapes."
                                          along its own baseline."))
         (t (format nil "A filled shape drawn after text, over a part of it, hides that part from the eye but not from ~
                         the file: the way an editor changes one figure of a line."))))
+
+(defun texts-near (marks entries)
+  "The texts among MARKS, a page's, near the white shapes of ENTRIES
+\(PAGE-COVERS), seen and not white themselves: what the page is drawn without,
+to see what frames those shapes (PAGE-DRAWN), as neither the text a shape is laid
+over nor new text set on it or beside it is its frame. Text drawn after the
+shapes that holds no letter or figure is not among them: a symbol may be a
+drawing's. Text whose colour is not known, as text painted with a pattern, is
+among them. Near is within *RUN-BUCKET* points or so of a shape."
+  (let ((found (make-hash-table :test 'eq))
+        (runs (remove-if-not (lambda (m)
+                               (and (eq (mark-kind m) :text) (mark-frame m) (mark-shown m) (not (mark-hidden m))
+                                    (not (and (mark-colour m) (nearly-white-p (mark-colour m))))))
+                             (coerce marks 'list))))
+    (multiple-value-bind (table large) (run-index runs)
+      (dolist (shape (remove-duplicates (remove-if-not (lambda (s) (nearly-white-p (mark-colour s)))
+                                                       (mapcan (lambda (entry) (copy-list (second entry))) entries))))
+        (dolist (run (runs-near table large (- (mark-x0 shape) *run-bucket*) (- (mark-y0 shape) *run-bucket*)
+                                (+ (mark-x1 shape) *run-bucket*) (+ (mark-y1 shape) *run-bucket*)))
+          (when (or (< (mark-order run) (mark-order shape)) (some #'alphanumericp (mark-text run)))
+            (setf (gethash run found) t)))))
+    (loop for run being the hash-keys of found collect run)))
 
 (defun check-covered-text (check)
   "Add to CHECK the text its page draws that filled shapes drawn after it
@@ -307,10 +877,14 @@ else worth a look."
          (counts (text-counts framed))
          (orders (run-orders framed counts)))
     (multiple-value-bind (entries within) (page-covers (page-check-marks check))
+      (setf (page-check-near check)
+            (let ((texts :unread))
+              (lambda ()
+                (if (eq texts :unread) (setf texts (texts-near (page-check-marks check) entries)) texts))))
       (multiple-value-bind (angle size) (page-text-usual framed)
         (loop for (kind shapes runs part hidden) in entries
               do (let* ((colour (mark-colour (first shapes)))
-                        (black (and colour (every (lambda (c) (<= c 0.05)) colour)))
+                        (black (nearly-black-p colour))
                         (later (some (lambda (s) (later-source-p pdf revision s)) shapes))
                         (parts (and (eq kind :partly)
                                     (let ((run (first runs)) (first (position t hidden))
@@ -320,20 +894,28 @@ else worth a look."
                         (made (every (lambda (s) (drawn-as-made-p pdf revision s runs (funcall within s) page parts))
                                      shapes))
                         ;; an honest cause the drawing itself shows none for a shape added later
-                        (cause (and (not (or made later))
-                                    (cover-cause check shapes runs within parts framed counts orders angle size)))
-                        (strength (if (and (white-p* colour) (not made) (not cause)) :strong :look))
+                        (told (and (not (or made later))
+                                   (multiple-value-list
+                                    (cover-cause check shapes runs within parts counts orders angle size))))
+                        (cause (first told))
+                        (strength (if (and (nearly-white-p colour) (not made) (not cause)) :strong :look))
                         (why (cond (made (format nil "; drawn with the text as the file was made: a shape over text in ~
                                                       the program the document was written in, as a text box over a ~
                                                       spreadsheet's cell is, or a change made there before the PDF was ~
                                                       made"))
                                    (cause (format nil (cdr (assoc cause *cover-cause-words*))
-                                                  (and (eq cause :turned)
-                                                       (round (reduce #'min runs
-                                                                      :key (lambda (run)
-                                                                             (nth-value 1 (background-run-p
-                                                                                           run framed angle size
-                                                                                           counts orders))))))))
+                                                  (case cause
+                                                    (:turned
+                                                     (round (reduce #'min runs
+                                                                    :key (lambda (run)
+                                                                           (nth-value 1 (background-run-p
+                                                                                         run angle size counts
+                                                                                         orders))))))
+                                                    (:undrawn (second told)))))
+                                   ((and (eq strength :strong) (eq (second told) :some-sides))
+                                    (format nil "; ink lines some of its sides, as rules beside a patch do, but an ~
+                                                 honest drawing (a flag, an open comb, a shadow box) can look like ~
+                                                 this too: compare the hidden text with the page"))
                                    (t "")))
                         (rule (cover-rule made cause kind)))
                    (if (eq kind :covered)
@@ -399,7 +981,7 @@ the page, or in a layer that is off."
                        invisible :method :hidden-text :kind :hidden)))
     (when clipped
       (page-found check (hidden-strength clipped :look)
-                  (format nil "Text on page ~d lies outside what the page clips to, so it is never seen: ~s."
+                  (format nil "Text on page ~d lies wholly outside what the page clips to, so it is never seen: ~s."
                           p (marks-text clipped 120))
                   "Text drawn outside the clipping path is cut away." clipped :method :hidden-text :kind :hidden))
     (when outside
@@ -416,14 +998,15 @@ the page, or in a layer that is off."
 (defun white-text-unseen (check)
   "The white text CHECK's page draws, not invisible, that nothing drawn
 before it beneath shows up: no filled shape or picture not white, nor a
-shading dark enough that white shows on it."
-  (let* ((white (remove-if-not (lambda (m) (and (not (invisible-text-p m)) (white-p* (mark-colour m))))
+shading dark enough that white shows on it, in a layer that is not off."
+  (let* ((white (remove-if-not (lambda (m) (and (not (invisible-text-p m)) (nearly-white-p (mark-colour m))))
                                (page-check-texts check)))
          (seen (make-hash-table :test 'eq)))
     (multiple-value-bind (white-by-height white-heights) (by-centre-height white)
       (loop for under across (page-check-marks check)
             for shading = (shading-mark-p under)
-            when (and (member (mark-kind under) '(:fill :image)) (not (white-p* (mark-colour under)))
+            when (and (member (mark-kind under) '(:fill :image)) (not (mark-hidden under))
+                      (not (nearly-white-p (mark-colour under)))
                       ;; a shading of a colour not known, or one so light white is lost on it, shows nothing for
                       ;; certain
                       (or (not shading)
@@ -443,7 +1026,7 @@ shading dark enough that white shows on it."
 and its text under a point tall."
   (let ((p (page-check-number check))
         (white (white-text-unseen check))
-        (tiny (remove-if-not (lambda (m) (< 0 (mark-size m) 1)) (page-check-texts check))))
+        (tiny (remove-if-not (lambda (m) (< (mark-size m) 1)) (page-check-texts check))))
     (when white
       (page-found check
                   (let ((pdf (page-check-pdf check)) (revision (page-check-revision check)))
@@ -460,6 +1043,11 @@ and its text under a point tall."
 listed with their places in its finding (CHECK-CONTENT-STREAMS), and of the
 runs of text set in a font put in later (RUNS-OF-FONT-FILE).")
 
+(defparameter *content-streams-listed* 20
+  "How many of a page's content streams are listed with their octets in the
+finding that it draws from several (CHECK-CONTENT-STREAMS), those appended
+in a later save first.")
+
 (defun check-content-streams (check)
   "Add to CHECK, when its page draws from more than one content stream, a
 finding saying so: worth a look when one was appended in a later save,
@@ -467,7 +1055,8 @@ else for the record. The first *APPENDED-MARKS-LISTED* things an appended
 stream draws, itself or through the forms it draws, are listed with the
 object whose operators draw each and where it is on the page, and how many
 more there are. Things drawn alike by one object are listed once, with how
-many times."
+many times. The octets of the first *CONTENT-STREAMS-LISTED* streams are given,
+those appended first."
   (let* ((pdf (page-check-pdf check)) (revision (page-check-revision check)) (page (page-check-page check))
          (p (page-check-number check)) (contents (page-contents page)))
     (when (> (length contents) 1)
@@ -501,10 +1090,15 @@ many times."
                                                      collect (format nil "~a~@[, ~:d times~]" line
                                                                      (and (> times 1) times)))
                                                (and (plusp more) (list (format nil "and ~:d more" more)))))))
-                     :evidence (loop for c in contents for w in written
-                                     append (cons (format nil "content stream object ~d, written in revision ~d" c
-                                                          (1+ w))
-                                                  (object-evidence pdf revision c)))
+                     :evidence (let ((streams (stable-sort (mapcar #'cons contents (copy-list written)) #'>
+                                                           :key #'cdr)))
+                                 (append (loop for (c . w) in streams repeat *content-streams-listed*
+                                               append (cons (format nil "content stream object ~d, written in ~
+                                                                         revision ~d" c (1+ w))
+                                                            (object-evidence pdf revision c)))
+                                         (and (nthcdr *content-streams-listed* streams)
+                                              (list (format nil "and ~:d streams more"
+                                                            (- (length streams) *content-streams-listed*))))))
                      :method :laid-over)
               (page-check-findings check))))))
 
@@ -714,12 +1308,12 @@ CHECK-UNSEEN-TEXT."
          (shown (remove-if #'invisible-text-p (page-check-texts check)))
          (lines (page-lines-of shown))
          (unlike (loop for line in lines append (line-unlike line)))
-         ;; what each run's line is to a forger
-         (places (let ((table (make-hash-table :test 'eq)))
-                   (dolist (line lines table)
-                     (let ((place (place-worth-changing (values (line-text line)))))
-                       (dolist (m line) (setf (gethash m table) place))))))
-         (place (lambda (m) (gethash m places))))
+         ;; each run's line, and what that line is to a forger
+         (line-of (let ((table (make-hash-table :test 'eq)))
+                    (dolist (line lines table)
+                      (let ((entry (cons line (place-worth-changing (values (line-text line))))))
+                        (dolist (m line) (setf (gethash m table) entry))))))
+         (place (lambda (m) (cdr (gethash m line-of)))))
     (flet ((line-words (line) (marks-text line 100)))
       (multiple-value-bind (one-by-one spaced retyped) (lines-set-apart shown lines)
         (when one-by-one
@@ -740,7 +1334,7 @@ CHECK-UNSEEN-TEXT."
                                    the page is not, are how text is fitted into a gap.")
                       (apply #'append spaced)
                       :details (mapcar #'line-words spaced) :method :fitted :kind :layout))
-        (let ((passing (remove-if-not (lambda (r) (figure-passes-p (first r) (find (first r) lines :test #'member)))
+        (let ((passing (remove-if-not (lambda (r) (figure-passes-p (first r) (car (gethash (first r) line-of))))
                                       retyped)))
           (loop for runs in (list passing (set-difference retyped passing :test #'eq))
                 for pass in '(t nil)
@@ -927,18 +1521,21 @@ a scan, and invisible text over it the text recognition of it, for the record.
 Each check runs apart: one that fails on what the file holds adds that it could
 not finish and leaves the findings of the others standing."
   (job-check-stop)
-  (let* ((marks (marks-of pdf revision page))
-         (page-area (* (- (third (page-media page)) (first (page-media page)))
-                       (- (fourth (page-media page)) (second (page-media page)))))
-         (scan (and (plusp page-area)
-                    (find-if (lambda (m) (and (eq (mark-kind m) :image) (>= (mark-area m) (* 0.85 page-area)))) marks)))
-         (check (make-page-check pdf revision page marks
-                                 (remove-if-not (lambda (m) (eq (mark-kind m) :text)) (coerce marks 'list))
-                                 (1+ (page-index page)) scan)))
-    (loop for (each words) in *page-content-checks*
-          do (guarding-item ((page-check-findings check) "~a on page ~d" words (page-check-number check))
-               (funcall each check)))
-    (page-check-findings check)))
+  (multiple-value-bind (marks problems spellings strokes) (marks-of pdf revision page)
+    (declare (ignore problems spellings))
+    (let* ((page-area (* (- (third (page-media page)) (first (page-media page)))
+                         (- (fourth (page-media page)) (second (page-media page)))))
+           (scan (and (plusp page-area)
+                      (find-if (lambda (m) (and (eq (mark-kind m) :image) (>= (mark-area m) (* 0.85 page-area))))
+                               marks)))
+           (check (make-page-check pdf revision page marks
+                                   (remove-if-not (lambda (m) (eq (mark-kind m) :text)) (coerce marks 'list))
+                                   (1+ (page-index page)) scan)))
+      (setf (page-check-strokes check) strokes)
+      (loop for (each words) in *page-content-checks*
+            do (guarding-item ((page-check-findings check) "~a on page ~d" words (page-check-number check))
+                 (funcall each check)))
+      (page-check-findings check))))
 
 (defun font-maker-key (base)
   "BASE, a font's name without its subset tag, as two values. The first is what
@@ -1166,7 +1763,7 @@ time zone than the document is not named."
     ;; one family named two ways on a page
     (dolist (page (pages-of pdf revision))
       (let ((spellings (make-hash-table :test 'equal)))
-        (loop for (name . value) in (page-font-entries pdf revision page)
+        (loop for (name . value) in (page-font-entries pdf revision page :forms :when-none)
               do (let ((font (font-of pdf revision value)))
                    (when (plusp (length (font-base font)))
                      (multiple-value-bind (key spelling) (font-maker-key (font-base font))
@@ -1227,7 +1824,7 @@ time zone than the document is not named."
                                           :method :font-added)
                                    out))))))))))
     (dolist (page (pages-of pdf revision))
-      (loop for (name . value) in (page-font-entries pdf revision page)
+      (loop for (name . value) in (page-font-entries pdf revision page :forms :when-none)
             do (let ((font (font-of pdf revision value)))
                  (when (plusp (length (font-base font)))
                    (push (list font (1+ (page-index page)) name (pdf-ref-p value)) (gethash (font-base font) faces))))))

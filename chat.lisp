@@ -92,7 +92,7 @@ left out."
 worth a look: each line read, and each line with the next, so that a phrase
 broken over two lines is found. The finding quotes what was found and
 shows the lines it is in."
-  (let ((lines (mapcar (lambda (line) (cons (chat-normal-text (string-trim " " (line-text line))) line))
+  (let ((lines (mapcar (lambda (line) (cons (chat-normal-text (line-text line)) line))
                        (page-lines-of (page-check-texts check))))
         (traces '()) (shown '()))
     (loop for (here . rest) on lines

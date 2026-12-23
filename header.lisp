@@ -27,7 +27,7 @@ that is larger, up to *THUMBNAIL-LARGEST-PIXELS*, is made this small first.")
   "The most pixels across or down an EXIF thumbnail may have to be judged.
 Some phones keep one of 512 by 384; it is decoded at a half or a quarter of
 its size and made no larger than *THUMBNAIL-MOST-PIXELS*. One whose frame
-claims more is refused before it is decoded: a JPEG of 64 KB can claim
+claims more is refused before it is decoded: a JPEG of 64 KiB can claim
 millions of pixels.")
 
 (defun marker-name (marker)
@@ -40,7 +40,7 @@ frame's SOF0 to SOF15 (START-OF-FRAME-P), DRI, COM, or its number in hex."
         ((= marker #xcc) "DAC")
         ((= marker #xdd) "DRI")
         ((= marker #xfe) "COM")
-        ((start-of-frame-p marker) (format nil "SOF~d" (- marker #xc0)))
+        ((jpeg-frame-marker-p marker) (format nil "SOF~d" (- marker #xc0)))
         (t (format nil "~2,'0x" marker))))
 
 (defun frame-kind-word (marker)
@@ -230,14 +230,15 @@ the thumbnail's size in each of its eight turns and mirrorings and in each
 place the thumbnail may draw it (THUMBNAIL-FITS), both are blurred a little
 \(LEVELS-BLURRED), and the thumbnail's levels are fitted to the picture's
 by a straight line, a lightening or a change of contrast set aside; the
-best fit is kept. As a list (LIKENESS CELL SHARE BOX TURN): LIKENESS, the
-correlation of the two, 1 for the same; CELL, the mean difference in grey
-levels of the cell of the thumbnail (a tenth of the picture across, at
-least 8 pixels) that differs most, among those that differ by
-*THUMBNAIL-CELL-LEAST* or more, and SHARE, that difference over the cell's
-spread of levels (both 0 when none differs so); BOX, that cell's place in
-the picture as (X0 Y0 X1 Y1) in its pixels; TURN, how the picture was
-fitted, in words. NIL and why not, in words, when it cannot be judged."
+best fit is kept, one that keeps light lighter than dark when there is any.
+As a list (LIKENESS CELL SHARE BOX TURN): LIKENESS, the correlation of the two,
+1 for the same; CELL, the mean difference in grey levels of the cell of the
+thumbnail (a tenth of the picture across, at least 8 pixels) that differs most,
+among those that differ by *THUMBNAIL-CELL-LEAST* or more, and SHARE, that
+difference over the cell's spread of levels (both 0 when none differs so); BOX,
+that cell's place in the picture as (X0 Y0 X1 Y1) in its pixels; TURN, how the
+picture was fitted, in words. NIL and why not, in words, when it cannot be
+judged."
   (when (> (max across down) *thumbnail-most-pixels*)
     (return-from thumbnail-likeness (values nil (format nil "not a thumbnail's size (~d by ~d pixels)" across down))))
   (when (or (< (min across down) 16) (< (min width height) (min across down)))
@@ -246,14 +247,15 @@ fitted, in words. NIL and why not, in words, when it cannot be judged."
          (scale (min 1 (/ long (max width height))))
          (w (max 1 (round (* width scale)))) (h (max 1 (round (* height scale))))
          (reduced (reduced-levels grey width height w h))
-         (best nil))
+         (best nil) (negative nil) (placed nil))
     (dotimes (quarter 4)
       (dolist (mirror '(nil t))
         (multiple-value-bind (turned tw th) (levels-turned reduced w h quarter mirror)
           (loop for (x0 y0 x1 y1 kind) in (thumbnail-fits across down tw th)
                 for rw = (- x1 x0) for rh = (- y1 y0)
                 when (and (>= rw 16) (>= rh 16) (<= rw tw) (<= rh th))
-                  do (let* ((a (levels-blurred (reduced-levels turned tw th rw rh) rw rh))
+                  do (setf placed t)
+                     (let* ((a (levels-blurred (reduced-levels turned tw th rw rh) rw rh))
                             (b (let ((cut (make-array (* rw rh) :element-type 'double-float)))
                                  (dotimes (j rh) (dotimes (i rw)
                                                    (setf (aref cut (+ (* j rw) i))
@@ -269,12 +271,19 @@ fitted, in words. NIL and why not, in words, when it cannot be judged."
                          (let* ((gain (/ sab saa))
                                 (residual (map '(simple-array double-float (*))
                                                (lambda (va vb) (- vb (+ mb (* gain (- va ma))))) a b))
-                                (misfit (/ (/ (reduce #'+ residual :key #'abs) n) (sqrt (/ sbb n)))))
-                           (when (or (null best) (< misfit (first best)))
-                             (setf best (list misfit (/ sab (sqrt (* saa sbb))) residual a b gain rw rh
-                                              (list x0 y0 quarter mirror kind)))))))))))
+                                (misfit (/ (/ (reduce #'+ residual :key #'abs) n) (sqrt (/ sbb n))))
+                                (fit (list misfit (/ sab (sqrt (* saa sbb))) residual a b gain rw rh
+                                           (list x0 y0 quarter mirror kind))))
+                           ;; a thumbnail is no negative: turned half round, an even fall of light fits as one
+                           (if (plusp gain)
+                               (when (or (null best) (< misfit (first best))) (setf best fit))
+                               (when (or (null negative) (< misfit (first negative))) (setf negative fit))))))))))
+    (setf best (or best negative))
     (unless best
-      (return-from thumbnail-likeness (values nil "the thumbnail shows too little to be set beside the picture")))
+      (return-from thumbnail-likeness
+        (values nil (if placed
+                        "the thumbnail shows too little to be set beside the picture"
+                        "the picture is too narrow to be set beside its thumbnail"))))
     (destructuring-bind (misfit likeness residual a b gain rw rh (x0 y0 quarter mirror kind)) best
       (declare (ignore misfit))
       (let* ((size (min (max 8 (floor rw 10)) rw rh)) (worst (list 0 0 nil))
