@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>palimpsest Manual</strong>
-<small>for Tuatara 0.90.71 and later</small>
+<small>for Tuatara 0.90.73 and later</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -132,11 +132,11 @@ beside it, read only; a file or directory on another machine is read into copies
 here first, in the background. When PDFs are marked as masters in a rimu list
 (<kbd>C-c *</kbd>), from any directories, <code>Beside the 3 PDFs marked as masters?</code> comes
 first, with their names: <kbd>y</kbd> takes them, <kbd>n</kbd> asks for a file or directory as
-above. The report's summary then lists them under
-<code>Set beside</code>, and <code>* Checks</code> has a row <code>Beside known-genuine files</code>. Run
-<kbd>C-c g</kbd> again to set the file beside other documents; with <kbd>C-u</kbd> it is examined
-alone again. A file that is no PDF, and the examined file itself, are left out,
-and the summary says so.</p>
+above. The report's summary then lists them under <code>Set beside</code>, and <code>* Checks</code>
+has a row <code>Beside known-genuine files</code>. Run <kbd>C-c g</kbd> again to set the file beside
+other documents; with <kbd>C-u</kbd> it is examined alone again. A file that is no PDF,
+and the examined file itself, are left out, and the summary says so. In the
+report of a picture file the command is refused.</p>
 <div class="tablewrap"><table>
 <thead>
 <tr><th>Modal</th><th>Non-modal</th><th>Command</th><th>What it does</th></tr>
@@ -152,20 +152,22 @@ to the next:</p>
 </thead>
 <tbody>
 <tr><td>The program</td><td>Producer and creator, with their versions</td></tr>
-<tr><td>The first lines</td><td>The PDF version and the comment under the first line</td></tr>
-<tr><td>The cross-reference section</td><td>A table or a stream, objects packed in streams or not</td></tr>
-<tr><td>The order of the objects</td><td>Numbers rising or not, where the catalogue and the</td></tr>
-<tr><td></td><td>document information stand</td></tr>
-<tr><td>The trailer</td><td>Its keys, and whether the two parts of the /ID are alike</td></tr>
-<tr><td>Content and fonts</td><td>How page content is packed; each font's kind, whether it</td></tr>
-<tr><td></td><td>is embedded, how subsets are tagged; the text operators</td></tr>
-<tr><td>What the file says of itself</td><td>The fields of the document information, the form of the</td></tr>
-<tr><td></td><td>creation date, the XMP</td></tr>
+<tr><td>The first lines</td><td>The PDF version and the comment under it</td></tr>
+<tr><td>The cross-reference section</td><td>A table or a stream, objects packed or not</td></tr>
+<tr><td>The order of the objects</td><td>Numbers rising or not, where the catalogue and</td></tr>
+<tr><td></td><td>the document information stand</td></tr>
+<tr><td>The trailer</td><td>Its keys, whether the two parts of /ID are</td></tr>
+<tr><td></td><td>alike</td></tr>
+<tr><td>Content and fonts</td><td>How page content is packed; each font's kind,</td></tr>
+<tr><td></td><td>embedding and subset tag; the text operators</td></tr>
+<tr><td>What it says of itself</td><td>The fields of the document information, the</td></tr>
+<tr><td></td><td>form of the creation date, the XMP</td></tr>
 <tr><td>The saves</td><td>Saved once, or again after it was made</td></tr>
-<tr><td>The page</td><td>Its size, the fonts and sizes of its text, how pictures</td></tr>
-<tr><td></td><td>are kept (filter, colours, JPEG tables)</td></tr>
-<tr><td>The grid</td><td>Where runs of text begin and end across the page: the</td></tr>
-<tr><td></td><td>margins and the columns</td></tr>
+<tr><td>The page</td><td>Its size, the fonts and sizes of its text, how</td></tr>
+<tr><td></td><td>pictures are kept (filter, colours, JPEG</td></tr>
+<tr><td></td><td>tables)</td></tr>
+<tr><td>The grid</td><td>Where runs of text begin and end across the</td></tr>
+<tr><td></td><td>page: the margins and the columns</td></tr>
 </tbody></table></div>
 <p>A finding is made for a habit in which the examined file stands apart from
 every genuine file, and says what they do and what it does instead. Where the
@@ -213,10 +215,10 @@ file lacked; beside several, never. A scan can be set beside scans from the same
 machine: the JPEG tables and the scanner's way of writing the PDF are habits
 too. The examined file's pixels are not set beside the genuine files' pixels.</p>
 <p>Measured on 81 forged files made by another hand, each beside genuine documents
-of its issuer: the comparison names 60 of them. It names none of 143 genuine
-documents set beside others of their issuer and template, and after a software
-update at the issuer it says only that the version differs, for the record.
-Chapter 9 has the figures and what stays unseen.</p>
+of its issuer: the comparison names 60 of them. Of 143 genuine documents it
+names 7 set beside one other of their issuer and template, and none set beside
+several. After a software update at the issuer it says only that the version
+differs, for the record. Chapter 9 has the figures and what stays unseen.</p>
 <div class="node end"><span>Previous: <a href="04-drawings.html">Drawings</a></span><span>Next: <a href="06-strengths.html">Strengths and how to read a finding</a></span><span>Up: <a href="index.html">Contents</a></span></div>
 </article>
 </main>

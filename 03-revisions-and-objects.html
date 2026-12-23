@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>palimpsest Manual</strong>
-<small>for Tuatara 0.90.71 and later</small>
+<small>for Tuatara 0.90.73 and later</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -115,13 +115,13 @@ untouched, shows them there as added.</p>
   catalogue, the page tree, the document information, the XMP metadata, the
   form, a font, a picture, an annotation, a form field. Otherwise what its
   <code>/Type</code> or <code>/Subtype</code> says;</li>
-<li>its dictionary as written, octet for octet, up to 64 kB;</li>
+<li>its dictionary as written, octet for octet, up to 64 KiB;</li>
 <li>for a stream: its size in the file, where its data is, its filters, and how
   much it decoded to, or why it was not decoded (<code>picture data (/DCTDecode), not
   decoded</code>, <code>it is encrypted</code>). Then come the decoded octets as text, or, when
   they are not text, a line <code>In hex:</code> and the name of a buffer that shows them
   in the hex view, shown at once. At most <code>*palimpsest-largest-shown*</code> octets of
-  a stream are shown (1 MB as standard), and the rest is counted.</li>
+  a stream are shown (1 MiB as standard), and the rest is counted.</li>
 </ul>
 <h2 id="the-logs"><span class="num">3.3</span> The logs</h2>
 <p>For each revision palimpsest writes a log, <code>revision-N.log</code>, beside the
@@ -214,11 +214,11 @@ cache, and a name already taken, nothing written over. A directory named in
 entry made it evidence. When you are asked where to save, give the case's own
 work directory, beside the evidence directory and not inside it.</p>
 <p><kbd>C-x k</kbd> closes the report. When its copies were not saved it asks <code>Delete the
-unsaved revisions?</code>, what goes with them shown beside it. <kbd>y</kbd> and <kbd>RET</kbd> close
-the report, delete its directory and close the revisions and logs opened from
-it. Anything else keeps it. <kbd>q</kbd> in the report leaves its window as it was
-before and keeps the report, which <kbd>C-x b</kbd> goes back to; <kbd>C-c Q</kbd> does the same,
-and chapter 4 gives it its other use.</p>
+unsaved revisions?</code>, what goes with them shown beside it. <kbd>y</kbd> then <kbd>RET</kbd> closes
+the report, deletes its directory and closes the revisions and logs opened from
+it. <kbd>n</kbd> then <kbd>RET</kbd>, or <kbd>C-g</kbd>, keeps it. <kbd>q</kbd> in the report leaves its window as
+it was before and keeps the report, which <kbd>C-x b</kbd> goes back to; <kbd>C-c Q</kbd> does the
+same, and chapter 4 gives it its other use.</p>
 <div class="try">
 <h3>Try it, keeping a revision</h3>
 <ol>

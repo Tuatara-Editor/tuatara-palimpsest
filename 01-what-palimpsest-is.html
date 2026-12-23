@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>palimpsest Manual</strong>
-<small>for Tuatara 0.90.71 and later</small>
+<small>for Tuatara 0.90.73 and later</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -44,11 +44,12 @@ chapters after it cover each part of the report and each check.</p>
 time, offers to show you its source and asks whether to compile and load it.
 Answer <kbd>y</kbd>. After that it loads at every start. Chapter 19 of the main manual
 explains packages, signatures and updates.</p>
-<p>To read scanned pages palimpsest needs three programs on the machine:
-bubblewrap, ImageMagick and poppler. On Fedora they are in the packages
-<code>bubblewrap</code>, <code>ImageMagick</code> and <code>poppler-utils</code>. GraphicsMagick does as well
-as ImageMagick when it is the one installed. A PDF with no scanned page needs
-none of them.</p>
+<p>palimpsest needs bubblewrap on the machine for every file, as each is read shut
+in by it. To read scanned pages and picture files, and to draw pages, it needs
+ImageMagick and poppler too. On Fedora they are in the packages <code>bubblewrap</code>,
+<code>ImageMagick</code> and <code>poppler-utils</code>. GraphicsMagick does as well as ImageMagick
+when it is the one installed. A PDF with no scanned page is examined with
+bubblewrap alone.</p>
 <h2 id="what-it-reads"><span class="num">1.2</span> What it reads</h2>
 <p>palimpsest reads the octets of the file, with its own code. Octets are the bytes
 of the file. It does not hand the PDF to another program to open, and it follows
@@ -59,10 +60,11 @@ they draw.</p>
 <ul>
 <li>a PDF, taken apart into its saves, which the report calls revisions;</li>
 <li>a picture file (PNG, JPEG or TIFF), examined as one scanned page. A picture
-  has no revisions, so the commands that write or show a revision say so
-  (<kbd>C-c o</kbd>, <kbd>C-c w</kbd>, <kbd>C-c t</kbd> and <kbd>C-c T</kbd>). Its summary gives its kind and its
-  size in pixels in place of a PDF version, and its <code>* Checks</code> lists only the
-  checks of a scanned page. <kbd>C-c s</kbd> still saves the report and the fingerprint.</li>
+  has no revisions, so the commands that write or show a revision say so (<kbd>C-c
+  o</kbd>, <kbd>C-c w</kbd>, <kbd>C-c t</kbd> and <kbd>C-c T</kbd>), and <kbd>C-c g</kbd> sets only PDFs beside
+  known-genuine files. Its summary gives its kind and its size in pixels in
+  place of a PDF version, and its <code>* Checks</code> lists only the checks of a scanned
+  page. <kbd>C-c s</kbd> still saves the report and the fingerprint.</li>
 </ul>
 <p>A place on a PDF's page is given in points from the page's bottom left. A place
 on a picture is given in the same points, one point to a pixel, and in pixels
@@ -86,8 +88,9 @@ limit of memory and of time, so a file made to fill the memory stops there and
 never ends the editor (chapter 9). Pictures in a scanned page are decoded there
 too, each by a program held to its own files. A page kept as fax or JBIG2 is
 drawn by poppler's <code>pdftoppm</code> in the sandbox, from a PDF of that picture alone.
-Only the pictures of scanned pages are decoded; no page is ever drawn as a
-picture to be compared.</p>
+Only the pictures of scanned pages are decoded. A page is drawn, by
+<code>pdftoppm</code> in the sandbox, only when it has a white shape over text that may be
+a drawing's own white (chapter 7).</p>
 <p>What the report quotes from the file, such as a producer, a signer's name or
 text from a page, is written with each control character shown as Tuatara shows
 it on the screen, an escape as <code>^[</code> and a bell as <code>^G</code>. Reading a kept report

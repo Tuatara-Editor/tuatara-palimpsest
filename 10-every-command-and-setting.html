@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>palimpsest Manual</strong>
-<small>for Tuatara 0.90.71 and later</small>
+<small>for Tuatara 0.90.73 and later</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -50,6 +50,7 @@ settings and commands are in chapters 21 and 22 of its manual.</p>
 <tr><td>none</td><td><kbd>C-c s</kbd></td><td><code>palimpsest-save</code></td><td>Save the revisions of the PDF the report is on, each with its log, and the report itself as NAME-revision-report.txt, to a directory asked for (made when it is not there): the work to keep, as the report's own copies go when it is closed.</td></tr>
 <tr><td>none</td><td><kbd>C-c o</kbd></td><td><code>palimpsest-show-object</code></td><td>Show an object of the PDF the report is on, read only: its place in the file, its dictionary as written and its stream decoded (at most <strong>palimpsest-largest-shown</strong>), as text, or in hex in a buffer of its own when it is not text or with C-u.</td></tr>
 <tr><td>none</td><td><kbd>C-c t</kbd></td><td><code>palimpsest-show-shapes</code></td><td>Show beside the report, in a window of its own that q there closes, the shapes of the characters of the PDF's scanned pages.</td></tr>
+<tr><td>none</td><td><kbd>M-x palimpsest-skip-slow-page</kbd></td><td><code>palimpsest-skip-slow-page</code></td><td>Stop drawing a page palimpsest told you is slow to draw, asking which when several are: its white shapes laid over text that may be a drawing's are left worth a look, the finding saying they were skipped while slow to draw.</td></tr>
 <tr><td>none</td><td><kbd>C-c D</kbd></td><td><code>palimpsest-write-drawing</code></td><td>Write the copy with each object its pages draw framed and named (C-c d) to a PDF of its own, to keep or show to others: of the revision whose part of the report point is in, else the latest.</td></tr>
 <tr><td>none</td><td><kbd>C-c R</kbd></td><td><code>palimpsest-write-report</code></td><td>Write the report as text to a file asked for, NAME-revision-report.txt offered in the directory last saved to, else in the home directory; never in an evidence directory nor in the package's own directory, nothing written over.</td></tr>
 <tr><td>none</td><td><kbd>C-c w</kbd></td><td><code>palimpsest-write-revision</code></td><td>Write a revision of the PDF the report is on as a PDF of its own, to show to others, its log beside it: the revision whose part of the report point is in, or the revision shown, when this is a revision opened from the report; else asked for, the one before the latest offered.</td></tr>
@@ -61,6 +62,7 @@ settings and commands are in chapters 21 and 22 of its manual.</p>
 <tr><th>Setting</th><th>Default</th><th>Values</th><th>What it changes</th></tr>
 </thead>
 <tbody>
+<tr><td><code>*palimpsest-draw-seconds*</code></td><td><code>120</code></td><td>a whole number, 1 or more</td><td>The most seconds palimpsest draws a page, to see whether ink frames a white shape laid over text.</td></tr>
 <tr><td><code>*palimpsest-largest-file*</code></td><td><code>536870912</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most octets a PDF may have to be examined.</td></tr>
 <tr><td><code>*palimpsest-largest-shown*</code></td><td><code>1048576</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most octets of an object's stream shown by C-c o.</td></tr>
 <tr><td><code>*palimpsest-largest-stream*</code></td><td><code>67108864</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most octets one stream of a PDF may decode to, and a page's content streams together.</td></tr>
@@ -74,6 +76,7 @@ settings and commands are in chapters 21 and 22 of its manual.</p>
 <tr><td><code>*palimpsest-not-judged-line*</code></td><td><code>:dotted</code></td><td>:whole, :dashed, :dotted</td><td>How the frame of a character not judged is drawn on a drawn scanned picture.</td></tr>
 <tr><td><code>*palimpsest-scan-pixels*</code></td><td><code>60000000</code></td><td>a whole number, 1 or more</td><td>The most pixels a picture may have for its words to be measured.</td></tr>
 <tr><td><code>*palimpsest-seconds*</code></td><td><code>3600</code></td><td>a number of seconds, 1 or more, or a time in words such as 500ms, 90s, 30m or 2h, at most a hundred years</td><td>The most seconds the work on one file may take: examining it, showing one of its objects, drawing a copy of it, or reading it to set beside others.</td></tr>
+<tr><td><code>*palimpsest-slow-page-seconds*</code></td><td><code>30</code></td><td>a whole number, 0 or more</td><td>How many seconds palimpsest draws a page before it tells you the page is slow (C-h N), naming the file and page and how to skip it (M-x palimpsest-skip-slow-page).</td></tr>
 <tr><td><code>*palimpsest-strong-colour*</code></td><td><code>&quot;#e60000&quot;</code></td><td>text, or a keyword, or a whole number from 0 to 255</td><td>The colour a strong sign is framed in on a drawn scanned picture.</td></tr>
 <tr><td><code>*palimpsest-strong-line*</code></td><td><code>:whole</code></td><td>:whole, :dashed, :dotted</td><td>How the frame of a strong sign is drawn on a drawn scanned picture.</td></tr>
 </tbody></table></div>

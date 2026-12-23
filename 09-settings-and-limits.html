@@ -13,7 +13,7 @@
 <div class="site">
 <nav class="toc" id="contents" aria-label="Contents">
 <strong>palimpsest Manual</strong>
-<small>for Tuatara 0.90.71 and later</small>
+<small>for Tuatara 0.90.73 and later</small>
 <p class="tools"><a href="all.html">All on one page</a>
 <button type="button" class="theme" hidden>Dark</button></p>
 <input type="search" placeholder="Search the manual" aria-label="Search the manual">
@@ -55,6 +55,8 @@ whole number of octets, or words such as <code>512M</code>, <code>1.5G</code> or
 <tr><td><code>*palimpsest-largest-shown*</code></td><td><code>1048576</code></td><td>a whole number of octets, 1 or more, or a size in words such as 512M, 1.5G or 20 GB (in 1024s: 1K is 1024 octets), less than 4E</td><td>The most octets of an object's stream shown by C-c o.</td></tr>
 <tr><td><code>*palimpsest-scan-pixels*</code></td><td><code>60000000</code></td><td>a whole number, 1 or more</td><td>The most pixels a picture may have for its words to be measured.</td></tr>
 <tr><td><code>*palimpsest-seconds*</code></td><td><code>3600</code></td><td>a number of seconds, 1 or more, or a time in words such as 500ms, 90s, 30m or 2h, at most a hundred years</td><td>The most seconds the work on one file may take: examining it, showing one of its objects, drawing a copy of it, or reading it to set beside others.</td></tr>
+<tr><td><code>*palimpsest-slow-page-seconds*</code></td><td><code>30</code></td><td>a whole number, 0 or more</td><td>How many seconds palimpsest draws a page before it tells you the page is slow (C-h N), naming the file and page and how to skip it (M-x palimpsest-skip-slow-page).</td></tr>
+<tr><td><code>*palimpsest-draw-seconds*</code></td><td><code>120</code></td><td>a whole number, 1 or more</td><td>The most seconds palimpsest draws a page, to see whether ink frames a white shape laid over text.</td></tr>
 </tbody></table></div>
 <p>A PDF larger than <code>*palimpsest-largest-file*</code> is not examined; it is read whole,
 into memory, once. A stream that would decode to more than
@@ -62,11 +64,15 @@ into memory, once. A stream that would decode to more than
 page's content streams together. Past <code>*palimpsest-most-decoded*</code> nothing more
 is decoded, a stream decoded again counting again. The revisions written out may
 take <code>*palimpsest-largest-written*</code> together. Past it, or when the drive would
-keep less than 1 GB free, a revision is listed as not written.
+keep less than 1 GiB free, a revision is listed as not written.
 <code>*palimpsest-largest-shown*</code> bounds what <kbd>C-c o</kbd> shows of a stream.
 <code>*palimpsest-scan-pixels*</code> bounds the scanned pictures whose words are measured,
 and a larger one is passed over. A picture file whose header names more pixels
 is refused by its header, before it is decoded.</p>
+<p>A page drawn to judge a white shape over text that takes longer than
+<code>*palimpsest-slow-page-seconds*</code> is told in a notification, with how to skip it
+(<kbd>M-x palimpsest-skip-slow-page</kbd>); it is drawn for <code>*palimpsest-draw-seconds*</code>
+at most (chapter 7).</p>
 <p>The settings for the colours and lines of the drawing are in chapter 4.</p>
 <h2 id="each-file-read-shut-in"><span class="num">9.2</span> Each file read shut in</h2>
 <p>Everything palimpsest reads of a file it reads in a Tuatara of its own, shut in
@@ -93,10 +99,12 @@ large file more room, and close the report and examine the file again.</p>
 <li>references followed 64 deep, the page tree read 64 deep, a node met twice
   passed over; a form's fields read 32 deep and 10,000 at most;</li>
 <li>forms drawn within forms followed 8 deep;</li>
+<li>one string a page shows read for 1,048,576 octets at most;</li>
+<li>a tagged file's structure tree followed for 4,000,000 entries at most;</li>
 <li>at most 2,000,000 operators of one page, and 50,000,000 in all the pages of a
   file, every save's pages together;</li>
-<li>a font's ToUnicode map read for 131,072 codes at most, from a stream of 4 MB
-  at most; the XMP metadata from a stream of 16 MB at most;</li>
+<li>a font's ToUnicode map read for 131,072 codes at most, from a stream of 4 MiB
+  at most; the XMP metadata from a stream of 16 MiB at most;</li>
 <li>a cross-reference section not where <code>startxref</code> says is looked for up to 64
   octets either side;</li>
 <li>at most 64 cross-reference sections followed by <code>/Prev</code>;</li>
@@ -127,7 +135,7 @@ large file more room, and close the report and examine the file again.</p>
   the signature value is not checked against the signer's key. The report gives
   what a signature claims, which octets it covers, and whether they sum to the
   digest it signed, by SHA-256 or MD5; a digest by SHA-1, SHA-224, SHA-384 or
-  SHA-512 is not checked yet, nor are signature data longer than 64 KB or with
+  SHA-512 is not checked yet, nor are signature data longer than 64 KiB or with
   more than 64 signed attributes, said to be not read because they are large.
   The signer's name is read from the signature's own data, as data.</li>
 <li><strong>Pictures are decoded for the scanned pages alone</strong>: a picture covering a third
@@ -136,6 +144,16 @@ large file more room, and close the report and examine the file again.</p>
   sandbox, and one that cannot be read is named in the report. Other pictures
   are read only as their dictionaries say, and for a JPEG the metadata in its
   own segments.</li>
+<li><strong>A page is drawn only when it has a white shape over text</strong> that may be a
+  drawing's own white: once, by <code>pdftoppm</code> in the sandbox, at four pixels a
+  point, in nine million pixels at most; a larger page is drawn in parts round
+  such shapes. The text near them is left out of the drawing, in a copy in
+  memory. The part round a shape about to be called strong is drawn again at
+  eight pixels a point. A page slow to draw is told after
+  <code>*palimpsest-slow-page-seconds*</code> and may be skipped (<kbd>M-x
+  palimpsest-skip-slow-page</kbd>); it is drawn for <code>*palimpsest-draw-seconds*</code> at
+  most. A page that gives no picture leaves such a shape worth a look, the
+  finding saying why.</li>
 <li><strong>Text in Type 3 fonts</strong> with no ToUnicode map, and text drawn as pictures or
   shapes, is not read as text. Text drawn as shapes is not measured as ink
   either: only a scanned picture's pixels are. It shows as shapes the page
@@ -170,8 +188,8 @@ large file more room, and close the report and examine the file again.</p>
   checking the COSE signature over the claim, the certificate chain against the
   C2PA trust list, and the hashes that bind the claim to the file. Their JUMBF
   boxes and CBOR are read within limits of depth (8 boxes, 24 items), count
-  (10,000 boxes, 200,000 items, each piece of a string counted) and size (64 MB
-  of credentials, 4 MB of text kept, 32 octets of an object identifier). A CBOR
+  (10,000 boxes, 200,000 items, each piece of a string counted) and size (64 MiB
+  of credentials, 4 MiB of text kept, 32 octets of an object identifier). A CBOR
   map giving a key twice is refused. Past a limit the rest is not read, and the
   report says why. A WebP or HEIF picture is not examined, so its credentials
   are not read.</li>
@@ -185,7 +203,7 @@ large file more room, and close the report and examine the file again.</p>
 <p>  steps, so steps and Huffman tables are given for the record only, and a device
   that writes one of those signs itself is not known from one that does not. The
   EXIF is read within its segment, at most 200 entries a directory, each offset
-  checked. Its thumbnail, at most 64 KB lying within the EXIF, beginning as a
+  checked. Its thumbnail, at most 64 KiB lying within the EXIF, beginning as a
   JPEG does and at most 1024 pixels across and down by its frame, is turned into
   pixels in the sandbox made no more than 320 across, and set beside the picture
   at that size, so a phone's 512 by 384 costs what a 320 by 240 does. A frame
@@ -310,17 +328,18 @@ large file more room, and close the report and examine the file again.</p>
 <li>Add a line to the <code>:config</code> of the <code>load-package</code> line in your init file that
    sets <code>*palimpsest-most-revisions*</code> to 2.</li>
 <li>Restart Tuatara and examine a PDF with more than two saves.</li>
-<li>Read <code>Not read</code> in the summary. It says that only the first saves were taken
-   apart.</li>
+<li>Read <code>Not read</code> in the summary. It says that the file <code>was saved 5 times; its
+   last 4 saves were read as one, the file as it is now</code>, with the count of
+   your file.</li>
 <li>Take the line out again and restart.</li>
 </ol>
 </div>
 <h2 id="what-palimpsest-cannot-see"><span class="num">9.6</span> What palimpsest cannot see</h2>
 <p>palimpsest reads what a file holds. A change that leaves nothing in the file
-cannot be found, and a careful forger leaves little. These figures come from
-87 forged documents made by another hand with other tools, at five levels of
-care, each beside the honest document it was made from, and 18 honest copies
-that went through the same tools unchanged (November 2026).</p>
+cannot be found, and a careful forger leaves little. These figures come from 87
+forged documents made by another hand with other tools, at five levels of care,
+each beside the honest document it was made from, and 18 honest copies that went
+through the same tools unchanged.</p>
 <ul>
 <li>Of the 87, palimpsest names the changed place in 36, says something worth a
   look elsewhere in 29, and says nothing in 22. At the two highest levels of
@@ -361,12 +380,15 @@ that went through the same tools unchanged (November 2026).</p>
 <p>Beside known-genuine documents of the same issuer (<kbd>C-c g</kbd>, chapter 5) the same
 files say more. Of the 81 forged files that had such documents to stand beside,
 the comparison alone names 60 as not the issuer's own, each worth a look. With
-every check together, 5 of the 87 are then left with nothing said, in place
-of 22. The price is that the comparison cannot tell a changed file from one only
-written again: of the 17 of those 18 honest copies that had such documents it
+every check together, 5 of the 87 are then left with nothing said, in place of</p>
+<ol>
+<li>The price is that the comparison cannot tell a changed file from one only</li>
+</ol>
+<p>written again: of the 17 of those 18 honest copies that had such documents it
 names 14. For that reason it never makes a strong finding. It says the file is
-not as the issuer wrote it, which is true of them. Of 143 genuine documents set
-beside others of their own issuer and template, it names none.</p>
+not as the issuer wrote it, which is true of them. Of 143 genuine documents it
+names 7 set beside one other of their own issuer and template, and none set
+beside several.</p>
 <p>What stays unseen even so: a scan changed in its pixels and put back in the
 scanner's own file, a page changed where it lay with the font's own characters,
 a document made again in the issuer's own program. 21 of the 81 are such files.</p>
