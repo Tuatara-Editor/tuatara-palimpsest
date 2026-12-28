@@ -20,6 +20,31 @@ chapters after it cover each part of the report and each check.
 
 ** Loading it
 
+*Trust the key that signs the package.* The package is signed, and Tuatara takes
+it only when the key is in your keyring. This is done once for all
+Tuatara-Editor packages. In a terminal, on the machine or in the container where
+Tuatara runs, fetch the key and look at it:
+
+#+begin_src sh
+curl -fsS https://github.com/YardQuit.gpg -o ~/yardquit.asc
+gpg --show-keys ~/yardquit.asc
+#+end_src
+
+The fingerprint it shows must be this one, which gpg prints without the spaces:
+
+#+begin_example
+9938 B239 826B 8623 8AF8 FCD8 174D 492D DF3F 6B9D
+#+end_example
+
+If it is another, stop. If it is this one, import the key:
+
+#+begin_src sh
+gpg --import ~/yardquit.asc
+#+end_src
+
+If Tuatara has already refused the package for want of the key, run
+~M-x package-update~ after the import.
+
 palimpsest is loaded like any package, with a line in your init file:
 
 #+begin_src lisp
@@ -29,8 +54,8 @@ palimpsest is loaded like any package, with a line in your init file:
 
 Save the file and start Tuatara again. Tuatara fetches the package the first
 time, offers to show you its source and asks whether to compile and load it.
-Answer ~y~. After that it loads at every start. Chapter 19 of the main manual
-explains packages, signatures and updates.
+Answer ~y~. After that it loads at every start. The chapter Packages of the main
+manual explains packages, signatures and updates.
 
 palimpsest needs bubblewrap on the machine for every file, as each is read shut
 in by it. To read scanned pages and picture files, and to draw pages, it needs
