@@ -34,6 +34,7 @@ background.
 | System | Command |
 |---|---|
 | Fedora | `sudo dnf install bubblewrap ImageMagick poppler-utils` |
+| openSUSE | `sudo zypper install bubblewrap ImageMagick poppler-tools` |
 | Ubuntu, Debian | `sudo apt install bubblewrap imagemagick poppler-utils` |
 | Arch, Omarchy | `sudo pacman -S bubblewrap imagemagick poppler` |
 
